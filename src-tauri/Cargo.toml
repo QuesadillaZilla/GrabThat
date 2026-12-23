@@ -1,6 +1,6 @@
 [package]
 name = "grabthat"
-version = "0.1.1"
+version = "0.1.2"
 description = "Screen capture and annotation"
 authors = ["QuesadillaZilla"]
 license = "GPL-3.0-only"

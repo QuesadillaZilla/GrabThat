@@ -167,6 +167,14 @@ export class Viewport {
     this.panBy(0, this.#stage.y() + (o.y + to * o.h) * st.zoom - (this.viewTop() + this.viewH() / 2));
   }
 
+  /** Whether it's been zoomed in until the picture runs past the edges of the view. */
+  isPast(): boolean {
+    const { st } = this.ed;
+    if (!this.#stage || !st.info || st.zoom <= this.fitZoom() + 1e-6) return false;
+    const o = st.viewed();
+    return o.w * st.zoom > this.viewW() + 1 || o.h * st.zoom > this.viewH() + 1;
+  }
+
   /** The part of the page that's on screen. */
   inView(): Rect {
     const { st } = this.ed;

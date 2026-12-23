@@ -52,6 +52,12 @@ test("Quick Style previews escape style values", () => {
   }
 });
 
+test("A callout without a tail previews as the bubble alone", () => {
+  const look = { ...defaultStyles().callout, width: 0 };
+  assert.match(quickSvg("callout", { ...look, tail: "wedge" }), /<path/);
+  assert.doesNotMatch(quickSvg("callout", { ...look, tail: "none" }), /<path|<circle/);
+});
+
 test("Quick Style previews keep their own markup", () => {
   const svg = quickSvg("arrow", { ...defaultStyles().arrow, end: "arrow", dash: "dash" });
   assert.match(svg, /<path d="M/);

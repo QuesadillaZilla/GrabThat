@@ -83,8 +83,12 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
     case "callout": {
       const s = styles.callout;
       const moved = Math.hypot(p.x - x0, p.y - y0) > 12 * px;
-      const c = moved ? p : { x: x0 + 70 * px, y: y0 - 70 * px };
-      const base: CalloutAnn = { id, type: "callout", x: 0, y: 0, w: 0, h: 0, text: "", tails: [{ x: x0, y: y0 }], ...s, size: L(s.size), width: L(s.width) };
+      // Without a tail there's nothing to point at, so it goes where you click. It still gets a
+      // tip, below and to the left, for if a tail is turned on later.
+      const bare = s.tail === "none";
+      const c = moved || bare ? p : { x: x0 + 70 * px, y: y0 - 70 * px };
+      const tip = bare ? { x: c.x - 70 * px, y: c.y + 70 * px } : { x: x0, y: y0 };
+      const base: CalloutAnn = { id, type: "callout", x: 0, y: 0, w: 0, h: 0, text: "", tails: [tip], ...s, size: L(s.size), width: L(s.width) };
       const size = fitCallout({ ...base, text: "Text" }, px);
       return { ...base, ...size, x: c.x - size.w / 2, y: c.y - size.h / 2 };
     }

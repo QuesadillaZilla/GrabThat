@@ -361,7 +361,7 @@ export class Scene {
         }, () => s.update(a.id, { sx: live.sx, sy: live.sy }));
       } else if (node && a.type !== "pen") {
         if (a.type === "callout") {
-          a.tails.forEach((t, i) =>
+          if (a.tail !== "none") a.tails.forEach((t, i) =>
             this.handle(t.x, t.y, "#FFD60A", (p) => {
               // Redraw this callout with the tail where the handle is.
               const tails = a.tails.map((x, j) => (j === i ? p : x));

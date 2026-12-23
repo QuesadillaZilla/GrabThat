@@ -34,9 +34,5 @@ codesign --verify --deep --strict "$APP"
 [ "$(lipo -archs "$APP/Contents/MacOS/GrabThat" | wc -w)" -eq 2 ] || { echo "Not built for both kinds of Mac"; exit 1; }
 if grep -rqaF "$HOME" "$APP"; then echo "The app contains $HOME"; exit 1; fi
 
-STAGE=$(mktemp -d)
-trap 'rm -rf "$STAGE"' EXIT
-ditto "$APP" "$STAGE/GrabThat.app"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -ov -format UDZO -fs HFS+ -volname GrabThat -srcfolder "$STAGE" "$DMG"
+scripts/dmg.sh "$APP" "$DMG"
 (cd dist && shasum -a 256 "$(basename "$DMG")")

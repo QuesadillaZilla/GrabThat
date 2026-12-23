@@ -171,6 +171,10 @@ export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
     { name: "Pill", style: { fill: K, textColor: W, color: K, width: 0, shape: "pill", tail: "line", head: "circle" } },
     { name: "Thought", style: { fill: W, textColor: K, color: K, width: 2, shape: "oval", tail: "bubbles" } },
     { name: "Sticky", style: { fill: Y, textColor: K, color: K, width: 0, shape: "rect", tail: "wedge", font: "marker", bold: false } },
+    { name: "Label, no tail", style: { fill: R, textColor: W, color: W, width: 0, shape: "rounded", tail: "none" } },
+    { name: "Outlined label, no tail", style: { fill: W, textColor: K, color: B, width: 3, shape: "rounded", tail: "none" } },
+    { name: "Pill, no tail", style: { fill: K, textColor: W, color: K, width: 0, shape: "pill", tail: "none" } },
+    { name: "Sticky, no tail", style: { fill: Y, textColor: K, color: K, width: 0, shape: "rect", tail: "none", font: "marker", bold: false } },
   ],
   step: [
     ...[R, B, G, P, K].map((c) => ({ name: "Number", style: { color: c, shape: "circle" as const, seq: "123" as const } })),
@@ -186,13 +190,8 @@ export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
     { name: "Box", style: { color: Y, draw: "shape" as const, shape: "rect" as const } },
     { name: "Oval", style: { color: Y, draw: "shape" as const, shape: "ellipse" as const } },
   ],
-  blur: [
-    { name: "Pixelate", style: { mode: "pixelate" } },
-    { name: "Blur", style: { mode: "blur" } },
-    { name: "Scramble", style: { mode: "noise" } },
-    { name: "Black bar", style: { mode: "solid", color: K } },
-    { name: "White box", style: { mode: "solid", color: W } },
-  ],
+  // Its few looks are just its settings, so it has no gallery.
+  blur: [],
   spotlight: [
     { name: "Dim", style: { dim: "#000000", dimOpacity: 0.6, blur: 0, shape: "rounded" } },
     { name: "Dim + blur", style: { dim: "#000000", dimOpacity: 0.45, blur: 6, shape: "rounded" } },

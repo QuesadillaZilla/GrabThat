@@ -135,7 +135,8 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
         line = cat(m`<path d="M26 20 L11 34" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`, headAt(st.head, 10, 35, c));
       }
       const order = cat(line, edge, m`<g fill="${st.fill}">${parts}</g>`);
-      return svg(m`${order}<text x="34" y="20.5" text-anchor="middle" font-size="11" font-weight="700" font-family="${fontCss(st.font)}" fill="${st.textColor}">A</text>`);
+      // Without a tail, the bubble sits in the middle.
+      return svg(m`<g transform="translate(${st.tail === "none" ? "-4 4.5" : "0 0"})">${order}<text x="34" y="20.5" text-anchor="middle" font-size="11" font-weight="700" font-family="${fontCss(st.font)}" fill="${st.textColor}">A</text></g>`);
     }
     case "step": {
       const st = s as Styles["step"];
@@ -163,21 +164,6 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
             : m`<rect x="6" y="13" width="48" height="14" fill="${st.color}" opacity="0.8"/>`;
       return svg(m`${mark}<text x="30" y="24" text-anchor="middle" font-size="9" fill="#1C1C1E">Text</text>`);
     }
-    case "blur": {
-      const st = s as Styles["blur"];
-      if (st.mode === "solid") return svg(m`<rect x="8" y="12" width="44" height="16" rx="2" fill="${st.color}" stroke="#636366"/>`);
-      if (st.mode === "blur") return svg(m`<rect x="8" y="12" width="44" height="16" rx="3" fill="#8E8E93" opacity="0.6" filter="blur(2px)"/>`);
-      if (st.mode === "noise") {
-        const shades = ["#3A3A3C", "#C7C7CC", "#AEAEB2", "#E5E5EA", "#636366"];
-        const mix: Raw[] = [];
-        for (let i = 0; i < 44; i++) mix.push(m`<rect x="${8 + (i % 11) * 4}" y="${12 + Math.floor(i / 11) * 4}" width="4.1" height="4.1" fill="${shades[(i * i + i * 3) % 5]}"/>`);
-        return svg(cat(...mix));
-      }
-      const cells: Raw[] = [];
-      for (let i = 0; i < 6; i++)
-        for (let j = 0; j < 2; j++) cells.push(m`<rect x="${8 + i * 7.3}" y="${12 + j * 8}" width="7.3" height="8" fill="${(i + j) % 2 ? "#8E8E93" : "#C7C7CC"}"/>`);
-      return svg(cat(...cells));
-    }
     case "spotlight": {
       const st = s as Styles["spotlight"];
       const hole = st.shape === "ellipse" ? m`<ellipse cx="30" cy="20" rx="13" ry="9" fill="#C7C7CC"/>` : m`<rect x="18" y="11" width="24" height="18" rx="${st.shape === "rounded" ? 4 : 0}" fill="#C7C7CC"/>`;
@@ -193,6 +179,7 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
       const lines = st.connect ? m`<path d="M14 19 L34 8 M15 29 L34 32" stroke="#8E8E93" stroke-width="0.8"/>` : none;
       return svg(cat(src, lines, view, m`<text x="38" y="24" text-anchor="middle" font-size="11" font-weight="700" fill="#1C1C1E">${st.zoom}×</text>`));
     }
+    case "blur":
     case "stamp":
       return svg(none);
   }

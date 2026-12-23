@@ -6,7 +6,7 @@ import { ownStampId, picture } from "./pictures";
 import { pieceSource, redactPatch } from "./redact";
 import { maskedPiece } from "./selection";
 import Konva from "konva";
-import type { Context } from "konva/lib/Context";
+import { Context as KonvaContext, type Context } from "konva/lib/Context";
 import {
   bounds,
   fontCss,
@@ -40,6 +40,40 @@ export type RenderCtx = {
 };
 
 const SHADOW = "rgba(0,0,0,0.38)";
+
+/** An empty canvas of exactly this size: `was`, when it fits. */
+function exactCanvas(was: HTMLCanvasElement | undefined, w: number, h: number): HTMLCanvasElement {
+  const c = was ?? document.createElement("canvas");
+  if (c.width !== w || c.height !== h) {
+    c.width = w; // also clears it
+    c.height = h;
+  } else {
+    const x = c.getContext("2d")!;
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.clearRect(0, 0, w, h);
+  }
+  return c;
+}
+
+// The Mac's web view gets shadows wrong when only part of a canvas is drawn with one: it cuts the
+// shadow off at the part's edge, and casts it from whatever else is on the canvas too. Konva does
+// that for every shape with a fill, an outline and a shadow (steps, stamps), leaving squares and
+// stray marks around them. So the part goes onto a canvas of its own first, and that's drawn whole.
+type DeviceBuffer = { _canvas: HTMLCanvasElement; _isolationRect: { x: number; y: number; width: number; height: number } };
+type Drawer = { _context: CanvasRenderingContext2D; _drawDeviceBuffer(b: DeviceBuffer): void };
+let shadowScratch: HTMLCanvasElement | undefined;
+const konvaDraw = KonvaContext.prototype as unknown as Drawer;
+const drawBuffer = konvaDraw._drawDeviceBuffer;
+konvaDraw._drawDeviceBuffer = function (b) {
+  const c = this._context;
+  const { x, y, width, height } = b._isolationRect;
+  if (!c.shadowBlur && !c.shadowOffsetX && !c.shadowOffsetY) return drawBuffer.call(this, b);
+  const own = (shadowScratch = exactCanvas(shadowScratch, width, height));
+  own.getContext("2d")!.drawImage(b._canvas, 0, 0, width, height, 0, 0, width, height);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(own, x, y);
+};
 
 const raw = (ctx: Context) => (ctx as unknown as { _context: CanvasRenderingContext2D })._context;
 
@@ -248,20 +282,14 @@ export function drawLine(c: CanvasRenderingContext2D, a: LineLook, px: number) {
   const x1 = Math.min(c.canvas.width, Math.ceil(Math.max(...xs)));
   const y1 = Math.min(c.canvas.height, Math.ceil(Math.max(...ys)));
   if (x1 <= x0 || y1 <= y0) return;
-  const off = (lineScratch ??= document.createElement("canvas"));
-  if (off.width < x1 - x0 || off.height < y1 - y0) {
-    off.width = Math.max(off.width, x1 - x0);
-    off.height = Math.max(off.height, y1 - y0);
-  }
+  const off = (lineScratch = exactCanvas(lineScratch, x1 - x0, y1 - y0)); // exact: see above
   const o = off.getContext("2d")!;
-  o.setTransform(1, 0, 0, 1, 0, 0);
-  o.clearRect(0, 0, x1 - x0, y1 - y0);
   o.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
   drawLineBody(o, a);
   c.save();
   rawShadow(c, a.shadow, px);
   c.setTransform(1, 0, 0, 1, 0, 0);
-  c.drawImage(off, 0, 0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  c.drawImage(off, x0, y0);
   c.restore();
 }
 
@@ -434,7 +462,7 @@ function calloutNode(a: CalloutAnn, r: RenderCtx) {
       // inner half of the outline, so body and tails read as one outlined shape.
       c.fillStyle = a.fill;
       if (a.shadow) {
-        rawShadow(c, true, r.px);
+        rawShadow(c, a.shadow, r.px);
         shapes();
         c.fill("nonzero");
         rawShadow(c, false, r.px);
@@ -777,7 +805,7 @@ function magnifyNode(a: MagnifyAnn, r: RenderCtx) {
       c.stroke();
       c.setLineDash([]);
       if (m.shadow) {
-        rawShadow(c, true, r.px);
+        rawShadow(c, m.shadow, r.px);
         outline(0, 0, Rr);
         c.fillStyle = "#000";
         c.fill();
@@ -852,7 +880,7 @@ export function extent(a: Ann, px: number): { core: Rect; full: Rect } | null {
       break;
     }
     case "callout":
-      core = bounds([a.x, a.y, a.x + a.w, a.y + a.h, ...a.tails.flatMap((t) => [t.x, t.y])]);
+      core = bounds([a.x, a.y, a.x + a.w, a.y + a.h, ...(a.tail === "none" ? [] : a.tails).flatMap((t) => [t.x, t.y])]);
       edge = 2 * px;
       break;
     case "magnify": {

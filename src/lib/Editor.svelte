@@ -22,7 +22,7 @@
   import WindowButtons from "./WindowButtons.svelte";
   import { createEditor } from "./editor/ed.svelte";
   import { onKey, onKeyUp } from "./editor/keymap";
-  import { HINTS, TOOLS } from "./editor/tools";
+  import { HINTS, PAN_HINT, TOOLS } from "./editor/tools";
   import OutputMenu from "./editor/OutputMenu.svelte";
   import RecentTray from "./editor/RecentTray.svelte";
   import TagButton from "./editor/TagButton.svelte";
@@ -45,6 +45,14 @@
     showHints = false;
     st.flash("Tips hidden. Settings can bring them back", 4000);
   }
+
+  /** Zoomed in past the edges, and whether Space-dragging has been used since. */
+  const past = $derived(st.viewTick >= 0 && view.isPast());
+  let panned = $state(false);
+  $effect(() => {
+    if (!past) panned = false;
+  });
+  const hint = $derived(past && !panned ? PAN_HINT : HINTS[st.tool]);
 
   $effect(() => {
     ws.hasElement = !!st.selected;
@@ -135,6 +143,7 @@
     });
     stage.on("dragmove", (e) => {
       if (e.target !== stage) return;
+      panned = true;
       view.noteAt();
       st.viewTick++;
     });
@@ -280,9 +289,9 @@
 
       <TextOverlay {ed} />
 
-      {#if info && HINTS[st.tool] && showHints}
+      {#if info && hint && showHints}
         <div class="hint" style:bottom="{st.footH + 12}px">
-          <span>{keys(HINTS[st.tool] ?? "")}</span>
+          <span>{keys(hint)}</span>
           <button class="hint-x" onclick={hideHints} title="Hide these tips" aria-label="Hide these tips">
             <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
           </button>
@@ -512,11 +521,11 @@
     transform: translateX(-50%);
     padding: 6px 12px;
     border-radius: 999px;
-    background: light-dark(rgba(250, 250, 252, 0.92), rgba(28, 28, 30, 0.78));
+    background: light-dark(rgba(250, 250, 252, 0.92), rgba(28, 28, 30, 0.92));
     -webkit-backdrop-filter: blur(16px);
     backdrop-filter: blur(16px);
     border: 1px solid light-dark(rgba(0, 0, 0, 0.056), rgba(255, 255, 255, 0.08));
-    color: var(--text-4);
+    color: var(--text);
     font-size: 11.5px;
     width: max-content;
     max-width: calc(100% - var(--side) - 24px);

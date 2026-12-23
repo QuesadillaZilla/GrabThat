@@ -7,7 +7,7 @@
   import Dropdown from "./panel/Dropdown.svelte";
   import type { Choice } from "./panel/icons";
   import PictureSelect from "./panel/PictureSelect.svelte";
-  import { AREA_SHAPES, BLURS, CALLOUTS, DASHES, ENDS, HL_SHAPES, MAGS, MARKS, SHAPES, SPOTS, STARTS, STEP_SHAPES } from "./props/choices";
+  import { AREA_SHAPES, BLURS, CALLOUTS, DASHES, ENDS, HL_SHAPES, MAGS, MARKS, SHAPES, SPOTS, STARTS, STEP_SHAPES, TAILS } from "./props/choices";
   import Num from "./props/Num.svelte";
   import StampProps from "./props/StampProps.svelte";
   import QuickStyles from "./QuickStyles.svelte";
@@ -45,7 +45,7 @@
     line: [{ label: "Line", key: "dash", options: DASHES }],
     pen: [{ label: "Line", key: "dash", options: DASHES }],
     shape: [{ label: "Shape", key: "shape", options: SHAPES }],
-    callout: [{ label: "Shape", key: "shape", options: CALLOUTS }],
+    callout: [{ label: "Shape", key: "shape", options: CALLOUTS }, { label: "Tail", key: "tail", options: TAILS }],
     step: [{ label: "Shape", key: "shape", options: STEP_SHAPES }],
     blur: [{ label: "Type", key: "mode", options: BLURS }],
     spotlight: [{ label: "Shape", key: "shape", options: SPOTS }],

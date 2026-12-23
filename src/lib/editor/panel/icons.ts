@@ -87,8 +87,10 @@ export const tailSvg = (kind: string) =>
   svg(
     28,
     20,
-    `<rect x="9" y="2.5" width="16" height="9" rx="3" stroke-width="1.6"/>` +
-      (kind === "wedge"
+    `<rect x="${kind === "none" ? 6 : 9}" y="${kind === "none" ? 5.5 : 2.5}" width="16" height="9" rx="3" stroke-width="1.6"/>` +
+      (kind === "none"
+        ? ""
+        : kind === "wedge"
         ? `<path d="M13 11.5L5 18L17 11.5" stroke-width="1.6"/>`
         : kind === "line"
           ? `<path d="M14 11.5L5.5 17.5" stroke-width="1.6"/><path d="M4 18.5L5 14.6L8 17.3Z" fill="currentColor" stroke="none"/>`

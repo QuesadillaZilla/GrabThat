@@ -39,6 +39,8 @@ scripts/release.sh
 
 This builds one app for Apple silicon and Intel, and puts the disk image and the libraries' licenses in `dist/`. It stops if the app contains your home folder's path. Set `SIGN` to the name of your signing certificate, or `SIGN=-` if you have none. Set the version in `src-tauri/tauri.conf.json` first.
 
+The disk image's window (background, icon places) is in `design/dmg`. To try a change without building the app again: `scripts/dmg.sh /Applications/GrabThat.app test.dmg`.
+
 The app isn't notarized by Apple, so people allow it once in System Settings (see the README).
 
 ## Layout

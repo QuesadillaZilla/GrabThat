@@ -14,7 +14,7 @@ export const STARTS: Choice[] = HEADS.map((h) => ({ id: h.id, label: h.label, sv
 export const ENDS: Choice[] = HEADS.map((h) => ({ id: h.id, label: h.label, svg: headSvg(h.id, "end") }));
 export const SHAPES = pics([["rect", "Rectangle"], ["rounded", "Rounded rectangle"], ["ellipse", "Ellipse"], ["polygon", "Polygon"]], shapeSvg);
 export const CALLOUTS = pics([["rounded", "Rounded"], ["rect", "Square"], ["oval", "Oval"], ["pill", "Pill"]], calloutSvg);
-export const TAILS = pics([["wedge", "Wedge"], ["line", "Arrow"], ["bubbles", "Thought bubbles"]], tailSvg);
+export const TAILS = pics([["none", "No tail"], ["wedge", "Wedge"], ["line", "Arrow"], ["bubbles", "Thought bubbles"]], tailSvg);
 export const STEP_SHAPES = pics([["circle", "Circle"], ["square", "Square"], ["pin", "Pin"]], shapeSvg);
 export const SEQS = pics([["123", "1, 2, 3"], ["ABC", "A, B, C"], ["abc", "a, b, c"]], seqSvg);
 export const BLURS = pics([["pixelate", "Pixelate"], ["blur", "Blur"], ["noise", "Scramble"], ["solid", "Solid color"]], blurSvg);

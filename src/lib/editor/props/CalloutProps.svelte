@@ -35,7 +35,9 @@
 <Num {ed} label="Outline" key="width" min={0} max={10} step={0.5} unit="pt" />
 {#if tail === "wedge"}<Num {ed} label="Tail width" key="tailWidth" min={10} max={90} step={5} pct />{/if}
 <Opacity {ed} />
-{#if callout}
+{#if callout && tail === "none"}
+  <p class="note">Double-click to edit the text.</p>
+{:else if callout}
   <div class="prop">
     <span class="lbl">Tails</span>
     <div class="btns">

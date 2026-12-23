@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8" />
+<!-- The disk image's window: 660 × 420 points shown, with spare height below for older title
+     bars. Finder draws the icons and their names, centered at 175,232 and 485,232 (layout.py). -->
+<style>
+  body { margin: 0; width: 660px; height: 460px; position: relative; overflow: hidden; font-family: -apple-system, system-ui; background: radial-gradient(ellipse 110% 100% at 25% 0%, #ffffff 0%, #f5f5f7 48%, #e6e6eb 100%); }
+  .glow { position: absolute; left: 60px; top: 119px; width: 230px; height: 230px; border-radius: 50%; background: #ffe2d3; }
+  .mark { position: absolute; left: 220px; top: 34px; width: 220px; }
+  .tag { position: absolute; left: 0; right: 0; top: 80px; text-align: center; font-size: 15px; font-weight: 600; color: #515154; }
+  .tag b { color: #b8470c; font-weight: 600; }
+  svg { position: absolute; left: 0; top: 0; }
+  .how { position: absolute; left: 0; right: 0; top: 364px; text-align: center; font-size: 14px; font-weight: 500; color: #515154; }
+</style>
+<div class="glow"></div>
+<img class="mark" src="wordmark.png" />
+<div class="tag"><b>Grab that.</b> Mark it up. Find it later.</div>
+<svg width="660" height="460" fill="none" stroke="#ec5e17" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M306 232H400" stroke-dasharray="12 13" />
+  <path d="M392 213l20 19-20 19" />
+</svg>
+<div class="how">Drag GrabThat into Applications</div>

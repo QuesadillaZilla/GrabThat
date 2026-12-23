@@ -47,6 +47,9 @@ export const HINTS: Partial<Record<Tool, string>> = {
   cut: "Drag across the part to remove; the two sides join up",
 };
 
+/** Shown instead of a tool's tip once you zoom in past the edges, until you move around. */
+export const PAN_HINT = "Hold Space and drag to move around the picture";
+
 export const toolLabel = (t: Tool) => TOOLS.find((x) => x.id === t)?.label ?? "";
 
 /** Which tool's styles describe this annotation. */

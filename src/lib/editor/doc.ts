@@ -94,7 +94,7 @@ export type TextAnn = Look &
   };
 
 export type CalloutShape = "rounded" | "rect" | "oval" | "pill";
-export type TailKind = "wedge" | "line" | "bubbles";
+export type TailKind = "none" | "wedge" | "line" | "bubbles";
 export type Point = { x: number; y: number };
 export type CalloutAnn = Look &
   TextStyle & {
@@ -114,7 +114,8 @@ export type CalloutAnn = Look &
     tail: TailKind;
     /** Head on a line tail. */
     head: Head;
-    /** Tail tips, absolute. Several tails can point at several things. */
+    /** Tail tips, absolute. Several tails can point at several things. Kept while `tail` is
+     *  "none", so turning tails back on puts them where they were. */
     tails: Point[];
     /** Width of a wedge tail where it leaves the body, relative to the body. */
     tailWidth: number;
