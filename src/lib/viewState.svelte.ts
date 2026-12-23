@@ -1,0 +1,31 @@
+// The editor window holds two views, like Snagit: the editor and the library.
+// Both stay mounted; this says which one is in front (and gets the keyboard).
+export const ws = $state({
+  // Set by the window before the page loads (editor.rs show_view).
+  view: ((window as { __GRABTHAT_VIEW__?: string }).__GRABTHAT_VIEW__ === "library" ? "library" : "editor") as
+    | "editor"
+    | "library",
+  /** For the menu bar: the editor has a capture open, something on it is selected, and
+      captures are selected in the library. */
+  hasCapture: false,
+  hasElement: false,
+  hasChosen: false,
+  /** The window is too narrow for the top bar to name its buttons (measured by the editor). */
+  iconsOnly: false,
+  /** Asks for a project or image to open. `say` shows what went wrong, if not the editor. */
+  openFile: null as ((say?: (msg: string) => void) => Promise<void>) | null,
+  /** Asks for images to add to the library. */
+  importImages: null as (() => Promise<void>) | null,
+  /** Shows the open capture, or the one selected in the library, in Finder. */
+  revealOpen: null as (() => void) | null,
+  revealPicked: null as (() => void) | null,
+  /** Opens the Mac's share menu for the open capture, or the ones selected in the library. */
+  shareOpen: null as (() => void) | null,
+  sharePicked: null as (() => void) | null,
+  /** Set by the editor, which draws annotations: copies a library capture with its edits. */
+  copyCapture: null as ((id: number) => Promise<void>) | null,
+  /** The finished image of a library capture, or null if it has no edits. */
+  finished: null as ((id: number) => Promise<ImageData | null>) | null,
+  /** Writes a capture, with its edits, to a file to drag out. Returns its path. */
+  dragFile: null as ((id: number) => Promise<string>) | null,
+});

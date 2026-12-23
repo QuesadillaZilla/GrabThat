@@ -1,0 +1,81 @@
+// The editor's parts, made together. Each part keeps a reference to the whole and reaches the
+// others through it when it needs them, so they can call each other without import cycles.
+
+import type { Tool } from "./doc";
+import { AreaTool } from "./areaTool.svelte";
+import { Persistence } from "./persistence.svelte";
+import { Pointer } from "./pointer";
+import { RecentList } from "./recent.svelte";
+import { Scene } from "./scene.svelte";
+import { OwnStamps } from "./ownStamps.svelte";
+import { OwnStyles } from "./ownStyles.svelte";
+import type { Session } from "./session.svelte";
+import { EditorState, sameRect } from "./state.svelte";
+import { TextEditing } from "./text.svelte";
+import { Viewport } from "./viewport.svelte";
+
+export type Ed = {
+  /** What's open and what the editor is doing. */
+  st: EditorState;
+  /** The document and its history: every change goes through here. */
+  s: Session;
+  view: Viewport;
+  scene: Scene;
+  ptr: Pointer;
+  areaTool: AreaTool;
+  text: TextEditing;
+  io: Persistence;
+  recent: RecentList;
+  /** Quick Styles saved by the user. */
+  own: OwnStyles;
+  /** Stamps added by the user. */
+  ownStamps: OwnStamps;
+  pickTool: (t: Tool) => void;
+  /** Leaves the Crop tool with the crop it started with. */
+  cancelCrop: () => void;
+};
+
+export function createEditor(): Ed {
+  const st = new EditorState();
+  const s = st.session;
+  const ed = { s, st } as Ed;
+  s.ed = ed;
+  ed.view = new Viewport(ed);
+  ed.scene = new Scene(ed);
+  ed.ptr = new Pointer(ed);
+  ed.areaTool = new AreaTool(ed);
+  ed.text = new TextEditing(ed);
+  ed.io = new Persistence(ed);
+  ed.recent = new RecentList(ed);
+  ed.own = new OwnStyles();
+  ed.ownStamps = new OwnStamps(ed.io.fetchPicture);
+
+  ed.pickTool = (t) => {
+    const { st } = ed;
+    ed.ptr?.ghost(null);
+    if (st.polyPts) ed.ptr.finishPoly();
+    if (t === "crop" && st.tool !== "crop") {
+      st.cropStart = $state.snapshot(st.doc.crop);
+      st.croppedStart = [...st.doc.cropped];
+    } else if (st.tool === "crop" && t !== "crop" && st.doc.crop && !sameRect(st.doc.crop, st.cropStart))
+      st.flash(`Cropped to ${Math.round(st.doc.crop.w)} × ${Math.round(st.doc.crop.h)} px`);
+    const wasBare = st.bare();
+    // Each tool starts from its defaults when you switch to it (owner request).
+    if (t !== st.tool) st.resetStyle(t);
+    st.tool = t;
+    if (t !== "select") st.selectedId = null;
+    if (t !== "area") st.area = null;
+    st.panelTab = "tool";
+    if (wasBare !== st.bare()) ed.view.fit();
+    else ed.scene.render();
+  };
+
+  ed.cancelCrop = () => {
+    const { st } = ed;
+    const was = st.cropStart;
+    if (!sameRect(st.doc.crop, was)) ed.s.commit((d) => st.setCrop(d, was, st.croppedStart));
+    ed.pickTool("select");
+  };
+
+  return ed;
+}

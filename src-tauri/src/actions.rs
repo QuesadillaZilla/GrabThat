@@ -1,0 +1,67 @@
+//! What a shortcut, the tray menu or the menu bar asks for: captures run on their own thread
+//! and report failures on the card.
+
+use tauri::AppHandle;
+
+use crate::shortcuts::Action;
+use crate::{capture, editor, windows};
+#[cfg(target_os = "macos")]
+use crate::scroll;
+
+/// Starts a timed capture on a background thread (the countdown sleeps between ticks).
+pub fn timed(app: &AppHandle, secs: u32, what: capture::Timed) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = capture::start_timed(&app, secs, what) {
+            log::error!("timed capture failed: {e}");
+            capture::report_error(&app, e);
+        }
+    });
+}
+
+/// Runs a capture action off the main thread and reports failures to the user.
+fn run_capture(app: &AppHandle, f: fn(&AppHandle) -> Result<(), String>) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = f(&app) {
+            log::error!("capture failed: {e}");
+            capture::report_error(&app, e);
+        }
+    });
+}
+
+/// Does what a shortcut or its menu item stands for.
+pub fn perform(app: &AppHandle, action: Action) {
+    match action {
+        Action::Region => run_capture(app, capture::start_region_capture),
+        Action::Window => run_capture(app, capture::start_window_capture),
+        Action::Full => run_capture(app, capture::capture_fullscreen),
+        Action::Text => run_capture(app, capture::start_text_capture),
+        Action::Timed => timed(app, 5, capture::Timed::Region),
+        Action::Scroll => scrolling(app),
+        Action::Repeat => run_capture(app, capture::repeat_last_region),
+        Action::Library => {
+            if let Err(e) = windows::show_library(app) {
+                log::error!("opening the library failed: {e}");
+            }
+        }
+    }
+}
+
+/// Opens a file picked by the user, from a menu.
+pub fn open_from_menu(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = editor::open_file(&app, None) {
+            log::error!("opening a file failed: {e}");
+        }
+    });
+}
+
+/// Starts a scrolling capture, or finishes the one in progress.
+fn scrolling(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    run_capture(app, scroll::start_or_finish);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}

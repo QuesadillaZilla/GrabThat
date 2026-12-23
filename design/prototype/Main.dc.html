@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GrabThat editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0A84FF}a:hover{color:#409CFF}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:default}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1E1E20; color: #F2F2F7; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; font-size: 13px; display: flex; flex-direction: column; overflow: hidden; border-radius: 16px; border: 1px solid rgba(255,255,255,.1)">
+
+<!-- Unified toolbar -->
+<div style="height: 56px; flex-shrink: 0; display: flex; align-items: center; gap: 14px; padding: 0 14px 0 18px; background: #262628; border-bottom: 1px solid rgba(255,255,255,.07)">
+<div style="display: flex; gap: 8px" aria-hidden="true">
+<span style="width: 12px; height: 12px; border-radius: 6px; background: #FF5F57"></span>
+<span style="width: 12px; height: 12px; border-radius: 6px; background: #FEBC2E"></span>
+<span style="width: 12px; height: 12px; border-radius: 6px; background: #28C840"></span>
+</div>
+<div style="display: flex; flex-direction: column; line-height: 1.2; margin-left: 10px; width: 220px">
+<span style="font-weight: 600; font-size: 13px">Billing — Chrome</span>
+<span style="color: #98989F; font-size: 11px">Today 22:58 · 1842 × 1032</span>
+</div>
+<div style="flex: 1; display: flex; justify-content: center">
+<div style="display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08)">
+<button aria-label="Select (V)" title="Select  V" onClick="{{pickSelect}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgSelect}}; background: {{bgSelect}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5l12 7.5-5.5 1.5L10 18z"/></svg></button>
+<button aria-label="Arrow (A)" title="Arrow  A" onClick="{{pickArrow}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgArrow}}; background: {{bgArrow}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19L19 5M10 5h9v9"/></svg></button>
+<button aria-label="Shape (R)" title="Shape  R" onClick="{{pickRect}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgRect}}; background: {{bgRect}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="3"/></svg></button>
+<button aria-label="Text (T)" title="Text  T" onClick="{{pickText}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgText}}; background: {{bgText}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg></button>
+<button aria-label="Callout" title="Callout" onClick="{{pickCallout}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgCallout}}; background: {{bgCallout}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg></button>
+<button aria-label="Pen (P)" title="Pen  P" onClick="{{pickPen}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgPen}}; background: {{bgPen}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17c2.5-5 5-5 6.5-2s3.5 3 5.5-1 4-5 6-3"/></svg></button>
+<button aria-label="Highlighter (H)" title="Highlighter  H" onClick="{{pickHighlight}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgHighlight}}; background: {{bgHighlight}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h8M14 4l6 6-9 9H5v-6z"/></svg></button>
+<button aria-label="Blur (B)" title="Blur  B" onClick="{{pickBlur}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgBlur}}; background: {{bgBlur}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="7" cy="7" r="1.6"/><circle cx="12" cy="7" r="1.6"/><circle cx="17" cy="7" r="1.6"/><circle cx="7" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="17" cy="12" r="1.6"/><circle cx="7" cy="17" r="1.6"/><circle cx="12" cy="17" r="1.6"/><circle cx="17" cy="17" r="1.6"/></svg></button>
+<button aria-label="Step (N)" title="Step  N" onClick="{{pickStep}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgStep}}; background: {{bgStep}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M10.5 9l2-1.2V16"/></svg></button>
+<button aria-label="Crop (C)" title="Crop  C" onClick="{{pickCrop}}" style="width: 38px; height: 34px; border: 0; border-radius: 999px; color: {{fgCrop}}; background: {{bgCrop}}; display: flex; align-items: center; justify-content: center"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
+</div>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; width: 280px; justify-content: flex-end">
+<button aria-label="Undo" title="Undo  ⌘Z" style="width: 34px; height: 34px; border-radius: 999px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.06); color: #F2F2F7; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+<button aria-label="Redo" title="Redo  ⇧⌘Z" style="width: 34px; height: 34px; border-radius: 999px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.06); color: #F2F2F7; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+<button aria-label="Save as PNG, JPG, WebP or PDF" title="Save  ⌘S" style="width: 34px; height: 34px; border-radius: 999px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.06); color: #F2F2F7; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button>
+<button aria-label="Share" title="Share" style="width: 34px; height: 34px; border-radius: 999px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.06); color: #F2F2F7; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4"/><path d="M6 11H5v10h14V11h-1"/></svg></button>
+<button title="Copy  ⌘C" style="height: 34px; padding: 0 16px; border-radius: 999px; border: 0; background: {{accent}}; color: #FFFFFF; font-weight: 600; font-size: 13px">Copy</button>
+</div>
+</div>
+
+<!-- Body -->
+<div style="flex: 1; display: flex; min-height: 0">
+
+<!-- Canvas -->
+<div style="flex: 1; position: relative; background: #161618; display: flex; align-items: center; justify-content: center">
+<div style="position: relative; width: 780px; height: 488px; border-radius: 12px; background: #FFFFFF; box-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 24px 60px rgba(0,0,0,.55); overflow: hidden; color: #1F2328; font-size: 12px; font-family: Inter, -apple-system, sans-serif; margin-bottom: 40px">
+<div style="height: 34px; background: #F1F3F5; border-bottom: 1px solid #E1E4E8; display: flex; align-items: center; gap: 10px; padding: 0 12px">
+<span style="width: 9px; height: 9px; border-radius: 5px; background: #D0D4D9"></span><span style="width: 9px; height: 9px; border-radius: 5px; background: #D0D4D9"></span><span style="width: 9px; height: 9px; border-radius: 5px; background: #D0D4D9"></span>
+<div style="flex: 1; height: 20px; border-radius: 10px; background: #FFFFFF; border: 1px solid #E1E4E8; color: #57606A; font-size: 11px; display: flex; align-items: center; padding: 0 10px">app.ledgerly.com/billing/invoices</div>
+</div>
+<div style="display: flex; height: 454px">
+<div style="width: 150px; background: #F8F9FA; border-right: 1px solid #E9ECEF; padding: 16px 12px; display: flex; flex-direction: column; gap: 10px; color: #57606A">
+<b style="color: #1F2328; font-size: 13px">Ledgerly</b>
+<span>Overview</span><span style="color: #1F2328; font-weight: 600">Invoices</span><span>Customers</span><span>Reports</span><span>Settings</span>
+</div>
+<div style="flex: 1; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 10px">
+<b style="font-size: 17px; flex: 1">Invoices</b>
+<span style="border: 1px solid #D0D7DE; border-radius: 6px; padding: 5px 10px">Dec 1 – Dec 20</span>
+<span style="background: #1F2328; color: #FFFFFF; border-radius: 6px; padding: 5px 12px">Export</span>
+</div>
+<div style="display: grid; grid-template-columns: 90px 1fr 150px 80px 70px; border: 1px solid #E9ECEF; border-radius: 8px; overflow: hidden">
+<span style="padding: 9px 10px; background: #F8F9FA; color: #57606A">Invoice</span><span style="padding: 9px 10px; background: #F8F9FA; color: #57606A">Customer</span><span style="padding: 9px 10px; background: #F8F9FA; color: #57606A">Email</span><span style="padding: 9px 10px; background: #F8F9FA; color: #57606A">Total</span><span style="padding: 9px 10px; background: #F8F9FA; color: #57606A">Status</span>
+<span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">#4415</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">Northwind Co.</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; filter: blur(4px)">ap@northwind.io</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">$860.00</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; color: #1A7F37">Paid</span>
+<span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">#4416</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">Fabrikam</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; filter: blur(4px)">billing@fabrikam.com</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">$2,410.00</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; color: #1A7F37">Paid</span>
+<span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; font-weight: 600">#4417</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">Acme Studio</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; filter: blur(4px)">dana@acme.co</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; font-weight: 600">$1,180.00</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; color: #9A6700">Due</span>
+<span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">#4418</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">Contoso</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; filter: blur(4px)">pay@contoso.org</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF">$540.00</span><span style="padding: 9px 10px; border-top: 1px solid #E9ECEF; color: #CF222E">Overdue</span>
+</div>
+<div style="color: #57606A">Showing 4 of 38 invoices</div>
+</div>
+</div>
+<!-- annotations (drawing colour, not UI accent); steps read left to right -->
+<div style="position: absolute; left: 168px; top: 192px; width: 590px; height: 36px; border: 3px solid #FF3B30; border-radius: 6px; box-sizing: border-box"></div>
+<div style="position: absolute; left: 456px; top: 126px; width: 154px; height: 138px; border: 1.5px dashed #FF3B30; border-radius: 4px; background: rgba(255,59,48,.05)"></div>
+<span style="position: absolute; left: 456px; top: 266px; font-size: 9px; color: #FFFFFF; background: #FF3B30; padding: 1px 5px; border-radius: 3px">Blur</span>
+<span style="position: absolute; left: 150px; top: 197px; width: 26px; height: 26px; border-radius: 13px; background: #FF3B30; color: #FFFFFF; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px #FFFFFF">1</span>
+<span style="position: absolute; left: 568px; top: 40px; width: 26px; height: 26px; border-radius: 13px; background: #FF3B30; color: #FFFFFF; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px #FFFFFF">2</span>
+<span style="position: absolute; left: 744px; top: 40px; width: 26px; height: 26px; border-radius: 13px; background: #FF3B30; color: #FFFFFF; font-weight: 700; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px #FFFFFF">3</span>
+<svg style="position: absolute; left: 620px; top: 214px" width="140" height="130" viewBox="0 0 140 130" fill="none" aria-hidden="true"><path d="M120 120 C 110 70, 70 40, 26 14" stroke="#FF3B30" stroke-width="4" stroke-linecap="round"/><path d="M24 34 L18 10 L42 12" stroke="#FF3B30" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<span style="position: absolute; left: 633px; top: 219px; width: 10px; height: 10px; border-radius: 5px; background: #FFFFFF; border: 2px solid {{accent}}; box-sizing: border-box"></span>
+<span style="position: absolute; left: 735px; top: 329px; width: 10px; height: 10px; border-radius: 5px; background: #FFFFFF; border: 2px solid {{accent}}; box-sizing: border-box"></span>
+<div style="position: absolute; left: 548px; top: 350px; max-width: 210px; background: #FF3B30; color: #FFFFFF; font-size: 13px; font-weight: 600; line-height: 1.35; padding: 10px 12px; border-radius: 10px; box-shadow: 0 6px 16px rgba(0,0,0,.2)">Total should be $1,240 — tax line missing on #4417</div>
+</div>
+
+<!-- floating bottom bar -->
+<div style="position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 6px 0 16px; border-radius: 999px; background: rgba(44,44,46,.82); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,.1); box-shadow: 0 10px 30px rgba(0,0,0,.4); color: #C7C7CC; font-size: 12px; white-space: nowrap">
+<span>7 annotations</span>
+<span style="width: 3px; height: 3px; border-radius: 2px; background: #636366"></span>
+<span>4 emails auto-blurred</span>
+<span style="width: 3px; height: 3px; border-radius: 2px; background: #636366"></span>
+<span>Saved</span>
+<div style="display: flex; align-items: center; gap: 0; margin-left: 4px; background: rgba(255,255,255,.07); border-radius: 999px; padding: 2px">
+<button aria-label="Zoom out" style="width: 30px; height: 30px; border: 0; border-radius: 999px; background: transparent; color: #F2F2F7; font-size: 16px">−</button>
+<span style="width: 44px; text-align: center; color: #F2F2F7; font-variant-numeric: tabular-nums">100%</span>
+<button aria-label="Zoom in" style="width: 30px; height: 30px; border: 0; border-radius: 999px; background: transparent; color: #F2F2F7; font-size: 16px">+</button>
+</div>
+</div>
+</div>
+
+<!-- Inspector -->
+<div style="width: 280px; flex-shrink: 0; background: #232325; border-left: 1px solid rgba(255,255,255,.07); padding: 16px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; overflow: hidden">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 15px; font-weight: 600">{{toolName}}</span>
+<span style="color: #98989F; font-size: 12px">1 selected</span>
+</div>
+
+<div style="background: #2C2C2E; border-radius: 12px; display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.06)">
+<span>Colour</span>
+<div style="display: flex; gap: 7px" role="group" aria-label="Annotation colour">
+<button aria-label="Red" aria-pressed="true" style="width: 18px; height: 18px; border-radius: 9px; background: #FF3B30; box-shadow: 0 0 0 2px #2C2C2E, 0 0 0 3.5px {{accent}}"></button>
+<button aria-label="Orange" aria-pressed="false" style="width: 18px; height: 18px; border-radius: 9px; background: #FF9F0A"></button>
+<button aria-label="Yellow" aria-pressed="false" style="width: 18px; height: 18px; border-radius: 9px; background: #FFD60A"></button>
+<button aria-label="Green" aria-pressed="false" style="width: 18px; height: 18px; border-radius: 9px; background: #30D158"></button>
+<button aria-label="Blue" aria-pressed="false" style="width: 18px; height: 18px; border-radius: 9px; background: #0A84FF"></button>
+<button aria-label="White" aria-pressed="false" style="width: 18px; height: 18px; border-radius: 9px; background: #F2F2F7"></button>
+</div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.06)">
+<span>Style</span>
+<div role="group" aria-label="Arrow style" style="display: flex; background: rgba(255,255,255,.07); border-radius: 8px; padding: 2px; font-size: 12px">
+<button aria-pressed="false" style="padding: 4px 10px; border-radius: 6px; color: #C7C7CC">Straight</button>
+<button aria-pressed="true" style="padding: 4px 10px; border-radius: 6px; background: #636366; color: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.3)">Curved</button>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.06)">
+<div style="display: flex; justify-content: space-between"><span>Thickness</span><span style="color: #98989F; font-variant-numeric: tabular-nums">4 pt</span></div>
+<div style="height: 4px; border-radius: 2px; background: rgba(255,255,255,.12); position: relative"><div style="width: 40%; height: 4px; border-radius: 2px; background: {{accent}}"></div><span style="position: absolute; left: 37%; top: -8px; width: 20px; height: 20px; border-radius: 10px; background: #FFFFFF; box-shadow: 0 1px 4px rgba(0,0,0,.4)"></span></div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid rgba(255,255,255,.06)">
+<span>Arrowhead</span><button style="color: #98989F">Open ⌄</button>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 12px">
+<span>Shadow</span>
+<button role="switch" aria-checked="true" aria-label="Shadow" style="width: 38px; height: 22px; border-radius: 11px; background: {{accent}}; position: relative"><span style="position: absolute; right: 2px; top: 2px; width: 18px; height: 18px; border-radius: 9px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.3)"></span></button>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 12px; font-weight: 600; color: #98989F; padding: 0 4px">Presets</span>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<button style="padding: 5px 11px; border-radius: 999px; background: rgba(255,59,48,.16); color: #FF6961">Bug red</button>
+<button style="padding: 5px 11px; border-radius: 999px; background: rgba(10,132,255,.16); color: #64B0FF">Docs blue</button>
+<button style="padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.07); color: #C7C7CC">+ Save</button>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 8px; min-height: 0">
+<span style="font-size: 12px; font-weight: 600; color: #98989F; padding: 0 4px">Layers</span>
+<div style="background: #2C2C2E; border-radius: 12px; padding: 4px">
+<sc-for list="{{layers}}" as="l" hint-placeholder-count="7">
+<div style="display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 8px; border-radius: 8px; background: {{l.bg}}; color: {{l.fg}}">
+<span style="width: 16px; text-align: center; font-size: 11px; opacity: .8">{{l.tag}}</span>
+<span style="flex: 1">{{l.name}}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#0A84FF","options":["#0A84FF","#BF5AF2","#FF375F","#FF453A","#FF9F0A","#FFD60A","#30D158","#8E8E93"]},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { tool: 'Arrow' }; }
+  renderVals() {
+    const accent = this.props.accent ?? '#0A84FF';
+    const t = this.state.tool;
+    const names = ['Select','Arrow','Rect','Text','Callout','Pen','Highlight','Blur','Step','Crop'];
+    const labels = { Select:'Select', Arrow:'Arrow', Rect:'Shape', Text:'Text', Callout:'Callout', Pen:'Pen', Highlight:'Highlighter', Blur:'Blur', Step:'Step', Crop:'Crop' };
+    const v = { accent, toolName: labels[t] };
+    names.forEach((n) => {
+      v['bg' + n] = n === t ? accent : 'transparent';
+      v['fg' + n] = n === t ? '#FFFFFF' : '#E5E5EA';
+      v['pick' + n] = () => this.setState({ tool: n });
+    });
+    v.layers = [
+      { tag: 'T', name: 'Callout' },
+      { tag: '↗', name: 'Curved arrow', sel: true },
+      { tag: '3', name: 'Step 3' },
+      { tag: '2', name: 'Step 2' },
+      { tag: '1', name: 'Step 1' },
+      { tag: '▢', name: 'Rectangle' },
+      { tag: '⁘', name: 'Blur · email column' }
+    ].map((l) => ({ ...l, bg: l.sel ? accent : 'transparent', fg: l.sel ? '#FFFFFF' : '#E5E5EA' }));
+    return v;
+  }
+}
+</script>
+</body>
+</html>

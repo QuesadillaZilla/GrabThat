@@ -1,0 +1,248 @@
+//! Dragging finished images into another app, from the corner card, the editor (PRD ED-12) or
+//! the library.
+//!
+//! The file is written when the mouse goes down, and the drag begins once it has moved. Each
+//! drag has a folder of its own: apps may still be reading an earlier one's file (a Slack
+//! upload, say), so old ones are only cleared at the next start, after a day.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use image::{RgbaImage, imageops};
+use tauri::{AppHandle, Emitter, WebviewWindow};
+
+use crate::capture::{self, CaptureState};
+use crate::settings;
+use crate::util::err;
+
+const PREVIEW: &str = ".preview.png";
+/// Folder names for untouched captures, which the library already has.
+const CAPTURE: &str = "capture-";
+const EDITED: &str = "edited-";
+
+fn root() -> PathBuf {
+    std::env::temp_dir().join("GrabThat-drag")
+}
+
+fn new_folder(kind: &str) -> Result<PathBuf, String> {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let name = format!("{kind}{}-{}-{}", chrono::Local::now().timestamp_millis(), std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed));
+    let dir = root().join(name);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    Ok(dir)
+}
+
+/// Writes the image, following the export settings (format, name and 1x), and a small preview
+/// to show under the pointer. Returns the file's path, for `begin`.
+fn prepare(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>, kind: &str) -> Result<String, String> {
+    let e = settings::export(app);
+    let small = settings::output_image(img, scale, &e);
+    let out = small.as_ref().unwrap_or(img);
+    let bytes = match e.format {
+        settings::Format::Png => capture::encode_png_fast(out)?,
+        f => settings::encode(out, f, &e, scale)?,
+    };
+    let dir = new_folder(kind)?;
+    let stem = settings::file_stem(&e.name_template, app_name, taken, out.width(), out.height());
+    let path = dir.join(format!("{stem}.{}", e.format.ext()));
+    std::fs::write(&path, bytes).map_err(err)?;
+    let (pw, ph) = crate::util::fit(img.width(), img.height(), 180, 180);
+    let preview = imageops::thumbnail(img, pw, ph);
+    std::fs::write(dir.join(PREVIEW), capture::encode_png_fast(&preview)?).map_err(err)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+pub fn prepare_edited(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
+    prepare(app, img, scale, app_name, taken, EDITED)
+}
+
+/// The newest capture: the one on the corner card.
+pub fn prepare_last(app: &AppHandle, state: &CaptureState) -> Result<String, String> {
+    let last = state.last.lock().unwrap().clone().ok_or("no capture yet")?;
+    prepare_capture(app, &last.image, last.scale, &last.app_name, last.taken)
+}
+
+/// A capture as it was taken.
+pub fn prepare_capture(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
+    prepare(app, img, scale, app_name, taken, CAPTURE)
+}
+
+/// Files dropped into one folder can't share a name: gives repeats a number, like Finder.
+fn distinct(names: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in names {
+        let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+        let mut pick = name.clone();
+        let mut n = 2;
+        // Finder treats upper and lower case as the same name.
+        while out.iter().any(|o| o.to_lowercase() == pick.to_lowercase()) || (n > 2 && names.contains(&pick)) {
+            pick = format!("{stem} {n}.{ext}");
+            n += 1;
+        }
+        out.push(pick);
+    }
+    out
+}
+
+/// The picture under the pointer: the first image, on a pile of blank sheets if there are more.
+fn preview(first: &Path, count: usize) -> Result<Vec<u8>, String> {
+    let bytes = std::fs::read(first.with_file_name(PREVIEW)).map_err(err)?;
+    if count < 2 {
+        return Ok(bytes);
+    }
+    const STEP: u32 = 7;
+    let top = image::load_from_memory(&bytes).map_err(err)?.to_rgba8();
+    let (w, h) = top.dimensions();
+    let sheets = (count as u32 - 1).min(2);
+    let mut pile = RgbaImage::new(w + STEP * sheets, h + STEP * sheets);
+    for s in (1..=sheets).rev() {
+        let sheet = RgbaImage::from_fn(w, h, |x, y| {
+            let edge = x == 0 || y == 0 || x == w - 1 || y == h - 1;
+            image::Rgba(if edge { [110, 110, 116, 255] } else { [226, 226, 230, 255] })
+        });
+        imageops::replace(&mut pile, &sheet, (STEP * s) as i64, (STEP * s) as i64);
+    }
+    imageops::overlay(&mut pile, &top, 0, 0);
+    capture::encode_png_fast(&pile)
+}
+
+/// Whether a file is one of ours, one folder down.
+fn ours(path: &Path) -> bool {
+    path.parent().and_then(Path::parent) == Some(root().as_path()) && path.components().all(|c| c != std::path::Component::ParentDir)
+}
+
+/// A capture dragged from the card, for the library to recognise if it's dropped there.
+pub fn is_capture(path: &Path) -> bool {
+    let folder = path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    ours(path) && folder.starts_with(CAPTURE)
+}
+
+/// Prepared files to hand to another app: only ones made here, each with a name of its own.
+fn checked(files: Vec<String>) -> Result<Vec<PathBuf>, String> {
+    let mut paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
+    if paths.is_empty() || paths.iter().any(|p| !ours(p) || !p.is_file()) {
+        return Err("the file is missing".into());
+    }
+    let names: Vec<String> = paths.iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+    for (path, (was, name)) in paths.iter_mut().zip(names.iter().zip(distinct(&names))) {
+        if *was != name {
+            let to = path.with_file_name(name);
+            std::fs::rename(&*path, &to).map_err(err)?;
+            *path = to;
+        }
+    }
+    Ok(paths)
+}
+
+/// Opens the Mac's share menu for prepared files, beside `at` (x, y, width, height in points
+/// from the page's top left).
+#[cfg(target_os = "macos")]
+pub fn share(window: &WebviewWindow, files: Vec<String>, at: [f64; 4]) -> Result<(), String> {
+    let paths = checked(files)?;
+    let on = window.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(on.ns_window().map_err(err).and_then(|w| crate::macos::share(w, &paths, at)));
+        })
+        .map_err(err)?;
+    rx.recv().map_err(err)?
+}
+
+/// Starts dragging prepared files out of `window`. Returns false, doing nothing, if the mouse
+/// button is already up: a drag begun then would stick to the pointer. When it's over, the
+/// window gets "drag:ended" with whether another place took the files.
+pub fn begin(app: &AppHandle, window: WebviewWindow, files: Vec<String>) -> Result<bool, String> {
+    let paths = checked(files)?;
+    let preview = preview(&paths[0], paths.len())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        if !crate::macos::left_button_down() {
+            let _ = tx.send(Ok(false));
+            return;
+        }
+        let from = window.clone();
+        let started = drag::start_drag(
+            &window,
+            drag::DragItem::Files(paths),
+            drag::Image::Raw(preview),
+            move |result, at| {
+                // Let go over the window it came from: nothing was dropped anywhere.
+                let taken = matches!(result, drag::DragResult::Dropped) && !over(&from, at.x as f64, at.y as f64);
+                let _ = from.emit_to(from.label(), "drag:ended", taken);
+            },
+            drag::Options::default(),
+        );
+        let _ = tx.send(started.map(|_| true).map_err(err));
+    })
+    .map_err(err)?;
+    rx.recv().map_err(err)?
+}
+
+/// Whether a point on screen (points, from the top left) is over the window.
+fn over(window: &WebviewWindow, x: f64, y: f64) -> bool {
+    let (Ok(scale), Ok(pos), Ok(size)) = (window.scale_factor(), window.outer_position(), window.outer_size()) else { return false };
+    let (pos, size) = (pos.to_logical::<f64>(scale), size.to_logical::<f64>(scale));
+    x >= pos.x && y >= pos.y && x < pos.x + size.width && y < pos.y + size.height
+}
+
+/// Clears files from drags over a day ago.
+pub fn clean_up() {
+    for entry in std::fs::read_dir(root()).into_iter().flatten().flatten() {
+        let age = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if entry.path().is_dir() && age.is_some_and(|a| a > Duration::from_secs(86_400)) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_drags_its_own_files() {
+        let card = root().join("capture-1-2-3").join("Safari.png");
+        assert!(ours(&card) && is_capture(&card));
+        let edited = root().join("edited-1-2-3").join("Safari.png");
+        assert!(ours(&edited) && !is_capture(&edited));
+        assert!(!ours(Path::new("/etc/passwd")));
+        assert!(!ours(&root().join("..").join("secret.png")));
+        assert!(!ours(&root().join("a").join("b").join("c.png")));
+    }
+
+    #[test]
+    fn dragged_files_never_share_a_name() {
+        let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(distinct(&names(&["a.png", "b.png"])), names(&["a.png", "b.png"]));
+        assert_eq!(distinct(&names(&["a.png", "A.png", "a.png"])), names(&["a.png", "A 2.png", "a 3.png"]));
+        assert_eq!(distinct(&names(&["a.png", "a.png", "a 2.png"])), names(&["a.png", "a 3.png", "a 2.png"]));
+        assert_eq!(distinct(&names(&["v1.2 x.jpg", "v1.2 x.jpg"])), names(&["v1.2 x.jpg", "v1.2 x 2.jpg"]));
+    }
+
+    #[test]
+    fn several_files_show_as_a_pile() {
+        let dir = new_folder(CAPTURE).unwrap();
+        let img = RgbaImage::from_pixel(40, 30, image::Rgba([255, 0, 0, 255]));
+        std::fs::write(dir.join(PREVIEW), capture::encode_png_fast(&img).unwrap()).unwrap();
+        let size = |n| image::load_from_memory(&preview(&dir.join("a.png"), n).unwrap()).unwrap().to_rgba8();
+        assert_eq!(size(1).dimensions(), (40, 30));
+        assert_eq!(size(2).dimensions(), (47, 37));
+        let many = size(9);
+        assert_eq!(many.dimensions(), (54, 44));
+        assert_eq!(many.get_pixel(5, 5).0, [255, 0, 0, 255]);
+        assert_eq!(many.get_pixel(53, 0).0[3], 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn each_drag_has_its_own_folder() {
+        let (a, b) = (new_folder(CAPTURE).unwrap(), new_folder(CAPTURE).unwrap());
+        assert_ne!(a, b);
+        assert!(a.is_dir() && b.is_dir());
+        std::fs::remove_dir(a).unwrap();
+        std::fs::remove_dir(b).unwrap();
+    }
+}

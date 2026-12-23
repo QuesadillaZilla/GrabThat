@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GrabThat menu bar menu</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0A84FF}a:hover{color:#409CFF}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:default;text-align:left}
+</style>
+</helmet>
+<div style="width: 440px; height: 640px; position: relative; overflow: hidden; background: #3A4458; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; font-size: 13px; color: #F2F2F7">
+<!-- menu bar -->
+<div style="height: 28px; background: rgba(30,30,32,.55); display: flex; align-items: center; justify-content: flex-end; gap: 16px; padding: 0 14px; font-size: 13px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M2 9a15 15 0 0 1 20 0M5 13a10 10 0 0 1 14 0M8.5 16.5a5 5 0 0 1 7 0"/></svg>
+<span style="width: 28px; height: 22px; border-radius: 6px; background: rgba(255,255,255,.22); display: flex; align-items: center; justify-content: center">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" role="img" aria-label="GrabThat"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.5" fill="#FFFFFF" stroke="none"/></svg>
+</span>
+<span>Sun Dec 20  22:58</span>
+</div>
+
+<!-- native macOS menu (NSMenu via Tauri): text, template icons, key equivalents, submenus -->
+<div role="menu" aria-label="GrabThat" style="position: absolute; right: 40px; top: 32px; width: 268px; background: rgba(44,44,48,.86); backdrop-filter: blur(30px) saturate(1.6); border: 1px solid rgba(255,255,255,.16); border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,.4); padding: 5px; display: flex; flex-direction: column">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+<sc-if value="{{g.sep}}" hint-placeholder-val="{{false}}"><div style="height: 1px; background: rgba(255,255,255,.12); margin: 5px 9px"></div></sc-if>
+<sc-for list="{{g.items}}" as="m" hint-placeholder-count="3">
+<button role="menuitem" style="display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 9px; border-radius: 5px; background: {{m.bg}}; color: {{m.fg}}">
+<sc-if value="{{m.d}}" hint-placeholder-val="{{true}}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0"><path d="{{m.d}}"/></svg></sc-if>
+<sc-if value="{{m.noIcon}}" hint-placeholder-val="{{false}}"><span style="width: 15px; flex-shrink: 0"></span></sc-if>
+<span style="flex: 1">{{m.label}}</span>
+<span style="opacity: {{m.ko}}; letter-spacing: .04em">{{m.key}}</span>
+<sc-if value="{{m.sub}}" hint-placeholder-val="{{false}}"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="opacity: .6"><path d="M9 6l6 6-6 6"/></svg></sc-if>
+</button>
+</sc-for>
+</sc-for>
+</div>
+
+<!-- decision note -->
+<div style="position: absolute; left: 24px; right: 24px; bottom: 24px; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 12px; background: rgba(20,20,22,.78); color: #D1D1D6; font-size: 12px; line-height: 1.45">
+<b style="color: #F2F2F7; font-size: 13px">Native menu for M1</b>
+<span>A standard macOS menu, so keyboard, VoiceOver and dismiss behaviour come free. Recent captures move into a submenu by name. A custom panel with thumbnails is revisited after M2.</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#0A84FF","options":["#0A84FF","#BF5AF2","#FF375F","#FF453A","#FF9F0A","#FFD60A","#30D158","#8E8E93"]},"$preview":{"width":440,"height":640}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#0A84FF';
+    const item = (m) => ({ key: '', sub: false, on: false, ...m, noIcon: !m.d, d: m.d || '' });
+    const groups = [
+      [
+        { d: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4', label: 'Capture Region', key: '⌃⇧1', on: true },
+        { d: 'M3 5h18v14H3zM3 9h18', label: 'Capture Window', key: '⌃⇧2' },
+        { d: 'M3 4h18v12H3zM8 20h8M12 16v4', label: 'Capture Screen', key: '⌃⇧3' },
+        { d: 'M4 7V4h16v3M12 4v16M9 20h6', label: 'Grab Text', key: '⌃⇧4' },
+        { d: 'M12 3.5a8.5 8.5 0 1 0 .01 0zM12 9a3 3 0 1 0 .01 0z', label: 'Record Screen', key: '⌃⇧5' }
+      ],
+      [
+        { d: 'M12 3.5a8.5 8.5 0 1 0 .01 0zM12 7.5V12l3 2', label: 'Timed Capture', sub: true },
+        { d: 'M4 12a8 8 0 0 1 14-5.3M19 3v4h-4M20 12a8 8 0 0 1-14 5.3M5 21v-4h4', label: 'Repeat Last Region', key: '⌃⇧R' },
+        { d: 'M7 3h10v18H7zM12 8v7M9.5 12.5L12 15l2.5-2.5', label: 'Scrolling Capture', sub: true }
+      ],
+      [
+        { d: 'M4 6h16M4 12h16M4 18h10', label: 'Recent Captures', sub: true },
+        { d: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z', label: 'Open Library', key: '⌃⇧L' },
+        { d: 'M12 9a3 3 0 1 0 .01 0zM12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1', label: 'Settings…', key: '⌘,' }
+      ],
+      [
+        { label: 'Quit GrabThat', key: '⌘Q' }
+      ]
+    ].map((items, i) => ({
+      sep: i > 0,
+      items: items.map(item).map((m) => ({ ...m, bg: m.on ? accent : 'transparent', fg: m.on ? '#FFFFFF' : '#F2F2F7', ko: m.on ? 1 : 0.55 }))
+    }));
+    return { accent, groups };
+  }
+}
+</script>
+</body>
+</html>

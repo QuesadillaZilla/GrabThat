@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Capture overlay</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0A84FF}a:hover{color:#409CFF}
+button{font-family:inherit;cursor:default}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; position: relative; overflow: hidden; background: #3A4458; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; font-size: 13px; color: #F2F2F7">
+
+<!-- frozen desktop -->
+<div style="position: absolute; left: 0; top: 0; right: 0; height: 28px; background: rgba(30,30,32,.6); display: flex; align-items: center; gap: 20px; padding: 0 16px; font-size: 13px; color: #F2F2F7"><b>Chrome</b><span>File</span><span>Edit</span><span>View</span><span>History</span><span style="flex: 1"></span><span>Sun Dec 20  22:58</span></div>
+<div style="position: absolute; left: 60px; top: 70px; width: 760px; height: 600px; background: #FFFFFF; border-radius: 14px; color: #1F2328; overflow: hidden; font-family: Inter, sans-serif">
+<div style="height: 36px; background: #F1F3F5; border-bottom: 1px solid #E1E4E8"></div>
+<div style="padding: 28px 36px; display: flex; flex-direction: column; gap: 14px">
+<b style="font-size: 22px">Release checklist</b>
+<div style="height: 10px; width: 80%; background: #E9ECEF; border-radius: 5px"></div>
+<div style="height: 10px; width: 65%; background: #E9ECEF; border-radius: 5px"></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 10px">
+<div style="height: 130px; border-radius: 10px; background: #EEF4FF; border: 1px solid #D6E4FF; padding: 14px; box-sizing: border-box"><b>Build</b><div style="margin-top: 8px; color: #57606A">Passing · 4m 12s</div></div>
+<div style="height: 130px; border-radius: 10px; background: #FFF4E5; border: 1px solid #FFE1B3; padding: 14px; box-sizing: border-box"><b>QA</b><div style="margin-top: 8px; color: #57606A">2 open issues</div></div>
+<div style="height: 130px; border-radius: 10px; background: #EAF7EE; border: 1px solid #C7EBD1; padding: 14px; box-sizing: border-box"><b>Docs</b><div style="margin-top: 8px; color: #57606A">Ready</div></div>
+</div>
+<div style="height: 10px; width: 90%; background: #E9ECEF; border-radius: 5px; margin-top: 10px"></div>
+<div style="height: 10px; width: 55%; background: #E9ECEF; border-radius: 5px"></div>
+<div style="height: 120px; border-radius: 10px; background: #F8F9FA; border: 1px solid #E9ECEF"></div>
+</div>
+</div>
+<div style="position: absolute; left: 860px; top: 140px; width: 360px; height: 420px; background: #1E1E20; border-radius: 14px"></div>
+
+<!-- dim outside the selection -->
+<div style="position: absolute; left: 0; top: 0; width: 1280px; height: 168px; background: rgba(0,0,0,.45)"></div>
+<div style="position: absolute; left: 0; top: 168px; width: 92px; height: 384px; background: rgba(0,0,0,.45)"></div>
+<div style="position: absolute; left: 756px; top: 168px; width: 524px; height: 384px; background: rgba(0,0,0,.45)"></div>
+<div style="position: absolute; left: 0; top: 552px; width: 1280px; height: 248px; background: rgba(0,0,0,.45)"></div>
+
+<!-- selection, mid-drag: adjust with Space / ⇧ / arrows before releasing -->
+<div style="position: absolute; left: 92px; top: 168px; width: 664px; height: 384px; box-sizing: border-box; border: 1px solid rgba(255,255,255,.9); border-radius: 2px"></div>
+
+<!-- crosshair -->
+<div style="position: absolute; left: 756px; top: 0; width: 1px; height: 800px; background: rgba(255,255,255,.3)"></div>
+<div style="position: absolute; left: 0; top: 552px; width: 1280px; height: 1px; background: rgba(255,255,255,.3)"></div>
+
+<!-- loupe -->
+<div style="position: absolute; left: 790px; top: 584px; display: flex; flex-direction: column; align-items: center; gap: 8px">
+<div style="width: 120px; height: 120px; border-radius: 60px; overflow: hidden; border: 3px solid #FFFFFF; box-shadow: 0 10px 30px rgba(0,0,0,.5); display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); background: #FFFFFF">
+<sc-for list="{{pixels}}" as="px" hint-placeholder-count="64"><span style="background: {{px}}"></span></sc-for>
+</div>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 12px; border-radius: 10px; background: rgba(30,30,32,.8); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,.12); font-size: 12px; font-variant-numeric: tabular-nums">
+<span style="font-weight: 600">1328 × 768</span>
+<span style="color: #AEAEB2; font-size: 11px">x 1512  y 1104</span>
+</div>
+</div>
+
+<!-- hint capsule with capture-mode switcher -->
+<div style="position: absolute; left: 50%; top: 50px; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; padding: 5px; border-radius: 999px; background: rgba(40,40,42,.78); backdrop-filter: blur(24px); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 10px 30px rgba(0,0,0,.35); white-space: nowrap; font-size: 12px; color: #D1D1D6">
+<span role="group" aria-label="Capture mode" style="display: flex; background: rgba(255,255,255,.08); border-radius: 999px; padding: 2px">
+<button aria-pressed="true" style="padding: 5px 12px; border: 0; border-radius: 999px; background: {{accent}}; color: #FFFFFF; font-weight: 600; font-size: 12px">Region</button>
+<button aria-pressed="false" style="padding: 5px 12px; border: 0; border-radius: 999px; background: transparent; color: #D1D1D6; font-size: 12px">Window</button>
+<button aria-pressed="false" style="padding: 5px 12px; border: 0; border-radius: 999px; background: transparent; color: #D1D1D6; font-size: 12px">Screen</button>
+<button aria-pressed="false" style="padding: 5px 12px; border: 0; border-radius: 999px; background: transparent; color: #D1D1D6; font-size: 12px">Text</button>
+<button aria-pressed="false" style="padding: 5px 12px; border: 0; border-radius: 999px; background: transparent; color: #D1D1D6; font-size: 12px">Record</button>
+</span>
+<span style="padding: 0 8px">Release to copy · hold Space to move · ⇧ square · arrows nudge · esc cancel</span>
+<span style="padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.08)">Frozen</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#0A84FF","options":["#0A84FF","#BF5AF2","#FF375F","#FF453A","#FF9F0A","#FFD60A","#30D158","#8E8E93"]},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#0A84FF';
+    const px = [];
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      let col = '#F8F9FA';
+      if (r < 3 && c < 5) col = '#E9ECEF';
+      if (c === 4 || r === 4) col = (r === 4 && c === 4) ? accent : accent + '55';
+      if (c > 5 && r > 5) col = '#4A5468';
+      px.push(col);
+    }
+    return { accent, pixels: px };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GrabThat library</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0A84FF}a:hover{color:#409CFF}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:default;text-align:left}
+mark{background:rgba(255,214,10,.28);color:#FFF3B0;border-radius:3px;padding:0 2px}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1E1E20; color: #F2F2F7; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; font-size: 13px; display: flex; overflow: hidden; border-radius: 16px; border: 1px solid rgba(255,255,255,.1); padding: 8px; gap: 0">
+
+<!-- Floating translucent sidebar -->
+<div style="width: 224px; flex-shrink: 0; background: #2A2A2D; border-radius: 12px; border: 1px solid rgba(255,255,255,.06); padding: 14px 10px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px">
+<div style="display: flex; gap: 8px; margin: 0 6px 20px" aria-hidden="true">
+<span style="width: 12px; height: 12px; border-radius: 6px; background: #FF5F57"></span><span style="width: 12px; height: 12px; border-radius: 6px; background: #FEBC2E"></span><span style="width: 12px; height: 12px; border-radius: 6px; background: #28C840"></span>
+</div>
+<span style="font-size: 11px; font-weight: 600; color: #8E8E93; padding: 4px 8px">Library</span>
+<button aria-current="true" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: 8px; background: rgba(255,255,255,.1)">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+<span style="flex: 1; font-weight: 500">All Captures</span><span style="color: #8E8E93">1,284</span></button>
+<button style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg>
+<span style="flex: 1">Images</span><span style="color: #8E8E93">1,201</span></button>
+<button style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg>
+<span style="flex: 1">Recordings</span><span style="color: #8E8E93">83</span></button>
+<button style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{accent}}" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>
+<span style="flex: 1">Favourites</span><span style="color: #8E8E93">42</span></button>
+<span style="font-size: 11px; font-weight: 600; color: #8E8E93; padding: 18px 8px 4px">Tags</span>
+<button style="display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px"><span style="width: 9px; height: 9px; border-radius: 5px; background: #FF453A"></span>Bug</button>
+<button style="display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px"><span style="width: 9px; height: 9px; border-radius: 5px; background: #0A84FF"></span>Docs</button>
+<button style="display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px"><span style="width: 9px; height: 9px; border-radius: 5px; background: #30D158"></span>Design review</button>
+<button style="display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px"><span style="width: 9px; height: 9px; border-radius: 5px; background: #FFD60A"></span>Finance</button>
+<span style="font-size: 11px; font-weight: 600; color: #8E8E93; padding: 18px 8px 4px">Apps</span>
+<button style="display: flex; align-items: center; height: 30px; padding: 0 10px">Chrome</button>
+<button style="display: flex; align-items: center; height: 30px; padding: 0 10px">Figma</button>
+<button style="display: flex; align-items: center; height: 30px; padding: 0 10px">Slack</button>
+<button style="display: flex; align-items: center; height: 30px; padding: 0 10px">Terminal</button>
+<div style="flex: 1"></div>
+<div style="display: flex; flex-direction: column; gap: 4px; padding: 10px; border-top: 1px solid rgba(255,255,255,.06)">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #C7C7CC">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8E8E93" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+<span>Keeping unstarred for 30 days</span>
+</div>
+<span style="font-size: 11px; color: #8E8E93; padding-left: 22px">3.2 GB on this Mac · 42 starred kept</span>
+</div>
+</div>
+
+<!-- Content -->
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<!-- toolbar -->
+<div style="height: 52px; flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 12px 0 20px">
+<div style="display: flex; flex-direction: column; line-height: 1.2; flex: 1">
+<span style="font-size: 15px; font-weight: 700">All Captures</span>
+<span style="color: #8E8E93; font-size: 11px">3 results for “invoice 4417”</span>
+</div>
+<div role="group" aria-label="View" style="display: flex; padding: 2px; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08)">
+<button aria-label="Grid" aria-pressed="true" style="width: 36px; height: 30px; border-radius: 999px; background: rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#F2F2F7" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button>
+<button aria-label="List" aria-pressed="false" style="width: 36px; height: 30px; border-radius: 999px; display: flex; align-items: center; justify-content: center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#AEAEB2" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></button>
+</div>
+<label style="width: 280px; height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); box-shadow: 0 0 0 3px {{accentRing}}">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#AEAEB2" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+<input aria-label="Search captures, including text inside images" value="invoice 4417" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: #F2F2F7; font: inherit">
+<button aria-label="Clear search" style="width: 16px; height: 16px; border-radius: 8px; background: #636366; color: #1E1E20; font-size: 10px; display: flex; align-items: center; justify-content: center">✕</button>
+</label>
+</div>
+<!-- scope chips -->
+<div style="display: flex; gap: 8px; align-items: center; padding: 4px 20px 14px">
+<button aria-pressed="true" style="padding: 5px 12px; border-radius: 999px; background: {{accent}}; color: #FFFFFF; font-weight: 500">Text in image</button>
+<button aria-pressed="false" style="padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.07)">Titles</button>
+<button aria-pressed="false" style="padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.07)">Tags</button>
+<span style="width: 1px; height: 18px; background: rgba(255,255,255,.12); margin: 0 4px"></span>
+<button style="padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.07)">Last 30 days ⌄</button>
+<button style="padding: 5px 12px; border-radius: 999px; background: rgba(255,255,255,.07)">Any app ⌄</button>
+</div>
+
+<!-- results: only the captures that match -->
+<div style="flex: 1; min-height: 0; padding: 0 20px 16px; display: flex; flex-direction: column; gap: 22px; overflow: hidden">
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px">
+<sc-for list="{{cards}}" as="c" hint-placeholder-count="3">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<div style="height: 300px; border-radius: 12px; background: {{c.thumb}}; position: relative; overflow: hidden; padding: 18px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; box-shadow: {{c.ring}}">
+<div style="height: 10px; width: 46%; border-radius: 5px; background: {{c.ink}}"></div>
+<div style="height: 7px; width: 85%; border-radius: 4px; background: {{c.ink2}}"></div>
+<div style="height: 7px; width: 70%; border-radius: 4px; background: {{c.ink2}}"></div>
+<div style="height: 7px; width: 78%; border-radius: 4px; background: {{c.ink2}}"></div>
+<div style="height: 7px; width: 62%; border-radius: 4px; background: {{c.ink2}}"></div>
+<div style="height: 7px; width: 88%; border-radius: 4px; background: {{c.ink2}}"></div>
+<div style="height: 7px; width: 54%; border-radius: 4px; background: {{c.ink2}}"></div>
+<div style="height: 7px; width: 74%; border-radius: 4px; background: {{c.ink2}}"></div>
+<!-- highlight drawn from the OCR word box for the match -->
+<div style="position: absolute; left: {{c.hx}}; top: {{c.hy}}; width: {{c.hw}}; height: 20px; border-radius: 4px; background: rgba(255,214,10,.45); box-shadow: 0 0 0 1.5px rgba(255,214,10,.9)"></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 3px; padding: 0 4px">
+<span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{c.title}}</span>
+<span style="color: #8E8E93; font-size: 12px">{{c.meta}}</span>
+<span style="color: #C7C7CC; font-size: 12px; line-height: 1.4; margin-top: 2px">…{{c.pre}}<mark>{{c.match}}</mark>{{c.post}}…</span>
+</div>
+</div>
+</sc-for>
+</div>
+<div style="display: flex; align-items: center; gap: 10px; color: #8E8E93; font-size: 12px; padding: 0 4px">
+<span>No other captures in the last 30 days contain this text.</span>
+<button style="color: {{accentText}}; font-weight: 500">Search all time</button>
+</div>
+</div>
+
+<!-- bottom action bar -->
+<div style="display: flex; justify-content: center; padding-bottom: 14px">
+<div style="display: flex; align-items: center; gap: 6px; padding: 5px 5px 5px 16px; border-radius: 999px; background: rgba(50,50,52,.85); backdrop-filter: blur(20px); border: 1px solid rgba(255,255,255,.1); box-shadow: 0 10px 30px rgba(0,0,0,.35)">
+<span style="color: #C7C7CC; margin-right: 6px">1 selected</span>
+<button style="padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.08)">Quick Look</button>
+<button style="padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.08)">Show in Finder</button>
+<button style="padding: 7px 12px; border-radius: 999px; background: rgba(255,255,255,.08)">Copy</button>
+<a href="Main.dc.html" style="padding: 7px 14px; border-radius: 999px; background: {{accent}}; color: #FFFFFF; font-weight: 600; text-decoration: none">Open in Editor</a>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#0A84FF","options":["#0A84FF","#BF5AF2","#FF375F","#FF453A","#FF9F0A","#FFD60A","#30D158","#8E8E93"]},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const accent = this.props.accent ?? '#0A84FF';
+    const L = { thumb: '#F2F3F5', ink: '#9AA1AB', ink2: '#D5D9DE' };
+    const D = { thumb: '#2C2F36', ink: '#6B7280', ink2: '#40444F' };
+    // hx/hy/hw: where OCR found the matched words in each image.
+    const raw = [
+      { ...L, title: 'Billing — Chrome', meta: 'Chrome · Today, 22:58', pre: 'Acme Studio ', match: 'Invoice #4417', post: ' $1,180.00', hx: '16px', hy: '118px', hw: '62%', sel: true },
+      { ...L, title: 'Invoice PDF preview', meta: 'Preview · Dec 14', pre: '', match: 'INVOICE 4417', post: ' · Net 30', hx: '14px', hy: '12px', hw: '52%' },
+      { ...D, title: '#finance thread', meta: 'Slack · Dec 12', pre: 'resend ', match: 'invoice 4417', post: ' to Dana', hx: '60px', hy: '170px', hw: '48%' }
+    ];
+    return {
+      accent,
+      accentRing: accent + '55',
+      accentText: accent === '#8E8E93' ? '#C7C7CC' : accent,
+      cards: raw.map((c) => ({ ...c, ring: c.sel ? '0 0 0 3px ' + accent : '0 0 0 1px rgba(255,255,255,.06)' }))
+    };
+  }
+}
+</script>
+</body>
+</html>

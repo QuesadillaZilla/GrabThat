@@ -1,0 +1,407 @@
+//! macOS-specific glue: overlay window level, cursor location, Screen Recording permission.
+
+use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::rc::Retained;
+use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
+use objc2_app_kit::{NSApplication, NSEvent, NSPasteboard, NSWindow, NSWindowCollectionBehavior};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+/// True if this process already has the Screen Recording permission.
+pub fn has_screen_capture_access() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+/// Asks the OS for Screen Recording permission. The first call shows the system prompt;
+/// later calls return the current state. macOS needs an app restart after granting.
+pub fn request_screen_capture_access() -> bool {
+    unsafe { CGRequestScreenCaptureAccess() }
+}
+
+/// Mouse location in global "top-left origin" points (the same space CGDisplayBounds uses).
+/// `primary_height` is the height in points of the primary display, used to flip AppKit's
+/// bottom-left origin.
+pub fn cursor_location_top_left(primary_height: f64) -> (f64, f64) {
+    let p = NSEvent::mouseLocation();
+    (p.x, primary_height - p.y)
+}
+
+/// Lifts the capture overlay above the menu bar and Dock, and lets it appear on every
+/// Space, including over full-screen apps. Must run on the main thread.
+pub fn make_overlay_window(ns_window: *mut std::ffi::c_void) {
+    if ns_window.is_null() {
+        return;
+    }
+    // SAFETY: Tauri hands us a valid NSWindow pointer that lives as long as the window.
+    let window: &NSWindow = unsafe { &*(ns_window as *const NSWindow) };
+    // NSScreenSaverWindowLevel (1000): above the menu bar (24) and pop-up menus (101).
+    window.setLevel(1000);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+    window.setHasShadow(false);
+}
+
+/// Stops the overlay being resized or moved by the user mid-capture (it was possible to drag
+/// a corner and shrink the frozen screen). The resize flag alone isn't enough, so its minimum
+/// and maximum size are pinned to its current size as well; those only limit the user, not
+/// `setFrame`, so call this again each time the overlay is placed on a display. Main thread.
+pub fn lock_overlay_frame(ns_window: *mut std::ffi::c_void) {
+    if ns_window.is_null() {
+        return;
+    }
+    // SAFETY: as in `make_overlay_window`.
+    let window: &NSWindow = unsafe { &*(ns_window as *const NSWindow) };
+    window.setStyleMask(window.styleMask() & !objc2_app_kit::NSWindowStyleMask::Resizable);
+    window.setMovable(false);
+    let size = window.frame().size;
+    window.setMinSize(size);
+    window.setMaxSize(size);
+}
+
+/// The app that was in front when a capture started, so focus can go back to it.
+#[derive(Clone, Debug)]
+pub struct FrontApp {
+    pub pid: i32,
+    pub name: String,
+}
+
+pub fn frontmost_app() -> Option<FrontApp> {
+    let app = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    Some(FrontApp {
+        pid: app.processIdentifier(),
+        name: app.localizedName().map(|n| n.to_string()).unwrap_or_default(),
+    })
+}
+
+/// Brings an app back to the front, e.g. after the capture overlay closes.
+pub fn activate_app(pid: i32) {
+    if pid == std::process::id() as i32 {
+        return;
+    }
+    if let Some(app) = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+        #[allow(deprecated)]
+        app.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::empty());
+    }
+}
+
+/// Floats the after-capture card and pinned images above normal windows and the Dock,
+/// on every Space.
+pub fn make_floating_panel(ns_window: *mut std::ffi::c_void) {
+    if ns_window.is_null() {
+        return;
+    }
+    let window: &NSWindow = unsafe { &*(ns_window as *const NSWindow) };
+    // NSStatusWindowLevel (25): above the Dock (20), below the capture overlay.
+    window.setLevel(25);
+    window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::IgnoresCycle,
+    );
+}
+
+/// A window on screen, for window capture (PRD IC-4). Bounds are global top-left-origin
+/// points, the same space as `capture::Display`.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct WindowInfo {
+    pub id: u32,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub app: String,
+    pub title: String,
+}
+
+/// Normal app windows on screen, front to back, leaving out invisible ones and tiny ones
+/// (status items, tooltips). GrabThat's own library, editor, Settings and About windows are
+/// included, so they can be captured too; its capture tools (overlay, card, countdown, frame,
+/// pins) float above the normal layer, so the layer check leaves them out.
+pub fn list_windows() -> Vec<WindowInfo> {
+    use objc2::runtime::AnyObject;
+    use objc2_core_graphics::{kCGNullWindowID, CGWindowListCopyWindowInfo, CGWindowListOption};
+    use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
+
+    let Some(list) = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    ) else {
+        return Vec::new();
+    };
+    // SAFETY: CFArray and NSArray are toll-free bridged; each entry is a CFDictionary
+    // (bridged to NSDictionary) with string keys, and `list` outlives the borrow.
+    let list: &NSArray<NSDictionary<NSString, AnyObject>> = unsafe { &*((&*list) as *const _ as *const _) };
+
+    let key = |d: &NSDictionary<NSString, AnyObject>, k: &str| d.objectForKey(&NSString::from_str(k));
+    let num = |d: &NSDictionary<NSString, AnyObject>, k: &str| {
+        key(d, k).and_then(|o| o.downcast::<NSNumber>().ok()).map(|n| n.as_f64())
+    };
+    let text = |d: &NSDictionary<NSString, AnyObject>, k: &str| {
+        key(d, k).and_then(|o| o.downcast::<NSString>().ok()).map(|s| s.to_string()).unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    for d in list.iter() {
+        if num(&d, "kCGWindowLayer") != Some(0.0)
+            || num(&d, "kCGWindowAlpha").unwrap_or(1.0) <= 0.01
+        {
+            continue;
+        }
+        let Some(bounds) = key(&d, "kCGWindowBounds").and_then(|o| o.downcast::<NSDictionary>().ok()) else {
+            continue;
+        };
+        // SAFETY: kCGWindowBounds is a dictionary of string keys to numbers.
+        let bounds: &NSDictionary<NSString, AnyObject> = unsafe { &*((&*bounds) as *const _ as *const _) };
+        let (Some(x), Some(y), Some(w), Some(h)) =
+            (num(bounds, "X"), num(bounds, "Y"), num(bounds, "Width"), num(bounds, "Height"))
+        else {
+            continue;
+        };
+        if w < 40.0 || h < 40.0 {
+            continue;
+        }
+        out.push(WindowInfo {
+            id: num(&d, "kCGWindowNumber").unwrap_or(0.0) as u32,
+            x,
+            y,
+            w,
+            h,
+            app: text(&d, "kCGWindowOwnerName"),
+            title: text(&d, "kCGWindowName"),
+        });
+    }
+    out
+}
+
+// ---- Auto-scroll (PRD IC-10) -----------------------------------------------------------------
+
+/// True if GrabThat may send scroll events to other apps (the Accessibility permission).
+pub fn can_post_events() -> bool {
+    objc2_core_graphics::CGPreflightPostEventAccess()
+}
+
+/// Asks for that permission; macOS shows its own prompt the first time.
+pub fn request_post_events() -> bool {
+    objc2_core_graphics::CGRequestPostEventAccess()
+}
+
+/// Moves the pointer to a global top-left-origin point.
+pub fn move_cursor(x: f64, y: f64) {
+    objc2_core_graphics::CGWarpMouseCursorPosition(objc2_foundation::NSPoint::new(x, y));
+}
+
+/// Scrolls down by `points` over a global top-left-origin point.
+pub fn scroll_down(x: f64, y: f64, points: i32) {
+    use objc2_core_graphics::{CGEvent, CGEventTapLocation, CGScrollEventUnit};
+    // In wheel-sized pieces, as a real scroll would come.
+    let mut left = points;
+    while left > 0 {
+        let n = left.min(100);
+        left -= n;
+        let Some(e) = CGEvent::new_scroll_wheel_event2(None, CGScrollEventUnit::Pixel, 1, -n, 0, 0) else { return };
+        CGEvent::set_location(Some(&e), objc2_foundation::NSPoint::new(x, y));
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&e));
+    }
+}
+
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+/// AppKit's "may I quit?": yes, unless the editor has unsaved work. Then the answer is "not
+/// now", and the app quits by itself once the editor has saved or asked.
+extern "C-unwind" fn should_terminate(_this: &AnyObject, _cmd: Sel, _sender: *mut AnyObject) -> usize {
+    match APP.get() {
+        Some(app) if crate::editor::has_unsaved(app) => {
+            crate::editor::quit(app);
+            0 // NSTerminateCancel
+        }
+        _ => 1, // NSTerminateNow
+    }
+}
+
+/// Makes ⌘Q, the Dock's Quit and logging out go through `editor::quit`. Tauri's app delegate
+/// doesn't answer this question, so the method is added to it. Must run on the main thread.
+pub fn ask_before_quitting(app: &tauri::AppHandle) {
+    let _ = APP.set(app.clone());
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let ns = NSApplication::sharedApplication(mtm);
+    let delegate: *mut AnyObject = unsafe { msg_send![&*ns, delegate] };
+    if delegate.is_null() {
+        return log::warn!("no app delegate: quitting won't ask about unsaved work");
+    }
+    // SAFETY: the function matches applicationShouldTerminate:'s signature (NSUInteger return,
+    // one object argument), and the class outlives the app.
+    let added = unsafe {
+        let class = (*delegate).class() as *const AnyClass as *mut AnyClass;
+        let imp: extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize = should_terminate;
+        objc2::ffi::class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject) -> usize, Imp>(imp), c"Q@:@".as_ptr())
+    };
+    if !added.as_bool() {
+        log::warn!("quitting won't ask about unsaved work");
+    }
+}
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn CopySymbolicHotKeys(out: *mut *mut NSArray<NSDictionary<NSString, NSNumber>>) -> i32;
+}
+
+/// The shortcuts macOS has switched on for itself, as (key code, Carbon modifier flags).
+pub fn system_shortcuts() -> Vec<(i64, i64)> {
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: on success this hands over a CFArray of CFDictionaries (toll-free bridged) that we
+    // own; `from_raw` takes that ownership and releases it.
+    let list = unsafe {
+        if CopySymbolicHotKeys(&mut raw) != 0 {
+            return Vec::new();
+        }
+        Retained::from_raw(raw)
+    };
+    let Some(list) = list else { return Vec::new() };
+    let num = |d: &NSDictionary<NSString, NSNumber>, k: &str| d.objectForKey(&NSString::from_str(k)).map(|n| n.as_i64());
+    list.iter()
+        .filter(|d| num(d, "kHISymbolicHotKeyEnabled") == Some(1))
+        .filter_map(|d| Some((num(&d, "kHISymbolicHotKeyCode")?, num(&d, "kHISymbolicHotKeyModifiers")? & 0x1b00)))
+        .collect()
+}
+
+/// Goes up each time anything is copied, in any app.
+pub fn clipboard_count() -> i64 {
+    NSPasteboard::generalPasteboard().changeCount() as i64
+}
+
+/// Whether the left mouse button is down right now, in any app.
+pub fn left_button_down() -> bool {
+    NSEvent::pressedMouseButtons() & 1 == 1
+}
+
+/// The files on the clipboard, when files were copied in Finder.
+pub fn copied_files() -> Vec<std::path::PathBuf> {
+    files_on(&NSPasteboard::generalPasteboard())
+}
+
+fn files_on(board: &NSPasteboard) -> Vec<std::path::PathBuf> {
+    let Some(items) = board.pasteboardItems() else { return Vec::new() };
+    let kind = NSString::from_str("public.file-url");
+    items
+        .iter()
+        .filter_map(|i| i.stringForType(&kind))
+        .filter_map(|s| NSURL::URLWithString(&s))
+        // Finder may refer to a file by number; this gives its path.
+        .filter_map(|u| u.filePathURL().and_then(|u| u.path()))
+        .map(|p| p.to_string().into())
+        .collect()
+}
+
+/// Sends an Edit menu command to whatever has the keyboard, as the system's own items do.
+/// Main thread only.
+pub fn edit_native(what: &str) {
+    let action = match what {
+        "undo" => sel!(undo:),
+        "redo" => sel!(redo:),
+        "cut" => sel!(cut:),
+        "copy" => sel!(copy:),
+        "paste" => sel!(paste:),
+        "select-all" => sel!(selectAll:),
+        "delete" => sel!(delete:),
+        _ => return,
+    };
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    // SAFETY: standard actions, sent down the responder chain (no target).
+    unsafe { NSApplication::sharedApplication(mtm).sendAction_to_from(action, None, None) };
+}
+
+/// The icon of the app with this name, as a 64 px PNG: one that's running (it may go by another
+/// name than its file, like "Code"), or else one that's installed.
+pub fn app_icon(name: &str) -> Option<Vec<u8>> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSWorkspace};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    objc2::rc::autoreleasepool(|_| {
+        let ws = NSWorkspace::sharedWorkspace();
+        let name = NSString::from_str(name);
+        let running = ws
+            .runningApplications()
+            .iter()
+            .find(|a| a.localizedName().is_some_and(|n| n == name))
+            .and_then(|a| a.bundleURL()?.path());
+        #[allow(deprecated)] // nothing newer finds an app by its name
+        let path = running.or_else(|| ws.fullPathForApplication(&name))?;
+        let icon = ws.iconForFile(&path);
+        let mut size = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(64.0, 64.0));
+        // SAFETY: the rectangle outlives the call, and there are no hints.
+        let picture = unsafe { icon.CGImageForProposedRect_context_hints(&mut size, None, None) }?;
+        let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &picture);
+        // SAFETY: no properties are given.
+        let png = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+        Some(png.to_vec())
+    })
+}
+
+/// Opens the share menu (AirDrop, Messages, Mail…) for files, beside a rectangle of the window's
+/// page (x, y, width, height from the top left). Main thread.
+pub fn share(ns_window: *mut std::ffi::c_void, files: &[std::path::PathBuf], [x, y, w, h]: [f64; 4]) -> Result<(), String> {
+    use objc2_app_kit::NSSharingServicePicker;
+    use objc2_foundation::{NSPoint, NSRect, NSRectEdge, NSSize};
+
+    if ns_window.is_null() {
+        return Err("the window is gone".into());
+    }
+    // SAFETY: Tauri hands us a valid NSWindow pointer that lives as long as the window.
+    let window: &NSWindow = unsafe { &*(ns_window as *const NSWindow) };
+    let view = window.contentView().ok_or("the window has nothing in it")?;
+    let urls: Vec<Retained<AnyObject>> = files
+        .iter()
+        .map(|f| NSURL::fileURLWithPath(&NSString::from_str(&f.to_string_lossy())).into_super().into_super())
+        .collect();
+    let items = NSArray::from_retained_slice(&urls);
+    // SAFETY: file URLs are what the picker takes.
+    let picker = unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
+    // AppKit counts up from the bottom, unless the view is flipped.
+    let (top, below) = if view.isFlipped() { (y, NSRectEdge::MaxY) } else { (view.bounds().size.height - y - h, NSRectEdge::MinY) };
+    picker.showRelativeToRect_ofView_preferredEdge(NSRect::new(NSPoint::new(x, top), NSSize::new(w, h)), &view, below);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn finds_the_icon_of_an_installed_app() {
+        let png = super::app_icon("Safari").expect("Safari has an icon");
+        let icon = image::load_from_memory(&png).unwrap();
+        assert!(icon.width() == icon.height() && (32..=256).contains(&icon.width()), "{} px", icon.width());
+        assert!(super::app_icon("No Such App 4417").is_none());
+    }
+
+    use super::*;
+
+    #[test]
+    fn reads_files_copied_in_finder() {
+        let file = std::env::temp_dir().join(format!("Snap märk {}.png", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&file.to_string_lossy()));
+        // A clipboard of our own, so the user's is left alone.
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let kind = NSString::from_str("public.file-url");
+        // As a path, and by number as Finder may give it.
+        for u in [url.clone(), url.fileReferenceURL().unwrap()] {
+            board.clearContents();
+            board.setString_forType(&u.absoluteString().unwrap(), &kind);
+            let got = files_on(&board);
+            assert_eq!(got.len(), 1);
+            // The same file; macOS may spell "ä" differently in the path.
+            assert_eq!(got[0].canonicalize().unwrap(), file.canonicalize().unwrap());
+        }
+        board.clearContents();
+        board.setString_forType(&NSString::from_str("hello"), &NSString::from_str("public.utf8-plain-text"));
+        assert!(files_on(&board).is_empty());
+        std::fs::remove_file(&file).unwrap();
+    }
+}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>After-capture card</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#0A84FF}a:hover{color:#409CFF}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:default}
+</style>
+</helmet>
+<div style="width: 760px; height: 640px; position: relative; overflow: hidden; background: #3A4458; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; font-size: 13px; color: #F2F2F7">
+
+<!-- desktop: bottom-right corner of the screen, the capture overlay already gone -->
+<div style="position: absolute; left: -40px; top: 40px; width: 560px; height: 520px; background: #FFFFFF; border-radius: 14px; color: #1F2328; overflow: hidden; font-family: Inter, sans-serif; box-shadow: 0 20px 50px rgba(0,0,0,.35)">
+<div style="height: 36px; background: #F1F3F5; border-bottom: 1px solid #E1E4E8"></div>
+<div style="padding: 28px 36px 28px 76px; display: flex; flex-direction: column; gap: 14px">
+<b style="font-size: 22px">Release checklist</b>
+<div style="height: 10px; width: 80%; background: #E9ECEF; border-radius: 5px"></div>
+<div style="height: 10px; width: 65%; background: #E9ECEF; border-radius: 5px"></div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 10px">
+<div style="height: 120px; border-radius: 10px; background: #EEF4FF; border: 1px solid #D6E4FF; padding: 14px; box-sizing: border-box"><b>Build</b><div style="margin-top: 8px; color: #57606A">Passing · 4m 12s</div></div>
+<div style="height: 120px; border-radius: 10px; background: #FFF4E5; border: 1px solid #FFE1B3; padding: 14px; box-sizing: border-box"><b>QA</b><div style="margin-top: 8px; color: #57606A">2 open issues</div></div>
+</div>
+<div style="height: 10px; width: 90%; background: #E9ECEF; border-radius: 5px; margin-top: 10px"></div>
+<div style="height: 10px; width: 55%; background: #E9ECEF; border-radius: 5px"></div>
+</div>
+</div>
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 6px; background: rgba(30,30,32,.35)"></div>
+
+<!-- corner card: the image is already on the clipboard -->
+<div role="status" aria-label="Capture copied" style="position: absolute; right: 24px; bottom: 24px; width: 300px; padding: 10px; box-sizing: border-box; border-radius: 16px; background: rgba(40,40,42,.82); backdrop-filter: blur(24px); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 18px 44px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; gap: 10px; align-items: flex-start">
+<div aria-label="Capture preview, drag into any app" style="width: 112px; height: 66px; flex-shrink: 0; border-radius: 8px; background: #FFFFFF; overflow: hidden; padding: 8px; box-sizing: border-box; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; box-shadow: 0 0 0 1px rgba(255,255,255,.12)">
+<span style="border-radius: 3px; background: #EEF4FF; border: 1px solid #D6E4FF"></span>
+<span style="border-radius: 3px; background: #FFF4E5; border: 1px solid #FFE1B3"></span>
+<span style="border-radius: 3px; background: #EAF7EE; border: 1px solid #C7EBD1"></span>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding-top: 2px">
+<span style="display: flex; align-items: center; gap: 6px; font-weight: 600">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+Copied
+</span>
+<span style="color: #AEAEB2; font-size: 12px; font-variant-numeric: tabular-nums">1328 × 768 · Chrome</span>
+<span style="color: #8E8E93; font-size: 11px">Drag the preview into any app</span>
+</div>
+<button aria-label="Dismiss" style="width: 24px; height: 24px; border-radius: 12px; background: rgba(255,255,255,.08); color: #AEAEB2; display: flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+</div>
+<div style="display: flex; gap: 6px">
+<button style="flex: 1; height: 32px; border-radius: 999px; background: {{accent}}; color: #FFFFFF; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z"/></svg>Edit</button>
+<button style="flex: 1; height: 32px; border-radius: 999px; background: rgba(255,255,255,.1); display: flex; align-items: center; justify-content: center; gap: 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Save</button>
+<button style="flex: 1; height: 32px; border-radius: 999px; background: rgba(255,255,255,.1); display: flex; align-items: center; justify-content: center; gap: 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg>Pin</button>
+</div>
+<div style="height: 3px; border-radius: 2px; background: rgba(255,255,255,.1)" aria-hidden="true"><div style="width: 62%; height: 3px; border-radius: 2px; background: rgba(255,255,255,.45)"></div></div>
+</div>
+
+<!-- caption -->
+<div style="position: absolute; left: 24px; bottom: 24px; width: 380px; display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-radius: 12px; background: rgba(20,20,22,.78); color: #D1D1D6; font-size: 12px; line-height: 1.45">
+<b style="color: #F2F2F7; font-size: 13px">Release = copied. No extra click.</b>
+<span>The card fades after 5 s; hovering keeps it open. Edit opens the editor, Save writes a file, Pin floats it on screen. "Show toolbar first" stays available as a preference.</span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#0A84FF","options":["#0A84FF","#BF5AF2","#FF375F","#FF453A","#FF9F0A","#FFD60A","#30D158","#8E8E93"]},"$preview":{"width":760,"height":640}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { accent: this.props.accent ?? '#0A84FF' };
+  }
+}
+</script>
+</body>
+</html>

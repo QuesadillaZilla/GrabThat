@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="%sveltekit.assets%/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GrabThat</title>
+    <style>
+      /* GrabThat's interface colours. Azure leads; tangerine marks the grab (starting a capture,
+         a timed capture counting down). Drawing colours live in src/lib/editor, not here. */
+      :root {
+        --azure: #1e8cff; /* switches, sliders, selections, focus rings, handles */
+        --azure-deep: #0b6fe0; /* blue words in light mode */
+        --tangerine: #ec5e17;
+        --ink: #1e1612; /* words and icons on tangerine (5.2:1) */
+
+        /* Light and dark mode. Each colour is light-dark(light, dark): the web view picks one from
+           color-scheme, which follows the Mac or the Appearance setting (src/lib/appearance.ts).
+           Dark values are the app's original ones. Capture tools (overlay, card, countdown, pins)
+           stay dark in both modes. */
+        color-scheme: light dark;
+        --text: light-dark(#1d1d1f, #ffffff);
+        --text-2: light-dark(#2c2c2e, #e5e5ea);
+        --text-3: light-dark(#3a3a3c, #c7c7cc);
+        --text-4: light-dark(#515154, #aeaeb2);
+        --text-5: light-dark(#636368, #98989f); /* the faintest: 4.7:1 or more on every backdrop */
+        /* Main buttons and what's chosen: a soft azure behind normal words, not a solid fill. */
+        --soft: light-dark(rgba(30, 140, 255, 0.34), rgba(30, 140, 255, 0.46));
+        --soft-hover: light-dark(rgba(30, 140, 255, 0.42), rgba(30, 140, 255, 0.56));
+        --bg: light-dark(#f5f5f7, #1e1e20); /* window */
+        --bg-sunk: light-dark(#ebebef, #1c1c1e);
+        --bg-side: light-dark(#ececf0, #232326); /* sidebars */
+        --bg-bar: light-dark(#e8e8ec, #29292c); /* top bar */
+        --bg-panel: light-dark(#ffffff, #2a2a2c);
+        --bg-raised: light-dark(#ffffff, #3a3a3c); /* fields, buttons */
+        --bg-raised-2: light-dark(#e5e5ea, #48484a);
+
+        /* The windows' three layers, shared by the editor and the Library: a grey backdrop,
+           frosted glass bars and panels floating on it, and content on white tiles. */
+        --backdrop: radial-gradient(circle at 40% 45%, light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.035)), transparent 60%),
+          light-dark(#e6e6ea, #18181a);
+        --glass: light-dark(rgba(250, 250, 252, 0.76), rgba(41, 41, 44, 0.74));
+        --glass-solid: light-dark(#fafafc, #29292c); /* Transparency off */
+        --glass-blur: blur(24px) saturate(1.8);
+        --glass-rim: inset 0 0 0 0.5px light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.1));
+        --glass-shadow: 0 4px 14px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.35));
+        --tile: light-dark(#ffffff, #2a2a2c);
+        --tile-shadow: 0 1px 3px light-dark(rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0.3));
+      }
+      /* The pill scroll bar for horizontal strips (src/lib/pillScroll.ts), like the Library's. */
+      .pill-x {
+        position: absolute;
+        z-index: 4;
+        height: 6px;
+        border-radius: 999px;
+        background: light-dark(rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.32));
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.8s ease-in-out, height 0.15s ease, margin 0.15s ease;
+      }
+      .pill-x.show {
+        opacity: 1;
+        pointer-events: auto;
+        transition: opacity 0.25s ease-out, height 0.15s ease, margin 0.15s ease;
+      }
+      .pill-x:hover {
+        height: 8px;
+        margin-top: -1px;
+        background: light-dark(rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.45));
+      }
+      /* Sliders: a round knob on a thin track, filled in azure up to the knob. `--f` (0 to 1)
+         is kept up to date by rangeFill in src/lib/range.ts. */
+      input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        height: 20px;
+        margin: 0;
+        background: none;
+        cursor: default;
+      }
+      input[type="range"]::-webkit-slider-runnable-track {
+        height: 4px;
+        border-radius: 2px;
+        background: linear-gradient(
+          to right,
+          var(--azure) calc(8px + (100% - 16px) * var(--f, 0)),
+          light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16)) calc(8px + (100% - 16px) * var(--f, 0))
+        );
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 16px;
+        height: 16px;
+        margin-top: -6px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow:
+          0 0 0 0.5px rgba(0, 0, 0, 0.25),
+          0 1px 3px rgba(0, 0, 0, 0.45);
+        transition: transform 0.12s ease, box-shadow 0.12s ease;
+      }
+      input[type="range"]:hover::-webkit-slider-thumb {
+        transform: scale(1.1);
+      }
+      input[type="range"]:active::-webkit-slider-thumb {
+        transform: scale(1.1);
+        box-shadow:
+          0 0 0 0.5px rgba(0, 0, 0, 0.25),
+          0 1px 3px rgba(0, 0, 0, 0.45),
+          0 0 0 5px rgba(30, 140, 255, 0.3);
+      }
+      input[type="range"]:focus-visible {
+        outline: none;
+      }
+      input[type="range"]:focus-visible::-webkit-slider-thumb {
+        box-shadow:
+          0 0 0 0.5px rgba(0, 0, 0, 0.25),
+          0 1px 3px rgba(0, 0, 0, 0.45),
+          0 0 0 3px var(--azure);
+      }
+      input[type="range"]:disabled {
+        opacity: 0.4;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        input[type="range"]::-webkit-slider-thumb {
+          transition: none;
+        }
+      }
+    </style>
+    %sveltekit.head%
+  </head>
+  <body data-sveltekit-preload-data="hover">
+    <div style="display: contents">%sveltekit.body%</div>
+  </body>
+</html>

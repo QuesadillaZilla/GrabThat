@@ -1,0 +1,67 @@
+// The editor's tools and the tables that describe them: names, shortcuts, icons and tips for
+// the top bar, and which tool's styles go with an annotation. Plain data, no DOM.
+
+import type { Ann, Tool } from "./doc";
+import type { StyledTool } from "./styles";
+
+export type ToolInfo = { id: Tool; label: string; key: string; icon: string };
+
+export const TOOLS: ToolInfo[] = [
+  { id: "select", label: "Move", key: "V", icon: "M6 3.5l12 7.5-5.5 1.5L10 18z" },
+  { id: "area", label: "Select", key: "S", icon: "M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4" },
+  { id: "arrow", label: "Arrow", key: "A", icon: "M5 19L19 5M10 5h9v9" },
+  { id: "line", label: "Line", key: "L", icon: "M5 19L19 5" },
+  { id: "shape", label: "Shape", key: "R", icon: "M3 5h12v10H3zM17.5 11a3.5 3.5 0 1 1-.01 0" },
+  { id: "text", label: "Text", key: "T", icon: "M5 7V5h14v2M12 5v14M9 19h6" },
+  { id: "callout", label: "Callout", key: "K", icon: "M5 4h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" },
+  { id: "step", label: "Step", key: "N", icon: "M12 3.5a8.5 8.5 0 1 0 .01 0zM10.5 9l2-1.2V16" },
+  { id: "stamp", label: "Stamp", key: "I", icon: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4l-5.3 3 1.2-6-4.5-4.1 6-.7z" },
+  { id: "pen", label: "Pen", key: "P", icon: "M3 17c2.5-5 5-5 6.5-2s3.5 3 5.5-1 4-5 6-3" },
+  { id: "highlighter", label: "Highlight", key: "H", icon: "M4 20h8M14 4l6 6-9 9H5v-6z" },
+  { id: "blur", label: "Blur", key: "B", icon: "M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z" },
+  { id: "spotlight", label: "Spotlight", key: "F", icon: "M12 7.5a4.5 4.5 0 1 0 .01 0zM12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" },
+  { id: "magnify", label: "Magnify", key: "M", icon: "M10.5 4a6.5 6.5 0 1 0 .01 0zM15.5 15.5L20 20M8 10.5h5M10.5 8v5" },
+  { id: "crop", label: "Crop", key: "C", icon: "M6 2v16h16M2 6h16v16" },
+  { id: "cut", label: "Cut", key: "X", icon: "M6 3a3 3 0 1 0 .01 0zM6 15a3 3 0 1 0 .01 0zM8.6 7.6L20 17M8.6 16.4L20 7" },
+];
+
+/** Style keys that are lengths: points in the panel, image pixels in the document. */
+export const LEN = new Set(["width", "size", "outlineWidth"]);
+
+export const HINTS: Partial<Record<Tool, string>> = {
+  select: "Click to select · ⇧-click or drag a box for several · drag to move · double-click text to edit",
+  area: "Drag to select part of the image (⇧ for a square or circle) · drag inside to move it · ⌫ deletes · ⌘C copies",
+  arrow: "Drag to draw · ⇧ snaps to 45° · drag the yellow handle to curve",
+  line: "Drag to draw · ⇧ snaps to 45° · drag the yellow handle to curve",
+  shape: "Drag to draw · ⇧ for a square or circle",
+  text: "Click to type",
+  callout: "Drag from what you're pointing at to where the bubble goes, or just click",
+  step: "Click to place numbered steps",
+  stamp: "Pick a stamp, then click to place it",
+  pen: "Drag to draw",
+  highlighter: "Drag over text to highlight it",
+  blur: "Drag over anything private · ⇧⌘R finds emails, numbers and keys",
+  spotlight: "Drag around what matters; everything else dims",
+  magnify: "Drag over a detail to magnify it, then move the magnified view",
+  crop: "Drag over the part to keep · Return or another tool crops · esc cancels",
+  cut: "Drag across the part to remove; the two sides join up",
+};
+
+export const toolLabel = (t: Tool) => TOOLS.find((x) => x.id === t)?.label ?? "";
+
+/** Which tool's styles describe this annotation. */
+export function toolOf(a: Ann): StyledTool {
+  switch (a.type) {
+    case "line":
+      return a.start === "none" && a.end === "none" ? "line" : "arrow";
+    case "pen":
+      return a.highlight ? "highlighter" : "pen";
+    case "highlight":
+      return "highlighter";
+    case "piece":
+    case "picture":
+      return "area";
+    default:
+      return a.type;
+  }
+}

@@ -1,0 +1,329 @@
+//! Display capture through ScreenCaptureKit (`SCScreenshotManager`, macOS 14+).
+//!
+//! Replaces `CGWindowListCreateImage`, which Apple has deprecated. The API is
+//! asynchronous; we block the calling (non-main) thread on a channel.
+
+use std::sync::mpsc::sync_channel;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use block2::RcBlock;
+use image::RgbaImage;
+use objc2::rc::Retained;
+use objc2::AllocAnyThread;
+use objc2_core_graphics::{CGDataProvider, CGImage, CGImageAlphaInfo};
+use objc2_foundation::{NSArray, NSError, NSPoint, NSRect, NSSize};
+use objc2_screen_capture_kit::{
+    SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+fn message(error: *mut NSError) -> String {
+    unsafe { &*error }.localizedDescription().to_string()
+}
+
+/// The display list is slow to fetch, so it is cached, fetched at launch and refreshed in the
+/// background after each capture. A stale entry only costs a retry.
+struct Cached(Retained<SCShareableContent>);
+// SAFETY: SCShareableContent is an immutable snapshot; Apple documents it as safe to use
+// from any thread.
+unsafe impl Send for Cached {}
+
+static CONTENT: Mutex<Option<Cached>> = Mutex::new(None);
+
+/// Fetches the display list now and stores it for the next capture.
+pub fn prefetch() {
+    let t = Instant::now();
+    match fetch_shareable_content() {
+        Ok(c) => {
+            *CONTENT.lock().unwrap() = Some(Cached(c));
+            log::info!("ScreenCaptureKit display list cached in {} ms", t.elapsed().as_millis());
+        }
+        Err(e) => log::warn!("could not prefetch ScreenCaptureKit displays: {e}"),
+    }
+}
+
+fn cached_content(refresh: bool) -> Result<Retained<SCShareableContent>, String> {
+    if !refresh
+        && let Some(c) = CONTENT.lock().unwrap().as_ref()
+    {
+        return Ok(c.0.clone());
+    }
+    let c = fetch_shareable_content()?;
+    *CONTENT.lock().unwrap() = Some(Cached(c.clone()));
+    Ok(c)
+}
+
+fn fetch_shareable_content() -> Result<Retained<SCShareableContent>, String> {
+    let (tx, rx) = sync_channel(1);
+    let handler = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
+        let result = if !error.is_null() {
+            Err(message(error))
+        } else {
+            unsafe { Retained::retain(content) }.ok_or_else(|| "no shareable content".to_string())
+        };
+        let _ = tx.send(result);
+    });
+    unsafe {
+        SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(
+            true, true, &handler,
+        )
+    };
+    rx.recv_timeout(TIMEOUT)
+        .map_err(|_| "ScreenCaptureKit did not list displays in time".to_string())?
+}
+
+/// Captures one display at native pixel size, without the cursor.
+pub fn capture_display(display_id: u32, width_px: u32, height_px: u32) -> Result<RgbaImage, String> {
+    let t = Instant::now();
+    let result = capture_with(cached_content(false)?, display_id, width_px, height_px, t)
+        .or_else(|e| {
+            // The cached list may predate a display change: refresh once and retry.
+            log::info!("retrying with a fresh display list ({e})");
+            capture_with(cached_content(true)?, display_id, width_px, height_px, Instant::now())
+        });
+    // Keep the cache warm for the next capture without making this one wait.
+    std::thread::spawn(prefetch);
+    result
+}
+
+fn capture_with(
+    content: Retained<SCShareableContent>,
+    display_id: u32,
+    width_px: u32,
+    height_px: u32,
+    t: Instant,
+) -> Result<RgbaImage, String> {
+    let display = unsafe { content.displays() }
+        .iter()
+        .find(|d| unsafe { d.displayID() } == display_id)
+        .ok_or("display not available to ScreenCaptureKit")?;
+    let t_list = t.elapsed().as_millis();
+
+    let (img, t_shot) = unsafe {
+        let filter = SCContentFilter::initWithDisplay_excludingWindows(
+            SCContentFilter::alloc(),
+            &display,
+            &NSArray::new(),
+        );
+        let config = SCStreamConfiguration::new();
+        config.setWidth(width_px as _);
+        config.setHeight(height_px as _);
+        config.setShowsCursor(false);
+        screenshot(&filter, &config, false, t)?
+    };
+    log::info!(
+        "SCK timing: display list {t_list} ms, screenshot {} ms, pixel convert {} ms",
+        t_shot - t_list,
+        t.elapsed().as_millis() - t_shot
+    );
+    Ok(img)
+}
+
+/// Captures the same area of a display again and again, leaving out GrabThat's own windows
+/// that were on screen when it was made. For scrolling capture (PRD IC-10).
+pub struct AreaGrabber {
+    filter: Retained<SCContentFilter>,
+    config: Retained<SCStreamConfiguration>,
+}
+
+impl AreaGrabber {
+    /// `area` is in points from the display's top-left corner.
+    pub fn new(display_id: u32, area: (f64, f64, f64, f64), width_px: u32, height_px: u32) -> Result<Self, String> {
+        let content = cached_content(true)?;
+        let me = std::process::id() as i32;
+        unsafe {
+            let display = content
+                .displays()
+                .iter()
+                .find(|d| d.displayID() == display_id)
+                .ok_or("display not available to ScreenCaptureKit")?;
+            let own: Vec<_> = content
+                .windows()
+                .iter()
+                .filter(|w| w.owningApplication().is_some_and(|a| a.processID() == me))
+                .collect();
+            let filter = SCContentFilter::initWithDisplay_excludingWindows(
+                SCContentFilter::alloc(),
+                &display,
+                &NSArray::from_retained_slice(&own),
+            );
+            let config = SCStreamConfiguration::new();
+            config.setSourceRect(NSRect::new(NSPoint::new(area.0, area.1), NSSize::new(area.2, area.3)));
+            config.setWidth(width_px as _);
+            config.setHeight(height_px as _);
+            config.setShowsCursor(false);
+            Ok(AreaGrabber { filter, config })
+        }
+    }
+
+    pub fn grab(&self) -> Result<RgbaImage, String> {
+        screenshot(&self.filter, &self.config, false, Instant::now()).map(|(img, _)| img)
+    }
+}
+
+/// Runs one screenshot and waits for it. Returns the image and when it arrived (ms after `t`).
+fn screenshot(
+    filter: &SCContentFilter,
+    config: &SCStreamConfiguration,
+    keep_alpha: bool,
+    t: Instant,
+) -> Result<(RgbaImage, u128), String> {
+    let (tx, rx) = sync_channel(1);
+    let handler = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
+        let result = if !error.is_null() {
+            Err(message(error))
+        } else {
+            let t_shot = t.elapsed().as_millis();
+            unsafe { Retained::retain(image) }
+                .ok_or_else(|| "ScreenCaptureKit returned no image".to_string())
+                .and_then(|img| to_rgba(&img, keep_alpha))
+                .map(|img| (img, t_shot))
+        };
+        let _ = tx.send(result);
+    });
+    unsafe {
+        SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(filter, config, Some(&handler));
+    }
+    rx.recv_timeout(TIMEOUT)
+        .map_err(|_| "ScreenCaptureKit did not return a screenshot in time".to_string())?
+}
+
+/// Captures one window by its window number, on its own: nothing in front of it shows,
+/// the background is transparent, and with `shadow` its drop shadow is included (PRD IC-4).
+pub fn capture_window(window_id: u32, shadow: bool) -> Result<RgbaImage, String> {
+    let t = Instant::now();
+    // Windows come and go, so use a fresh list rather than the cached one.
+    let content = cached_content(true)?;
+    let window = unsafe { content.windows() }
+        .iter()
+        .find(|w| unsafe { w.windowID() } == window_id)
+        .ok_or("that window is no longer available")?;
+    let filter = unsafe { SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window) };
+    let (w, h) = unsafe {
+        let info = SCShareableContent::infoForFilter(&filter);
+        let rect = info.contentRect();
+        let scale = info.pointPixelScale() as f64;
+        (rect.size.width * scale, rect.size.height * scale)
+    };
+    let shoot = |w: f64, h: f64| unsafe {
+        let config = SCStreamConfiguration::new();
+        config.setWidth(w.round() as _);
+        config.setHeight(h.round() as _);
+        config.setShowsCursor(false);
+        config.setCaptureResolution(SCCaptureResolutionType::Best);
+        config.setIgnoreShadowsSingleWindow(!shadow);
+        config.setShouldBeOpaque(false);
+        screenshot(&filter, &config, true, t).map(|(img, _)| img)
+    };
+    let mut img = shoot(w, h)?;
+    if shadow {
+        // The content size covers the window only, so the shadow gets squeezed in by
+        // shrinking the window. Measure how much, and shoot again big enough for both.
+        if let Some((ow, oh)) = opaque_size(&img) {
+            let (kx, ky) = (w / ow as f64, h / oh as f64);
+            // A shadow only adds a margin. Much more than that means the window is mostly
+            // see-through (a HUD, a translucent terminal), so the opaque box says nothing about
+            // the shadow; scaling by it could ask for a huge picture. Keep the first shot then.
+            const MAX_GROWTH: f64 = 1.6;
+            if kx > MAX_GROWTH || ky > MAX_GROWTH {
+                log::info!("window {window_id}: mostly translucent ({kx:.2}x, {ky:.2}x), shadow not re-measured");
+            } else if kx > 1.01 || ky > 1.01 {
+                img = shoot(w * kx, h * ky)?;
+            }
+        }
+    }
+    log::info!("window {window_id} captured {}x{} in {} ms", img.width(), img.height(), t.elapsed().as_millis());
+    Ok(img)
+}
+
+/// Width and height of the box around the fully opaque pixels (the window without its
+/// shadow), or None if there are none.
+fn opaque_size(img: &RgbaImage) -> Option<(u32, u32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] == 255 {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    (x0 <= x1).then(|| (x1 - x0 + 1, y1 - y0 + 1))
+}
+
+/// Copies an 8-bit CGImage into a tightly packed RGBA buffer. With `keep_alpha` the
+/// transparency is kept (window shadows); otherwise the image is made opaque.
+fn to_rgba(image: &CGImage, keep_alpha: bool) -> Result<RgbaImage, String> {
+    let width = CGImage::width(Some(image));
+    let height = CGImage::height(Some(image));
+    let stride = CGImage::bytes_per_row(Some(image));
+    if CGImage::bits_per_component(Some(image)) != 8 || CGImage::bits_per_pixel(Some(image)) != 32 {
+        return Err("unexpected screenshot pixel format".into());
+    }
+    let data = CGDataProvider::data(CGImage::data_provider(Some(image)).as_deref())
+        .ok_or("could not read screenshot pixels")?
+        .to_vec();
+
+    // ScreenCaptureKit hands back 32-bit little-endian BGRA (alpha first in big-endian terms).
+    let alpha = CGImage::alpha_info(Some(image));
+    let bgra = !matches!(
+        alpha,
+        CGImageAlphaInfo::PremultipliedLast | CGImageAlphaInfo::Last | CGImageAlphaInfo::NoneSkipLast
+    );
+
+    let mut out = Vec::with_capacity(width * height * 4);
+    for row in data.chunks_exact(stride).take(height) {
+        out.extend_from_slice(&row[..width * 4]);
+    }
+    let premultiplied = matches!(
+        alpha,
+        CGImageAlphaInfo::PremultipliedFirst | CGImageAlphaInfo::PremultipliedLast
+    );
+    for px in out.as_chunks_mut::<4>().0 {
+        if bgra {
+            px.swap(0, 2);
+        }
+        if !keep_alpha {
+            px[3] = 255;
+        } else if premultiplied && px[3] > 0 && px[3] < 255 {
+            // PNG and the clipboard expect straight alpha.
+            let a = px[3] as u32;
+            for c in &mut px[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    RgbaImage::from_raw(width as u32, height as u32, out).ok_or_else(|| "bad screenshot buffer".into())
+}
+
+#[cfg(test)]
+mod tests {
+    /// Captures the frontmost window on screen, with and without its shadow. Needs Screen
+    /// Recording permission for whatever runs it:
+    /// `cargo test --lib captures_front_window -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn captures_front_window() {
+        // Set GRABTHAT_OUT to a folder to also save the images.
+        let out = std::env::var("GRABTHAT_OUT").ok().map(std::path::PathBuf::from);
+        let wins = crate::macos::list_windows();
+        for w in wins.iter().take(6) {
+            println!("{:>6} {:>5.0},{:>5.0} {:>5.0}x{:<5.0} {} — {}", w.id, w.x, w.y, w.w, w.h, w.app, w.title);
+        }
+        let front = wins.first().expect("no windows on screen");
+        for shadow in [true, false] {
+            let img = super::capture_window(front.id, shadow).unwrap();
+            let clear = img.pixels().filter(|p| p[3] == 0).count();
+            let (ow, oh) = super::opaque_size(&img).unwrap();
+            println!(
+                "shadow={shadow}: {}x{} px, window itself {ow}x{oh} px, for a {}x{} pt window, {clear} clear pixels",
+                img.width(), img.height(), front.w, front.h
+            );
+            if let Some(out) = &out {
+                img.save(out.join(format!("window-shadow-{shadow}.png"))).unwrap();
+            }
+        }
+    }
+}

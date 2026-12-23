@@ -1,0 +1,218 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.png">
+  <img src="docs/images/banner-light.png" alt="GrabThat. Grab that. Mark it up. Find it later." width="100%">
+</picture>
+
+<br>
+
+**Open-source screenshot and annotation software for the Mac.**<br>
+Capture anything on your screen, mark it up in seconds, and find it again by any word in it.
+
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-EC5E17)](LICENSE)
+![Platform: macOS 14+](https://img.shields.io/badge/platform-macOS%2014%2B-1D1D1F)
+![Built with Tauri, Rust and Svelte](https://img.shields.io/badge/built%20with-Tauri%20%C2%B7%20Rust%20%C2%B7%20Svelte-1E8CFF)
+
+[Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
+
+</div>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
+  <img src="docs/images/editor-light.png" alt="The GrabThat editor: a dashboard marked up with numbered steps, an arrow, a callout, a highlight and scrambled email addresses" width="100%">
+</picture>
+
+## What is GrabThat?
+
+GrabThat is a free screenshot tool for people who explain things with pictures: bug reports, how-to guides, design feedback, support replies, or a quick "look at this" to a colleague.
+
+The screenshot tools built into a computer are fine for a plain picture. GrabThat covers what comes next:
+
+- **Grab.** Capture an area, a window, the whole screen, or a page longer than your screen. It's on your clipboard as soon as you let go.
+- **Mark it up.** Add arrows, callouts, numbered steps and highlights, and hide what's private. Everything you add stays editable.
+- **Find it later.** Every capture goes into a library you can search by the words in the picture.
+
+It lives in your menu bar, works offline, and needs no account.
+
+> [!NOTE]
+> GrabThat is in active development (version 0.1.0). It runs on macOS today, and you can [download an early release](#install).
+
+## Features
+
+### Capture
+
+| Mode | What it does |
+|---|---|
+| **Region** | Drag over any part of a frozen screen, with a magnifier and exact pixel sizes |
+| **Window** | Click a window to capture it cleanly, with its shadow and a transparent background, even if something is in front of it |
+| **Full screen** | The whole display at once |
+| **Scrolling** | Scroll a long page or list, or let GrabThat scroll for you, and get one tall picture |
+| **Timed** | A countdown first, so you can open a menu or set the scene |
+| **Grab Text** | Drag over text in an image, a video or an app, and copy it as real text |
+| **Repeat** | Capture the same area as last time |
+
+After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work.
+
+### Annotate
+
+| Tool | Good for |
+|---|---|
+| **Arrow** and **Line** | Pointing things out, straight or curved, with a choice of heads and line styles |
+| **Text** and **Callout** | Notes, and speech bubbles that point at what you mean |
+| **Step** | Numbered or lettered markers that count up by themselves |
+| **Shape**, **Pen** and **Highlight** | Boxes, circles, freehand marks and highlighter strokes |
+| **Stamp** | Checkmarks, warnings and emoji, plus stamps you make from your own images |
+| **Spotlight** and **Magnify** | Dimming everything else, or enlarging a small detail |
+| **Blur** | Scrambling, blurring or covering private details |
+| **Crop** and **Cut** | Trimming the edges, or removing a strip from the middle and joining the two sides |
+| **Select** | Lifting part of the image to move, copy or delete it |
+
+**Quick Styles** give each tool a set of ready-made looks, and you can save your own. Captures also reopen with their annotations still editable, so you can fix a typo next week.
+
+### Hide private details
+
+Smart redact reads the capture and finds email addresses, phone numbers, card numbers, IP addresses and API keys. Check the list, then hide them all with one click.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/redact-dark.png">
+  <img src="docs/images/redact-light.png" alt="Smart redact listing five email addresses it found in a capture, each outlined and ready to hide" width="100%">
+</picture>
+
+The default **Scramble** style replaces the area with random blocks, so the original can't be worked out from the picture you share.
+
+> [!IMPORTANT]
+> Automatic detection can miss things, so always look the image over before you share it. Share an exported picture, not a `.grabthat` project: projects keep the original capture so that you can go on editing.
+
+### Make it presentable
+
+Add a backdrop, rounded corners, a shadow, a border or a torn-paper edge, and set the output size.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/effects-dark.png">
+  <img src="docs/images/effects-light.png" alt="The Image tab, with a purple backdrop, rounded corners and a shadow around a capture" width="100%">
+</picture>
+
+### Find it again
+
+The library keeps every capture and reads the text in it. Search for a word you remember, or browse by date, app, tag or favorite. You can import the screenshots you already have, too.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
+  <img src="docs/images/library-light.png" alt="The GrabThat library, with captures grouped by day and a sidebar for the timeline, apps and tags" width="100%">
+</picture>
+
+### Share it
+
+- **Copy** the finished image, **drag** it into another app, or use the Mac's **Share** menu.
+- **Export** as PNG, JPEG, WebP or PDF, at full or standard resolution, with file names that follow your own pattern.
+- **Save a project** (`.grabthat`) to keep everything editable or move it to another Mac.
+- **No watermarks.** Nothing is ever added to your images.
+
+GrabThat follows the Mac's light and dark modes, or you can choose one in Settings.
+
+## Shortcuts
+
+These work from any app, and you can change or turn off each one in Settings.
+
+| Shortcut | Action |
+|---|---|
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> | Capture a region |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>2</kbd> | Capture a window |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>3</kbd> | Capture the full screen |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>4</kbd> | Grab Text |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>5</kbd> | Timed capture |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>6</kbd> | Scrolling capture |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>R</kbd> | Repeat the last region |
+
+<details>
+<summary><b>Editor shortcuts</b></summary>
+
+<br>
+
+| Key | Tool | Key | Tool |
+|---|---|---|---|
+| <kbd>V</kbd> | Move | <kbd>P</kbd> | Pen |
+| <kbd>S</kbd> | Select | <kbd>H</kbd> | Highlight |
+| <kbd>A</kbd> | Arrow | <kbd>B</kbd> | Blur |
+| <kbd>L</kbd> | Line | <kbd>F</kbd> | Spotlight |
+| <kbd>R</kbd> | Shape | <kbd>M</kbd> | Magnify |
+| <kbd>T</kbd> | Text | <kbd>C</kbd> | Crop |
+| <kbd>K</kbd> | Callout | <kbd>X</kbd> | Cut |
+| <kbd>N</kbd> | Step | <kbd>I</kbd> | Stamp |
+
+<kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd> finds private details to hide.
+
+</details>
+
+## Install
+
+GrabThat needs macOS 14 or later, on a Mac with Apple silicon or an Intel processor.
+
+1. Download the `.dmg` file from the [latest release](../../releases/latest).
+2. Open it and drag **GrabThat** into **Applications**.
+3. Open GrabThat from Applications. macOS says it can't verify the app: click **Done**.
+4. Go to **System Settings → Privacy & Security**, scroll down to the message about GrabThat, click **Open Anyway** and confirm.
+
+> [!NOTE]
+> macOS shows that warning because these early releases aren't registered with Apple. You only need to allow the app once for each version you download. If you'd rather not, you can [build it from the source](#build-it-yourself).
+
+**First launch**
+
+GrabThat asks for permission to see your screen. Turn it on under **System Settings → Privacy & Security → Screen Recording**, then reopen the app. Automatic scrolling also needs the **Accessibility** permission, and only asks when you first use it.
+
+### Build it yourself
+
+You need the Xcode Command Line Tools (`xcode-select --install`), [Rust](https://rustup.rs) 1.94 or later, and [Node.js](https://nodejs.org) 22.6 or later. Clone or download this repository, open its folder in Terminal, and run:
+
+```bash
+npm install
+npx tauri build --bundles app
+```
+
+The finished app is in `src-tauri/target/release/bundle/macos`. If you rebuild it later, macOS may treat it as a new app and ask for Screen Recording again.
+
+## Privacy
+
+Screenshots often show private things, so GrabThat keeps them on your Mac.
+
+- **No account, no cloud, no tracking.** The app has no upload feature and collects no usage data.
+- **Text is read on your Mac**, using Apple's own text recognition.
+- **Your captures are ordinary files** in `Pictures/GrabThat`. You can move, back up or delete them like any others.
+- **The code is open**, so you can check all of this for yourself.
+
+## Roadmap
+
+These are planned. There are no dates yet, and plans can change.
+
+- [ ] A Mac download that opens without the warning, with automatic updates
+- [ ] Screen recording, with trimming and GIF export
+- [ ] Windows version
+- [ ] Linux version
+
+## How it's built
+
+GrabThat is a [Tauri 2](https://tauri.app) app: a Rust core for capturing, storage and text recognition, with an interface in [Svelte 5](https://svelte.dev) and [Konva](https://konvajs.org) for drawing. It uses Apple's ScreenCaptureKit to capture and Vision to read text. The library is a local SQLite database with full-text search.
+
+| Where | What |
+|---|---|
+| [`src/`](src) | The interface: editor, library, settings and capture overlay |
+| [`src-tauri/`](src-tauri) | The Rust core |
+| [`tests/`](tests) | Interface tests (the Rust tests sit beside the code) |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | How to run, check and find your way around the code |
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome.
+
+- **Found a bug?** Open an issue with your macOS version, what you did, and what happened. A screenshot helps, of course.
+- **Have an idea?** Open an issue before you write a large change, so we can agree on the approach first.
+- **Ready to code?** Start with the [developer guide](docs/DEVELOPMENT.md), and run its checks before you open a pull request.
+
+Contributions are licensed under the same terms as the project.
+
+## License
+
+Copyright © 2026 QuesadillaZilla
+
+GrabThat is free software: you can use, change and share it under the terms of the [GNU General Public License, version 3](LICENSE). If you share a changed version, its source code has to be available under the same license. It comes with no warranty.

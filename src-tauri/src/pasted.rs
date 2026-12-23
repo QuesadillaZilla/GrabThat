@@ -1,0 +1,238 @@
+//! Images pasted into the editor. Each is a PNG in the app's `pasted/` folder, and a capture's
+//! annotations refer to it by id. Projects carry copies of the ones they use. The user's own
+//! stamps (stamps.rs) are kept the same way in `stamps/`, with ids that start with an `s`.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+
+use crate::library::{self, Library};
+use crate::util::err;
+
+/// Longest side of a stamp, in pixels: sharp at any size one is likely to be drawn.
+const STAMP_MAX: u32 = 1024;
+
+const NONE: &str = "There's no image on the clipboard";
+
+#[derive(Serialize)]
+pub struct Pasted {
+    id: String,
+    width: u32,
+    height: u32,
+}
+
+fn dir(app: &AppHandle) -> Result<PathBuf, String> {
+    folder(app, "pasted")
+}
+
+fn folder(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    let d = app.path().app_data_dir().map_err(err)?.join(name);
+    std::fs::create_dir_all(&d).map_err(err)?;
+    Ok(d)
+}
+
+/// Ids also come from project files, so only plain ones may become file names.
+pub fn valid(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+pub fn is_stamp(id: &str) -> bool {
+    valid(id) && id.starts_with('s')
+}
+
+pub fn path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    if !valid(id) {
+        return Err("not a pasted image".into());
+    }
+    let dir = if is_stamp(id) { folder(app, "stamps")? } else { dir(app)? };
+    Ok(dir.join(format!("{id}.png")))
+}
+
+fn new_id() -> String {
+    static SEQ: AtomicU32 = AtomicU32::new(0);
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("p{t:x}n{:x}", SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+/// An image file the right way up; photos note their rotation instead of being stored turned.
+fn open(path: &Path) -> Result<RgbaImage, String> {
+    let mut decoder = ImageReader::open(path).map_err(err)?.with_guessed_format().map_err(err)?.into_decoder().map_err(err)?;
+    let turn = decoder.orientation().map_err(err)?;
+    let mut img = DynamicImage::from_decoder(decoder).map_err(err)?;
+    img.apply_orientation(turn);
+    Ok(img.to_rgba8())
+}
+
+/// Like `open`, also for the formats `sips` converts (HEIC, TIFF, GIF…).
+fn open_any(app: &AppHandle, path: &Path) -> Result<RgbaImage, String> {
+    if !library::needs_converting(path) {
+        return open(path);
+    }
+    let tmp = dir(app)?.join(format!("{}.tmp.png", new_id()));
+    let done = library::convert(path, &tmp);
+    let img = if done { open(&tmp) } else { Err("it couldn't be converted".into()) };
+    let _ = std::fs::remove_file(&tmp);
+    img
+}
+
+/// Image files copied in Finder. Without this, pasting one would give its icon.
+fn copied_files() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::copied_files();
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
+fn clipboard_image(app: &AppHandle) -> Result<RgbaImage, String> {
+    let img = app.clipboard().read_image().map_err(|_| NONE.to_string())?;
+    RgbaImage::from_raw(img.width(), img.height(), img.rgba().to_vec()).ok_or_else(|| NONE.into())
+}
+
+/// The images among these files that can be read.
+pub fn read_files(app: &AppHandle, files: &[PathBuf]) -> Vec<RgbaImage> {
+    files
+        .iter()
+        .filter(|f| library::readable(f))
+        .filter_map(|f| open_any(app, f).inspect_err(|e| log::warn!("could not read {}: {e}", f.display())).ok())
+        .collect()
+}
+
+/// What's on the clipboard: one image or several copied files.
+pub fn from_clipboard(app: &AppHandle) -> Result<Vec<RgbaImage>, String> {
+    let files = copied_files();
+    if files.is_empty() {
+        return Ok(vec![clipboard_image(app)?]);
+    }
+    let read = read_files(app, &files);
+    if read.is_empty() {
+        return Err("The copied file isn't an image GrabThat can read".into());
+    }
+    Ok(read)
+}
+
+/// Keeps an image as a stamp, made smaller if it's large. Returns its id.
+pub fn store_stamp(app: &AppHandle, img: &RgbaImage) -> Result<String, String> {
+    let id = new_id().replacen('p', "s", 1);
+    let small = stamp_size(img.dimensions()).map(|(w, h)| image::imageops::resize(img, w, h, image::imageops::FilterType::Lanczos3));
+    std::fs::write(path(app, &id)?, crate::capture::encode_png_fast(small.as_ref().unwrap_or(img))?).map_err(err)?;
+    Ok(id)
+}
+
+/// The size to shrink a stamp to, if it's larger than they need to be.
+fn stamp_size((w, h): (u32, u32)) -> Option<(u32, u32)> {
+    let long = w.max(h);
+    let fit = |n: u32| ((n as f64 * STAMP_MAX as f64 / long as f64).round() as u32).max(1);
+    (long > STAMP_MAX).then(|| (fit(w), fit(h)))
+}
+
+/// Stores what's on the clipboard, one image or several copied files, for the editor to place.
+pub fn paste(app: &AppHandle) -> Result<Vec<Pasted>, String> {
+    from_clipboard(app)?
+        .iter()
+        .map(|img| {
+            let id = new_id();
+            std::fs::write(path(app, &id)?, crate::capture::encode_png_fast(img)?).map_err(err)?;
+            Ok(Pasted { id, width: img.width(), height: img.height() })
+        })
+        .collect()
+}
+
+/// Adds what's on the clipboard to the library as captures of its own.
+pub fn paste_new(app: &AppHandle) -> Result<library::Imported, String> {
+    let files = copied_files();
+    if !files.is_empty() {
+        return library::import(app, &files);
+    }
+    let img = clipboard_image(app)?;
+    let folder = dir(app)?.join(new_id());
+    std::fs::create_dir_all(&folder).map_err(err)?;
+    let file = folder.join(format!("Pasted {}.png", chrono::Local::now().format("%Y-%m-%d at %H.%M.%S")));
+    let done = crate::capture::encode_png_fast(&img)
+        .and_then(|png| std::fs::write(&file, png).map_err(err))
+        .and_then(|_| library::import(app, &[file]));
+    let _ = std::fs::remove_dir_all(&folder);
+    done
+}
+
+pub fn image(app: &AppHandle, id: &str) -> Result<RgbaImage, String> {
+    open(&path(app, id)?)
+}
+
+/// The ids of the pasted images and own stamps a document uses.
+pub fn used_by(doc: &serde_json::Value) -> Vec<String> {
+    let mut ids: Vec<String> = doc["anns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| match a["type"].as_str()? {
+            "picture" => a["picture"].as_str(),
+            "stamp" => a["value"].as_str()?.strip_prefix("own:").filter(|id| is_stamp(id)),
+            _ => None,
+        })
+        .filter(|id| valid(id))
+        .map(str::to_string)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Deletes pasted images, and stamps taken off the list, that nothing uses any more. A week's grace covers projects left open and
+/// edits that haven't been saved yet.
+pub fn clean_up(app: &AppHandle) -> Result<(), String> {
+    let library = app.try_state::<Library>().ok_or("no library")?;
+    let mut docs = library.docs_with("\"picture\"")?;
+    docs.extend(library.docs_with("\"own:")?);
+    let mut used: std::collections::HashSet<String> =
+        docs.iter().filter_map(|d| serde_json::from_str(d).ok()).flat_map(|d| used_by(&d)).collect();
+    used.extend(crate::stamps::list(app)?);
+    let mut entries: Vec<_> = std::fs::read_dir(dir(app)?).map_err(err)?.flatten().collect();
+    if !crate::stamps::list_was_damaged(app)? {
+        entries.extend(std::fs::read_dir(folder(app, "stamps")?).map_err(err)?.flatten());
+    }
+    for entry in entries {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        let id = entry.path().file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        if entry.path().is_file() && !used.contains(&id) && old.is_some_and(|t| t > Duration::from_secs(7 * 86_400)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_from_projects_cant_leave_the_folder() {
+        for bad in ["", "../x", "a/b", "a.png", "a b"] {
+            assert!(!valid(bad), "{bad}");
+        }
+        assert!(valid(&new_id()));
+        assert_ne!(new_id(), new_id());
+    }
+
+    #[test]
+    fn large_stamps_are_made_smaller_in_proportion() {
+        assert_eq!(stamp_size((4096, 1024)), Some((1024, 256)));
+        assert_eq!(stamp_size((9000, 1)), Some((1024, 1)));
+        assert_eq!(stamp_size((1024, 300)), None);
+    }
+
+    #[test]
+    fn finds_the_pictures_a_document_uses() {
+        let doc = serde_json::json!({ "anns": [
+            { "type": "picture", "picture": "b1" }, { "type": "picture", "picture": "a1" }, { "type": "picture", "picture": "b1" },
+            { "type": "picture", "picture": "../evil" }, { "type": "text", "picture": "c1" },
+            { "type": "stamp", "value": "own:s9" }, { "type": "stamp", "value": "own:../s" }, { "type": "stamp", "value": "icon:check" }
+        ]});
+        assert_eq!(used_by(&doc), ["a1", "b1", "s9"]);
+        assert!(used_by(&serde_json::json!({})).is_empty());
+    }
+}
