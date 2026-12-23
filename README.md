@@ -11,7 +11,7 @@
 Capture anything on your screen, mark it up in seconds, and find it again by any word in it.
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-EC5E17)](LICENSE)
-![Platform: macOS 14+](https://img.shields.io/badge/platform-macOS%2014%2B-1D1D1F)
+![Platform: macOS 14.5+](https://img.shields.io/badge/platform-macOS%2014.5%2B-1D1D1F)
 ![Built with Tauri, Rust and Svelte](https://img.shields.io/badge/built%20with-Tauri%20%C2%B7%20Rust%20%C2%B7%20Svelte-1E8CFF)
 
 [Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
@@ -36,7 +36,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.1.0). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.1.1). It runs on macOS today, and you can [download an early release](#install).
 
 ## Features
 
@@ -147,7 +147,7 @@ These work from any app, and you can change or turn off each one in Settings.
 
 ## Install
 
-GrabThat needs macOS 14 or later, on a Mac with Apple silicon or an Intel processor.
+GrabThat needs macOS 14.5 or later, on a Mac with Apple silicon or an Intel processor.
 
 1. Download the `.dmg` file from the [latest release](../../releases/latest).
 2. Open it and drag **GrabThat** into **Applications**.

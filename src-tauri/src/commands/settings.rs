@@ -145,8 +145,8 @@ pub fn request_permission() -> bool {
     true
 }
 
-/// The GitHub link in About. Point it at the project's repository once that's published.
-const GITHUB: &str = "https://github.com/QuesadillaZilla";
+/// The GitHub link in About: the project's page.
+const GITHUB: &str = "https://github.com/QuesadillaZilla/GrabThat";
 
 #[tauri::command]
 pub fn open_github(app: AppHandle) -> Result<(), String> {

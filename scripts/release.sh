@@ -23,11 +23,13 @@ export RUSTFLAGS="--remap-path-prefix=$PWD=/grabthat --remap-path-prefix=$HOME=/
 APPLE_SIGNING_IDENTITY="$SIGN" npx tauri build --bundles app --target universal-apple-darwin --config '{
   "bundle": {
     "copyright": "Copyright © 2026 QuesadillaZilla. GPL-3.0.",
-    "macOS": { "minimumSystemVersion": "14.0" },
+    "macOS": { "minimumSystemVersion": "14.5" },
     "resources": { "../LICENSE": "LICENSE.txt", "../dist/THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt" }
   }
 }'
 
+# See vite.config.js: rewritten light-dark() colors don't show.
+if grep -rq -- "--lightningcss-" build; then echo "The build rewrote light-dark() colors"; exit 1; fi
 codesign --verify --deep --strict "$APP"
 [ "$(lipo -archs "$APP/Contents/MacOS/GrabThat" | wc -w)" -eq 2 ] || { echo "Not built for both kinds of Mac"; exit 1; }
 if grep -rqaF "$HOME" "$APP"; then echo "The app contains $HOME"; exit 1; fi

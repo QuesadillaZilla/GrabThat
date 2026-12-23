@@ -42,8 +42,8 @@
     left: 271px;
     margin: 0;
   }
-  /* The library's sidebar is put away in a small window (Library.svelte). */
-  @media (max-width: 760px) {
+  /* Below this the centered search box reaches the line. */
+  @media (max-width: 1060px) {
     .edge {
       display: none;
     }

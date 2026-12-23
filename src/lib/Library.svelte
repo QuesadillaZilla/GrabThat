@@ -895,8 +895,6 @@
       />
       {#if text}
         <button class="clear" aria-label="Clear the search" onclick={() => (text = "")}>{@render icon("close")}</button>
-      {:else}
-        <kbd>{keys("⌘F")}</kbd>
       {/if}
     </label>
     <div class="end" data-tauri-drag-region>
@@ -1283,8 +1281,8 @@
     gap: 8px;
     padding: 0 6px 0 11px;
     border-radius: 10px;
-    background: light-dark(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.28));
-    border: 1px solid light-dark(rgba(0, 0, 0, 0.063), rgba(255, 255, 255, 0.09));
+    background: light-dark(#fff, rgba(0, 0, 0, 0.32));
+    border: 1px solid light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.18));
     color: var(--text-5);
   }
   .search:focus-within {
