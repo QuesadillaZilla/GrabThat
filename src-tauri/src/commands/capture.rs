@@ -30,6 +30,9 @@ pub fn overlay_pointer(app: AppHandle) -> Result<Response, String> {
 /// Called by the overlay once the frozen image is drawn, so it never flashes a stale frame.
 #[tauri::command]
 pub fn overlay_ready(app: AppHandle, state: State<'_, CaptureState>) -> Result<(), String> {
+    if !capture::in_progress(&app, None) {
+        return Ok(()); // it ended while the picture was being drawn
+    }
     let window = app.get_webview_window(OVERLAY_LABEL).ok_or("overlay window missing")?;
     window.show().map_err(err)?;
     window.set_focus().map_err(err)?;

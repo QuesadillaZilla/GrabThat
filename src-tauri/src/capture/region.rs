@@ -133,23 +133,27 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(1000));
-        let still_waiting = app
-            .state::<CaptureState>()
-            .frozen
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|f| f.started == started);
-        if let Some(o) = app.get_webview_window(OVERLAY_LABEL)
-            && still_waiting
-            && !o.is_visible().unwrap_or(true)
-        {
-            log::warn!("overlay did not report ready within 1 s; showing it anyway");
-            let _ = o.show();
-            let _ = o.set_focus();
-        }
+        // Look and show in one go on the main thread, where captures also finish and cancel.
+        // Done from here, a capture ending between the two looks left a blank overlay on screen
+        // that took every click.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if in_progress(&handle, Some(started))
+                && let Some(o) = handle.get_webview_window(OVERLAY_LABEL)
+                && !o.is_visible().unwrap_or(true)
+            {
+                log::warn!("overlay did not report ready within 1 s; showing it anyway");
+                let _ = o.show();
+                let _ = o.set_focus();
+            }
+        });
     });
     Ok(())
+}
+
+/// Whether a selection is under way: the one that started then, or any.
+pub fn in_progress(app: &AppHandle, started: Option<Instant>) -> bool {
+    app.state::<CaptureState>().frozen.lock().unwrap().as_ref().is_some_and(|f| started.is_none_or(|s| f.started == s))
 }
 
 /// Full-screen capture of the display under the cursor, straight to the clipboard.

@@ -115,6 +115,7 @@
 
   // Set once a finish or cancel is sent, so a double-click or a held key sends only one.
   let busy = false;
+  let sentAt = 0;
   /** Counts loads: a second `overlay:frozen` (another display) can arrive before the first
       load's answers do, and those mustn't land on the new picture. */
   let loads = 0;
@@ -168,6 +169,7 @@
       again and let it take another try (or Esc), rather than sit there ignoring everything. */
   async function send(cmd: string, args?: Record<string, unknown>) {
     busy = true;
+    sentAt = performance.now();
     ready = false;
     reset();
     try {
@@ -180,7 +182,11 @@
   }
 
   function onDown(e: MouseEvent) {
-    if (e.button !== 0 || busy) return;
+    if (e.button !== 0) return;
+    if (busy) {
+      cancel();
+      return;
+    }
     if (menu) {
       menu = null; // a click away from the choices only closes them
       return;
@@ -316,7 +322,9 @@
   }
 
   async function cancel() {
-    if (busy) return;
+    // Sent a moment ago: it's on its way out. Still here after a second, it's stuck, and a
+    // blank screen over everything has to go.
+    if (busy && performance.now() - sentAt < 1000) return;
     await send("cancel_region");
   }
 
