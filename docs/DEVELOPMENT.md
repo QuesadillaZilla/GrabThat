@@ -30,6 +30,8 @@ cd src-tauri && cargo clippy --all-targets && cargo test   # no warnings
 
 Run svelte-check before starting `tauri dev`, not while it runs: it regenerates SvelteKit's files, and a dev app that reloads at that moment leaves its windows half-loaded until it's restarted.
 
+GitHub runs the same checks on every pull request and every change to `main`, and builds the app from `main` ([mac.yml](../.github/workflows/mac.yml)). The finished build is on the run's page under **Actions**, as `GrabThat-test-build`, for 14 days. It's for trying out, not for releasing: it isn't signed with a certificate, so macOS asks for its permissions again with every build. The Rust version is fixed in that file; raise it there when you update your own.
+
 ## Making a release
 
 ```bash
