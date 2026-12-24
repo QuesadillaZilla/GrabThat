@@ -5,4 +5,5 @@
 pub mod capture;
 pub mod editor;
 pub mod library;
+pub mod panel;
 pub mod settings;

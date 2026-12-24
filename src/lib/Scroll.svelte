@@ -60,7 +60,7 @@
       {#if !s.note}<span class="size">{s.width} × {s.height}</span>{/if}
     </div>
     <button onclick={() => act("auto")} aria-pressed={s.auto}>{s.auto ? "Pause" : "Auto-scroll"}</button>
-    <button class="primary" onclick={() => act("done")} title={withShortcut("Finish", "scroll")}>Done</button>
+    <button class="primary" onclick={() => act("done")} title={withShortcut("Finish", "region")}>Done</button>
   {/if}
   <button class="close" onclick={() => act("cancel")} title="Cancel (Esc)" aria-label="Cancel the scrolling capture">
     <CloseX />

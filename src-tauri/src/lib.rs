@@ -11,6 +11,7 @@ mod settings;
 mod shortcuts;
 mod stamps;
 mod stitch;
+mod panel;
 mod recent;
 mod tray;
 mod update;
@@ -49,7 +50,7 @@ pub fn run() {
                         return;
                     }
                     if let Some(action) = shortcuts::pressed(app, shortcut) {
-                        actions::perform(app, action);
+                        actions::pressed(app, action);
                         return;
                     }
                     // Esc, registered only while a scrolling capture runs.
@@ -64,6 +65,7 @@ pub fn run() {
         .manage(editor::EditorState::default())
         .manage(shortcuts::ShortcutState::default())
         .manage(update::UpdateState::default())
+        .manage(panel::PanelState::default())
         .invoke_handler(tauri::generate_handler![
             commands::capture::get_frozen,
             commands::capture::overlay_ready,
@@ -76,6 +78,10 @@ pub fn run() {
             commands::capture::capture_in_app,
             commands::capture::cancel_timed,
             commands::capture::scroll_control,
+            commands::panel::panel_set,
+            commands::panel::panel_capture,
+            commands::panel::panel_close,
+            commands::panel::quit_app,
             commands::library::open_library,
             commands::library::library_list,
             commands::library::app_icon,
@@ -91,6 +97,7 @@ pub fn run() {
             commands::editor::editor_autosave,
             commands::editor::editor_thumb,
             commands::library::library_copy,
+            commands::library::library_pin,
             commands::library::library_image,
             commands::library::library_scale,
             commands::library::library_doc,
@@ -133,6 +140,7 @@ pub fn run() {
             commands::settings::settings_welcomed,
             commands::settings::settings_window_shadow,
             commands::settings::settings_pointer,
+            commands::settings::settings_adjust,
             commands::settings::settings_last_used,
             commands::settings::websites_status,
             commands::settings::websites_set,
@@ -253,6 +261,7 @@ pub fn run() {
                     menu::closed(window.app_handle());
                     update_dock(window.app_handle(), Some(editor::EDITOR_LABEL));
                 }
+                tauri::WindowEvent::Focused(false) if window.label() == panel::LABEL => panel::left(window.app_handle()),
                 #[cfg(target_os = "macos")]
                 tauri::WindowEvent::Focused(on) if window.label() == editor::EDITOR_LABEL => menu::set_front(window.app_handle(), *on),
                 _ => {}

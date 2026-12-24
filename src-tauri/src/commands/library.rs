@@ -144,6 +144,17 @@ pub async fn library_copy(app: AppHandle, id: i64) -> Result<(), String> {
         .map_err(err)
 }
 
+/// Pins a library capture on screen. Edited ones come from the page that draws their edits
+/// (`pinCapture` in persistence.svelte.ts), as with `library_copy`.
+#[tauri::command]
+pub async fn library_pin(app: AppHandle, id: i64) -> Result<(), String> {
+    let item = library::get(&app)?.get(id)?;
+    if item.edited {
+        return Err("This capture has edits. Open it in the editor to pin it.".into());
+    }
+    capture::pin_capture(&app, id as u64, editor::open_original(&item)?, item.scale)
+}
+
 /// A library capture's untouched image, for the editor to draw its annotations on.
 #[tauri::command]
 pub async fn library_image(app: AppHandle, id: i64) -> Result<Response, String> {

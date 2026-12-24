@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The top bar's Capture button. A click captures a region; hovering opens a menu of every kind
-  // of capture, which unfolds one row after another. From the keyboard, ↓, Return or Space on the
+  // The top bar's Capture button. A click opens the capture screen; hovering opens a menu of
+  // every kind of capture, each going straight to it, which unfolds one row after another. From the keyboard, ↓, Return or Space on the
   // button opens it, the arrows move between its rows, and Esc closes it.
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
@@ -40,7 +40,7 @@
     }, 220);
   }
   /** GrabThat's window steps aside for the capture and comes back after (capture_in_app). */
-  function take(kind: Shortcut["id"]) {
+  function take(kind: Shortcut["id"] | "capture") {
     clearTimeout(timer);
     const back = focusInside();
     open = false;
@@ -66,7 +66,7 @@
   function onKey(e: KeyboardEvent) {
     const onButton = e.target === button();
     if (onButton) {
-      // The button's own Return and Space would capture a region; the menu offers that first.
+      // The button's own Return and Space would open the capture screen; the menu offers a region first.
       if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
         e.preventDefault();
         e.stopPropagation();
@@ -108,7 +108,7 @@
 </script>
 
 <div class="wrap" role="presentation" bind:this={wrap} onmouseenter={enter} onmouseleave={leave} onkeydown={onKey} onfocusout={onFocusOut}>
-  <BarButton {bare} label="Capture" act={() => take("region")} tip={withShortcut("Capture a region", "region")} menu={open} />
+  <BarButton {bare} label="Capture" act={() => take("capture")} tip={withShortcut("Capture", "region")} menu={open} />
   <div class={["menu", { open }]} role="menu" aria-label="Capture" aria-hidden={!open} bind:this={menu}>
     {#each KINDS as k, i (k.id)}
       <button role="menuitem" tabindex={open ? 0 : -1} style:--i={i} onclick={() => take(k.id)}>

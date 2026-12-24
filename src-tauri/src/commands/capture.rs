@@ -71,6 +71,7 @@ pub fn capture_in_app(app: AppHandle, kind: String) {
     std::thread::spawn(move || {
         capture::hide_for_capture(&app);
         let f: fn(&AppHandle) -> Result<(), String> = match kind.as_str() {
+            "capture" => capture::start_capture_screen,
             "window" => capture::start_window_capture,
             "full" => capture::capture_fullscreen,
             "text" => capture::start_text_capture,

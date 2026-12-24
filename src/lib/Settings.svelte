@@ -66,6 +66,7 @@
   let shadow = $state(true);
   /** Captures show the mouse pointer. The capture screen switches it too. */
   let pointer = $state(false);
+  let adjust = $state(true);
   /** Captures of a browser keep the site's name. */
   let websites = $state(false);
   /** Accessibility, which reading it needs, is allowed. */
@@ -135,13 +136,23 @@
   }
 
   async function checkPointer() {
-    await attempt("pointer", async () => (pointer = (await invoke<{ showPointer: boolean }>("settings_get")).showPointer));
+    await attempt("pointer", async () => {
+      const s = await invoke<{ showPointer: boolean; captureOnRelease: boolean }>("settings_get");
+      pointer = s.showPointer;
+      adjust = !s.captureOnRelease;
+    });
   }
 
   async function togglePointer(input: HTMLInputElement) {
     const on = input.checked;
     if (await attempt("pointer", () => invoke("settings_pointer", { on }))) pointer = on;
     input.checked = pointer;
+  }
+
+  async function toggleAdjust(input: HTMLInputElement) {
+    const on = input.checked;
+    if (await attempt("adjust", () => invoke("settings_adjust", { on }))) adjust = on;
+    input.checked = adjust;
   }
 
   async function checkWebsites() {
@@ -485,6 +496,8 @@
         <p class="note">Esc to cancel, Delete for none</p>
       {:else if s.failed}
         <p class="problem">Not working. Another app may be using it.</p>
+      {:else if s.id === "region"}
+        <p class="note">Region, window, screen, scrolling or text: choose on the capture screen</p>
       {/if}
     </div>
     {#if !s.isDefault && recording !== s.id}
@@ -626,6 +639,14 @@
           <section aria-labelledby="captures-h">
             <h2 id="captures-h">Captures</h2>
             <div class="group">
+              <label class="row">
+                <div class="label">
+                  <span>Adjust before capturing</span>
+                  <p class="note">On the capture screen, a selection stays after you let go, so you can pull its edges first. Off captures it straight away.</p>
+                  {@render problem("adjust")}
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={adjust} onchange={(e) => toggleAdjust(e.currentTarget)} />
+              </label>
               <label class="row">
                 <div class="label">
                   <span>Window shadow</span>

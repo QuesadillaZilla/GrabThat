@@ -1,7 +1,7 @@
 // @ts-nocheck: node runs this directly; the app's type checker has no node types.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clamp, fits, moved, nudged, selectionRect, sizedRect, whole, windowAt } from "../src/lib/selection.ts";
+import { clamp, controlsAt, fits, moved, nudged, resized, selectionRect, shifted, sizedRect, whole, windowAt } from "../src/lib/selection.ts";
 
 const zero = { x: 0, y: 0 };
 
@@ -81,4 +81,43 @@ test("typed sizes have to be whole and fit the screen", () => {
   for (const bad of [0, -5, 1.5, null, undefined, NaN]) assert.ok(!whole(bad));
   assert.ok(fits({ w: 2940, h: 1912 }, { w: 2940, h: 1912 }));
   assert.ok(!fits({ w: 100, h: 1913 }, { w: 2940, h: 1912 }));
+});
+
+test("pulling an edge or corner moves only that side", () => {
+  const r = { x: 100, y: 100, w: 200, h: 100 };
+  const pull = (h, x, y, square = false) => resized(r, h, { x, y }, square, 1000, 800);
+  assert.deepEqual(pull("e", 50, 99), { x: 100, y: 100, w: 250, h: 100 });
+  assert.deepEqual(pull("w", 50, 99), { x: 150, y: 100, w: 150, h: 100 });
+  assert.deepEqual(pull("n", 99, -40), { x: 100, y: 60, w: 200, h: 140 });
+  assert.deepEqual(pull("s", 99, 40), { x: 100, y: 100, w: 200, h: 140 });
+  assert.deepEqual(pull("nw", -10, -20), { x: 90, y: 80, w: 210, h: 120 });
+  assert.deepEqual(pull("se", 10, 20), { x: 100, y: 100, w: 210, h: 120 });
+});
+
+test("a pulled edge stops at the screen's edge, and short of the opposite side", () => {
+  const r = { x: 100, y: 100, w: 200, h: 100 };
+  const pull = (h, x, y, square = false) => resized(r, h, { x, y }, square, 1000, 800);
+  assert.deepEqual(pull("nw", -900, -900), { x: 0, y: 0, w: 300, h: 200 });
+  assert.deepEqual(pull("se", 9000, 9000), { x: 100, y: 100, w: 900, h: 700 });
+  assert.deepEqual(pull("w", 900, 0), { x: 290, y: 100, w: 10, h: 100 });
+  assert.deepEqual(resized({ x: 5, y: 5, w: 4, h: 4 }, "e", { x: -50, y: 0 }, false, 1000, 800), { x: 5, y: 5, w: 4, h: 4 });
+  // Square from a corner, and still on the screen; an edge alone ignores it.
+  assert.deepEqual(pull("nw", -10, 0, true), { x: 100, y: 0, w: 200, h: 200 });
+  assert.deepEqual(pull("se", 50, 0, true), { x: 100, y: 100, w: 250, h: 250 });
+  assert.deepEqual(pull("e", 50, 0, true), { x: 100, y: 100, w: 250, h: 100 });
+});
+
+test("a selection moves whole and stays on the screen", () => {
+  const r = { x: 100, y: 100, w: 200, h: 100 };
+  assert.deepEqual(shifted(r, { x: 5, y: -5 }, 1000, 800), { x: 105, y: 95, w: 200, h: 100 });
+  assert.deepEqual(shifted(r, { x: 9000, y: -900 }, 1000, 800), { x: 800, y: 0, w: 200, h: 100 });
+});
+
+test("the controls sit below a selection, above it, or inside when it fills the screen", () => {
+  const at = (r) => controlsAt(r, 1000, 800);
+  assert.deepEqual(at({ x: 400, y: 100, w: 200, h: 100 }), { x: 500, y: 260, place: "below" });
+  assert.deepEqual(at({ x: 400, y: 600, w: 200, h: 150 }), { x: 500, y: 540, place: "above" });
+  assert.deepEqual(at({ x: 0, y: 0, w: 1000, h: 800 }), { x: 500, y: 740, place: "inside" });
+  assert.equal(at({ x: 0, y: 100, w: 20, h: 20 }).x, 150);
+  assert.equal(at({ x: 980, y: 100, w: 20, h: 20 }).x, 850);
 });

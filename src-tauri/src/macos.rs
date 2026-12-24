@@ -139,6 +139,28 @@ pub fn activate_app(pid: i32) {
     }
 }
 
+/// Whether ⌃ is held down.
+pub fn control_held() -> bool {
+    NSEvent::modifierFlags_class().contains(objc2_app_kit::NSEventModifierFlags::Control)
+}
+
+/// Calls `f` on every click in another app, the menu bar included, until it's called again with
+/// None. A panel needs it: opening another app's menu doesn't take the focus from it. Call on
+/// the main thread.
+pub fn watch_clicks_elsewhere(f: Option<Box<dyn Fn()>>) {
+    use std::cell::RefCell;
+    thread_local! {
+        static WATCH: RefCell<Option<objc2::rc::Retained<objc2::runtime::AnyObject>>> = const { RefCell::new(None) };
+    }
+    if let Some(old) = WATCH.take() {
+        unsafe { NSEvent::removeMonitor(&old) };
+    }
+    let Some(f) = f else { return };
+    let mask = objc2_app_kit::NSEventMask::LeftMouseDown | objc2_app_kit::NSEventMask::RightMouseDown;
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSEvent>| f());
+    WATCH.set(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(mask, &block));
+}
+
 /// Floats the after-capture card and pinned images above normal windows and the Dock,
 /// on every Space.
 pub fn make_floating_panel(ns_window: *mut std::ffi::c_void) {

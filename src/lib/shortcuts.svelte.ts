@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 export type Shortcut = {
+  /** "region" is the one that opens the capture screen; the other kinds of capture have none. */
   id: "region" | "window" | "full" | "text" | "timed" | "scroll" | "repeat" | "library";
   label: string;
   /** One entry per key, e.g. ["⌃", "⇧", "1"]. Empty when it has none. */

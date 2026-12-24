@@ -1,13 +1,13 @@
-//! The menu bar icon's menu, and the app's menu bar (shown while a window is open), which share
+//! The menu bar icon, its menu (a right click; a left click opens the panel, panel.rs) and the app's menu bar (shown while a window is open), which share
 //! their capture items and one handler.
 
 use tauri::menu::{Menu, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 use crate::actions::{open_from_menu, perform, timed, timed_choice};
 use crate::commands::library::reveal_library_folder;
 use crate::shortcuts::{self, Action};
-use crate::{capture, editor, menu, recent, update, windows};
+use crate::{capture, editor, menu, panel, recent, update, windows};
 
 /// Builds the tray icon with its menu, and the menu bar.
 pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -49,7 +49,17 @@ pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
         .tooltip("GrabThat")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            let TrayIconEvent::Click { rect, button, button_state: MouseButtonState::Down, .. } = event else { return };
+            // ⌃-click is a right click, which brings up the menu.
+            #[cfg(target_os = "macos")]
+            let button = if crate::macos::control_held() { MouseButton::Right } else { button };
+            match button {
+                MouseButton::Left => panel::clicked(tray.app_handle(), rect),
+                _ => _ = panel::close(tray.app_handle(), true),
+            }
+        })
         // Hears the app menu's items too.
         .on_menu_event(|app, event| match event.id().as_ref() {
             "timed-region-3" => timed(app, 3, capture::Timed::Region),

@@ -351,6 +351,12 @@ export class Persistence {
     else await invoke("library_copy", { id });
   }
 
+  async pinCapture(id: number) {
+    const done = await this.finished(id);
+    if (done) await this.#exportImage(done.img, "pin", done.scale, id);
+    else await invoke("library_pin", { id });
+  }
+
   /** Writes any capture to a file to drag: the finished image, so what was redacted stays so. */
   async dragFile(id: number): Promise<string> {
     const done = await this.finished(id);

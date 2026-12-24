@@ -8,7 +8,33 @@ use crate::util::err;
 /// "Pin": floats the last capture on screen exactly where it was taken.
 pub fn pin_last(app: &AppHandle) -> Result<(), String> {
     let last = app.state::<CaptureState>().last.lock().unwrap().clone().ok_or("no capture yet")?;
-    let (img, rect) = (last.finished(), last.rect);
+    float(app, last.finished(), last.rect)
+}
+
+/// Pins a library capture's finished image: where it was taken if it's the latest one, or in
+/// the middle of the screen with the pointer, since the library doesn't keep the place.
+pub fn pin_capture(app: &AppHandle, id: u64, img: RgbaImage, scale: f64) -> Result<(), String> {
+    let size = (img.width() as f64 / scale, img.height() as f64 / scale);
+    let was = app.state::<CaptureState>().last.lock().unwrap().as_ref().filter(|l| l.id == id).map(|l| l.rect);
+    // Edits can change its size (a crop), and then the old place no longer fits it.
+    let rect = match was.filter(|r| (r.2 - size.0).abs() < 2.0 && (r.3 - size.1).abs() < 2.0) {
+        Some(r) => r,
+        None => {
+            let d = display_under_cursor()?.0;
+            middle(size, (d.x, d.y, d.w, d.h))
+        }
+    };
+    float(app, Arc::new(img), rect)
+}
+
+/// A place in the middle of a screen for something this size, made smaller if it wouldn't fit.
+fn middle((w, h): (f64, f64), (x, y, sw, sh): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
+    let s = (sw * 0.8 / w).min(sh * 0.8 / h).min(1.0);
+    let (w, h) = (w * s, h * s);
+    (x + (sw - w) / 2.0, y + (sh - h) / 2.0, w, h)
+}
+
+fn float(app: &AppHandle, img: Arc<RgbaImage>, rect: (f64, f64, f64, f64)) -> Result<(), String> {
     let state = app.state::<CaptureState>();
     let label = {
         let mut n = state.pin_seq.lock().unwrap();
@@ -54,5 +80,16 @@ pub fn close_pin(app: &AppHandle, label: &str) {
     app.state::<CaptureState>().pins.lock().unwrap().remove(label);
     if let Some(w) = app.get_webview_window(label) {
         let _ = w.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pin_with_no_place_goes_in_the_middle_and_fits() {
+        assert_eq!(middle((400.0, 200.0), (100.0, 0.0, 1000.0, 800.0)), (400.0, 300.0, 400.0, 200.0));
+        assert_eq!(middle((2000.0, 1000.0), (0.0, 0.0, 1000.0, 1000.0)), (100.0, 300.0, 800.0, 400.0));
     }
 }

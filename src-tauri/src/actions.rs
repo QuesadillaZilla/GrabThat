@@ -4,7 +4,7 @@
 use tauri::AppHandle;
 
 use crate::shortcuts::Action;
-use crate::{capture, editor, windows};
+use crate::{capture, editor, panel, windows};
 #[cfg(target_os = "macos")]
 use crate::scroll;
 
@@ -12,6 +12,7 @@ use crate::scroll;
 pub fn timed(app: &AppHandle, secs: u32, what: capture::Timed) {
     let app = app.clone();
     std::thread::spawn(move || {
+        panel::step_aside(&app);
         if let Err(e) = capture::start_timed(&app, secs, what) {
             log::error!("timed capture failed: {e}");
             capture::report_error(&app, e);
@@ -28,6 +29,7 @@ pub fn timed_choice(app: &AppHandle) {
 fn run_capture(app: &AppHandle, f: fn(&AppHandle) -> Result<(), String>) {
     let app = app.clone();
     std::thread::spawn(move || {
+        panel::step_aside(&app);
         if let Err(e) = f(&app) {
             log::error!("capture failed: {e}");
             capture::report_error(&app, e);
@@ -35,10 +37,10 @@ fn run_capture(app: &AppHandle, f: fn(&AppHandle) -> Result<(), String>) {
     });
 }
 
-/// Does what a shortcut or its menu item stands for.
+/// Does what a menu item stands for.
 pub fn perform(app: &AppHandle, action: Action) {
     match action {
-        Action::Region => run_capture(app, capture::start_region_capture),
+        Action::Region => run_capture(app, region),
         Action::Window => run_capture(app, capture::start_window_capture),
         Action::Full => run_capture(app, capture::capture_fullscreen),
         Action::Text => run_capture(app, capture::start_text_capture),
@@ -61,6 +63,30 @@ pub fn open_from_menu(app: &AppHandle) {
             log::error!("opening a file failed: {e}");
         }
     });
+}
+
+/// Does what a pressed shortcut stands for. The capture one opens the capture screen with its
+/// bar; from a menu, the kind has been chosen, so `perform` goes straight to it.
+pub fn pressed(app: &AppHandle, action: Action) {
+    match action {
+        Action::Region => run_capture(app, |app| if finish_scrolling(app) { Ok(()) } else { capture::start_capture_screen(app) }),
+        a => perform(app, a),
+    }
+}
+
+fn region(app: &AppHandle) -> Result<(), String> {
+    if finish_scrolling(app) { Ok(()) } else { capture::start_region_capture(app) }
+}
+
+/// Finishes the scrolling capture in progress. False if there is none.
+fn finish_scrolling(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    return scroll::control(app, "done");
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 /// Starts a scrolling capture, or finishes the one in progress.

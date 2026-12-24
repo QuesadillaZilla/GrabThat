@@ -1,19 +1,26 @@
 <script lang="ts">
-  // Capture overlay over a frozen screenshot of one display, with a mode switcher (PRD IC-15).
-  // Region: release = capture (PRD §9.1). While dragging: hold Space to move the selection,
-  // hold ⇧ for a square, arrow keys nudge by one point.
+  // Capture overlay over a frozen screenshot of one display. One shortcut opens it, and its bar
+  // (CaptureBar.svelte, PRD IC-15) reaches every kind of capture.
+  // Region: while dragging, hold Space to move the selection, hold ⇧ for a square, arrow keys
+  // nudge by one point. With the bar showing, letting go keeps the selection (PRD IC-3): pull its
+  // edges and corners, drag it or nudge it, then take it with the button beside it, Return or a
+  // double-click. A drag outside it starts another. When a menu already said what to capture, or
+  // with "Adjust before capturing" off in Settings, release = capture.
   // Window: hover highlights the window under the pointer, click captures it; a drag still
   // selects a region. Screen: click anywhere for the whole display. Text: Grab Text.
   // Scroll: pick the area (or click a window) that scrolling capture films (PRD IC-10).
   // Size (Z): a box of an exact size follows the pointer, and a click captures it (PRD IC-12).
   // Delay (D) counts down before the capture, Pointer (P) shows the mouse pointer in it.
-  // R / W / S / T / L switch modes. Esc or right-click cancels.
+  // R / W / S / L / T switch modes. Return, like the bar's button, takes the selection, the
+  // front window, the screen or the exact size. Esc or right-click lets go of the selection, then
+  // cancels.
   import { invoke } from "@tauri-apps/api/core";
   import { onMount, tick } from "svelte";
   import { onEvent } from "./events";
   import { pngUrl } from "./blobUrl";
-  import CaptureOptions from "./CaptureOptions.svelte";
-  import { moved, nudged, selectionRect, sizedRect, windowAt, type Rect, type Size, type Win } from "./selection";
+  import CaptureBar from "./CaptureBar.svelte";
+  import { howTo, modeFor, type Mode } from "./captureModes";
+  import { HANDLES, controlsAt, moved, nudged, resized, selectionRect, shifted, sizedRect, windowAt, type Handle, type Point, type Rect, type Size, type Win } from "./selection";
 
   const LOUPE = 128; // loupe size in CSS px
   const ZOOM = 8; // magnification
@@ -21,26 +28,22 @@
   let frozen: HTMLCanvasElement | undefined = $state();
   let loupe: HTMLCanvasElement | undefined = $state();
   let ready = $state(false);
-  type Mode = "image" | "window" | "screen" | "text" | "scroll";
-  const MODES: { id: Mode; label: string; key: string }[] = [
-    { id: "image", label: "Region", key: "R" },
-    { id: "window", label: "Window", key: "W" },
-    { id: "screen", label: "Screen", key: "S" },
-    { id: "text", label: "Text", key: "T" },
-    { id: "scroll", label: "Scrolling", key: "L" },
-  ];
   type Start = {
     mode: Mode;
     delay: number | null;
+    /** Show the bar: not when a menu already said what to capture. */
+    bar: boolean;
     chooseDelay: boolean;
     /** Where the pointer was: x, y, width and height in points. */
     pointer: [number, number, number, number] | null;
     showPointer: boolean;
+    /** A selection stays to be adjusted, while the bar shows. */
+    adjust: boolean;
     oneX: boolean;
     lastSize: [number, number] | null;
     lastDelay: number | null;
   };
-  // "text" for Grab Text (⌃⇧4): the selection's text is copied instead of the image.
+  // "text" for Grab Text: the selection's text is copied instead of the image.
   let mode = $state<Mode>("image");
   // Timed capture: seconds to count down after the selection, before the live capture.
   let delay = $state<number | null>(null);
@@ -53,7 +56,11 @@
   /** Copies and exports are halved to 1x. */
   let oneX = $state(false);
   let menu = $state<"size" | "delay" | null>(null);
-  let options = $state<CaptureOptions>();
+  let bar = $state<CaptureBar>();
+  let showBar = $state(true);
+  /** The mouse is on the bar, or on its capture button. */
+  let onBar = $state(false);
+  let aiming = $state(false);
   // Windows on this display, front to back (window mode).
   let windows = $state<Win[]>([]);
   let mouse = $state({ x: -1, y: -1 });
@@ -62,6 +69,11 @@
   let dragging = $state(false);
   let spaceHeld = $state(false);
   let shiftHeld = $state(false);
+  let adjust = $state(true);
+  /** The selection after letting go, until it's captured. */
+  let held = $state<Rect | null>(null);
+  /** What the mouse has hold of on it, with the pointer and the selection as they were. */
+  let grip = $state<{ on: Handle | "move"; at: Point; from: Rect } | null>(null);
   // Device pixels per CSS pixel of the frozen image.
   let scale = $state(1);
 
@@ -70,16 +82,26 @@
   /** Pixels of the finished picture in a point of the screen. */
   const perPoint = $derived(oneX ? 1 : scale);
   /** The box of an exact size, around the pointer. */
-  const box = $derived(size && mode === "image" ? sizedRect(size, mouse, perPoint, scale, window.innerWidth, window.innerHeight) : null);
+  const box = $derived(size && mode === "image" && !held ? sizedRect(size, mouse, perPoint, scale, window.innerWidth, window.innerHeight) : null);
   /** Captures of a region, window or screen take a delay and the pointer. */
   const timable = $derived(mode !== "text" && mode !== "scroll");
 
   // Modes where a click picks a window.
   const picks = $derived(mode === "window" || mode === "scroll");
   // The frontmost window under the pointer, in those modes before a drag starts.
-  const hovered = $derived(picks && !(sel && sel.w > 2 && sel.h > 2) ? windowAt(windows, mouse.x, mouse.y) : null);
+  const hovered = $derived.by(() => {
+    if (!picks || (sel && sel.w > 2 && sel.h > 2)) return null;
+    // On the bar the mouse points at no window, but the capture button would take the front one.
+    if (onBar) return aiming && mode === "window" ? (windows[0] ?? null) : null;
+    return windowAt(windows, mouse.x, mouse.y);
+  });
+  /** A drag has begun: the bar gets out of its way. */
+  const pulling = $derived(dragging && !!sel && (sel.w > 2 || sel.h > 2));
+  /** The controls on the selection. */
+  const controls = $derived(held ? controlsAt(held, window.innerWidth, window.innerHeight) : null);
+  const resizing = $derived(!!grip && grip.on !== "move");
   // The magnifier helps with exact regions; window and screen modes don't need it until a drag.
-  const showLoupe = $derived((mode === "image" && !size) || mode === "text" || (picks && dragging && !!sel && sel.w > 2));
+  const showLoupe = $derived(held ? resizing || pulling : !onBar && ((mode === "image" && !size) || mode === "text" || (picks && dragging && !!sel && sel.w > 2)));
 
   function reset() {
     anchor = null;
@@ -87,6 +109,8 @@
     dragging = false;
     spaceHeld = false;
     shiftHeld = false;
+    onBar = aiming = false;
+    held = grip = null;
   }
 
   // Set once a finish or cancel is sent, so a double-click or a held key sends only one.
@@ -165,7 +189,7 @@
       finishScreen();
       return;
     }
-    if (box) {
+    if (box && !held) {
       mouse = { x: e.clientX, y: e.clientY };
       placing = true;
       return;
@@ -175,6 +199,50 @@
     nudge = { x: 0, y: 0 };
     shiftHeld = e.shiftKey;
     dragging = true;
+  }
+
+  // ---- The selection after letting go ----
+
+  /** The mouse takes hold of an edge, a corner or the whole selection. */
+  function take(e: MouseEvent, on: Handle | "move") {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    if (busy || !held) return;
+    if (menu) {
+      menu = null;
+      return;
+    }
+    mouse = { x: e.clientX, y: e.clientY };
+    shiftHeld = e.shiftKey;
+    grip = { on, at: mouse, from: held };
+  }
+
+  /** Follows the mouse, or ⇧ going up or down. */
+  function pull() {
+    if (!grip) return;
+    const by = { x: mouse.x - grip.at.x, y: mouse.y - grip.at.y };
+    if (grip.on === "move") held = shifted(grip.from, by, window.innerWidth, window.innerHeight);
+    else {
+      held = resized(grip.from, grip.on, by, shiftHeld, window.innerWidth, window.innerHeight);
+      if (by.x || by.y) size = null; // not that exact size any more
+    }
+  }
+
+  /** Choosing an exact size makes the selection that size, around its middle. */
+  function setSize(s: Size | null) {
+    size = s;
+    if (s && held) held = sizedRect(s, { x: held.x + held.w / 2, y: held.y + held.h / 2 }, perPoint, scale, window.innerWidth, window.innerHeight);
+  }
+
+  /** Lets go of the selection, for another. */
+  function startOver() {
+    held = grip = null;
+    menu = null;
+    onBar = aiming = false;
+  }
+
+  async function finish(r: Rect) {
+    await send("finish_region", { x: r.x, y: r.y, width: r.w, height: r.h, mode: timable ? "image" : mode, delay: timable ? delay : null });
   }
 
   /** The mouse is down on a box of an exact size; letting go captures it. */
@@ -187,9 +255,14 @@
     }
     shiftHeld = e.shiftKey;
     mouse = { x: e.clientX, y: e.clientY };
+    pull();
   }
 
   async function onUp(e: MouseEvent) {
+    if (e.button === 0 && grip) {
+      grip = null;
+      return;
+    }
     if (e.button === 0 && placing) {
       placing = false;
       await finishBox();
@@ -200,7 +273,7 @@
     const s = sel;
     if (s.w < 3 || s.h < 3) {
       // A click, not a drag: in window and scrolling modes that picks the window; otherwise keep selecting.
-      const w = picks ? windowAt(windows, e.clientX, e.clientY) : null;
+      const w = picks && !held ? windowAt(windows, e.clientX, e.clientY) : null;
       anchor = null;
       if (w) {
         if (mode === "scroll") await send("finish_region", { x: w.x, y: w.y, width: w.w, height: w.h, mode });
@@ -208,7 +281,12 @@
       }
       return;
     }
-    await send("finish_region", { x: s.x, y: s.y, width: s.w, height: s.h, mode: mode === "text" || mode === "scroll" ? mode : "image", delay: timable ? delay : null });
+    if (!adjust || !showBar) return finish(s);
+    anchor = null;
+    spaceHeld = false;
+    if (mode === "window") mode = "image"; // a dragged area is a region
+    size = null;
+    held = s;
   }
 
   async function finishBox() {
@@ -221,8 +299,18 @@
     await send("finish_screen", { delay });
   }
 
+  /** The bar's capture button, and Return: takes what needs no pointing at. Otherwise the bar's
+      label shakes, as it says what to do first. */
+  async function shoot() {
+    if (busy || dragging || grip) return;
+    if (held) await finish(held);
+    else if (mode === "screen") await finishScreen();
+    else if (mode === "window" && windows.length) await send("finish_window", { id: windows[0].id, delay });
+  }
+
   function setMode(m: Mode) {
-    if (dragging) return;
+    if (dragging || grip) return;
+    if (m === "window" || m === "screen") startOver(); // these take no selection
     mode = m;
     menu = null;
   }
@@ -236,36 +324,48 @@
     if (e.key === "Escape") {
       e.preventDefault();
       if (menu) menu = null;
-      else if (!e.repeat) cancel();
+      else if (e.repeat) return;
+      else if (held) startOver();
+      else cancel();
       return;
     }
     const typing = e.target instanceof HTMLInputElement;
-    if (!dragging && !e.metaKey && !e.ctrlKey && !e.repeat) {
+    if (!dragging && !grip && !e.metaKey && !e.ctrlKey && !e.repeat) {
       const key = e.key.toUpperCase();
       if (key === "Z" || key === "D" || key === "P") {
         e.preventDefault();
-        if (key === "P") options?.togglePointer();
-        else options?.toggle(key === "Z" ? "size" : "delay");
+        showBar = true;
+        if (key === "P") bar?.togglePointer();
+        else bar?.toggle(key === "Z" ? "size" : "delay");
         return;
       }
     }
     // While choosing, the other keys are for the choices: digits, Tab, Return, the arrows.
     if (menu && (typing || !/^[a-z]$/i.test(e.key))) return;
+    // Return and Space on a button reached with Tab press that button.
+    if ((e.key === "Enter" || e.key === " ") && !dragging && e.target instanceof HTMLButtonElement && e.target.matches(":focus-visible")) return;
     shiftHeld = e.shiftKey;
+    if (e.key === "Shift") pull();
     if (e.key === " ") {
       e.preventDefault();
       spaceHeld = true;
       return;
     }
-    const m = !e.metaKey && !e.ctrlKey && MODES.find((m) => m.key === e.key.toUpperCase());
+    const m = !e.metaKey && !e.ctrlKey ? modeFor(e.key) : null;
     if (m) {
       e.preventDefault();
-      setMode(m.id);
+      showBar = true; // changing your mind brings the choices back
+      setMode(m);
       return;
     }
-    if (e.key === "Enter" && (mode === "screen" || box)) {
+    if (e.key === "Enter") {
       e.preventDefault();
-      if (!e.repeat) mode === "screen" ? finishScreen() : finishBox();
+      if (e.repeat || dragging) return;
+      if (box && !onBar) finishBox();
+      else {
+        if (!held && mode !== "screen" && !(mode === "window" && windows.length)) bar?.shake();
+        shoot();
+      }
       return;
     }
     const step: Record<string, [number, number]> = {
@@ -277,11 +377,15 @@
     const d = step[e.key];
     if (d) {
       e.preventDefault();
+      onBar = false;
       if (dragging && anchor) {
         // Nudge the whole selection by one point.
         const n = nudged(anchor, nudge, { x: d[0], y: d[1] });
         anchor = n.anchor;
         nudge = n.nudge;
+      } else if (held) {
+        const far = e.shiftKey ? 10 : 1;
+        if (!grip) held = shifted(held, { x: d[0] * far, y: d[1] * far }, window.innerWidth, window.innerHeight);
       } else {
         // An exact size moves by a pixel of the screen, starting from where its box really is.
         const from = box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : mouse;
@@ -293,11 +397,21 @@
 
   function onKeyUp(e: KeyboardEvent) {
     shiftHeld = e.shiftKey;
+    if (e.key === "Shift") pull();
     if (e.key === " ") spaceHeld = false;
   }
 
   // Redraw the magnifier around the selection corner (or the cursor before a drag).
-  const focus = $derived(sel && dragging ? { x: mouse.x + nudge.x, y: mouse.y + nudge.y } : mouse);
+  const focus = $derived.by(() => {
+    if (sel && dragging) return { x: mouse.x + nudge.x, y: mouse.y + nudge.y };
+    if (!held || !grip) return mouse;
+    // On the edge being pulled, wherever on its handle the mouse took hold.
+    const on = grip.on;
+    return {
+      x: on.includes("w") ? held.x : on.includes("e") ? held.x + held.w : mouse.x,
+      y: on.includes("n") ? held.y : on.includes("s") ? held.y + held.h : mouse.y,
+    };
+  });
   $effect(() => {
     if (!loupe || !frozen || !ready || focus.x < 0 || !showLoupe) return;
     const ctx = loupe.getContext("2d")!;
@@ -339,9 +453,11 @@
     const un = onEvent<Start | null>("overlay:frozen", (p) => {
       mode = p?.mode ?? "image";
       delay = p?.delay ?? null;
+      showBar = p?.bar ?? true;
       size = null;
       showPointer = p?.showPointer ?? false;
       oneX = p?.oneX ?? false;
+      adjust = p?.adjust ?? true;
       last = { size: p?.lastSize ? { w: p.lastSize[0], h: p.lastSize[1] } : null, delay: p?.lastDelay ?? null };
       menu = p?.chooseDelay ? "delay" : null;
       load(p?.pointer ?? null);
@@ -371,7 +487,8 @@
   onmouseup={onUp}
   oncontextmenu={(e) => {
     e.preventDefault();
-    cancel();
+    if (held) startOver();
+    else cancel();
   }}
 >
   <canvas bind:this={frozen} class={["frozen", { hidden: !ready }]}></canvas>
@@ -380,14 +497,21 @@
     {#if pointer && showPointer && timable}
       <img class="pointer" src={pointer.src} alt="" style="left:{pointer.x}px;top:{pointer.y}px;width:{pointer.w}px;height:{pointer.h}px" />
     {/if}
-    {#if box && size}
+    {#if box && size && !onBar}
       <div class="sel" style="left:{box.x}px;top:{box.y}px;width:{box.w}px;height:{box.h}px">
         <span class="size-label">{size.w} × {size.h}</span>
       </div>
     {:else if mode === "screen"}
       <div class="screen-pick"></div>
-    {:else if sel && sel.w > 0 && sel.h > 0}
+    {:else if sel && (held ? pulling : sel.w > 0 && sel.h > 0)}
       <div class={["sel", { text: mode === "text" }]} style="left:{sel.x}px;top:{sel.y}px;width:{sel.w}px;height:{sel.h}px"></div>
+    {:else if held}
+      <div class={["sel", "held", { text: mode === "text", tiny: held.w < 48 || held.h < 48 }]} style="left:{held.x}px;top:{held.y}px;width:{held.w}px;height:{held.h}px" onmousedown={(e) => take(e, "move")} ondblclick={shoot}>
+        <span class={["dims", { in: held.y < 34 || controls?.place === "above", right: held.x > window.innerWidth - 110 }]}>{Math.round(held.w * perPoint)} × {Math.round(held.h * perPoint)}</span>
+        {#each HANDLES as h (h)}
+          <i class="grip {h}" onmousedown={(e) => take(e, h)}></i>
+        {/each}
+      </div>
     {:else if hovered}
       <div class="win" style="left:{hovered.x}px;top:{hovered.y}px;width:{hovered.w}px;height:{hovered.h}px">
         <span class="win-label">
@@ -399,59 +523,53 @@
       <div class="dim"></div>
     {:else}
       <div class="dim"></div>
-      {#if mouse.x >= 0}
+      {#if mouse.x >= 0 && !onBar}
         <div class="hline" style="top:{mouse.y}px"></div>
         <div class="vline" style="left:{mouse.x}px"></div>
       {/if}
     {/if}
 
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="modes" onmousedown={(e) => e.stopPropagation()}>
-      {#each MODES as m (m.id)}
-        <button class={{ on: mode === m.id }} onclick={() => setMode(m.id)} title="{m.label} ({m.key})">
-          {m.label}<kbd>{m.key}</kbd>
-        </button>
-      {/each}
-      <CaptureOptions
-        bind:this={options}
-        sizable={mode === "image"}
-        {timable}
-        max={{ w: Math.floor(window.innerWidth * perPoint), h: Math.floor(window.innerHeight * perPoint) }}
-        {last}
-        bind:size
-        bind:delay
-        bind:pointer={showPointer}
-        bind:open={menu}
-      />
-    </div>
-
-    <div class={["hint", { away: menu }]}>
-      {#if delay && timable}<span class="timer">Captures {delay} s after you choose</span>{/if}
-      {#if dragging}
-        {mode === "scroll" ? "Release to start, then scroll" : delay && timable ? "Release to start the countdown" : `Release to copy ${mode === "text" ? "the text" : ""}`} · hold Space to move · ⇧ square · arrows nudge · esc cancel
-      {:else if mode === "text"}
-        Drag over the text to copy · esc cancel
-      {:else if mode === "window"}
-        Click a window to capture it · drag for a region · esc cancel
-      {:else if mode === "scroll"}
-        Click a window or drag over the part that scrolls · start at the top · esc cancel
-      {:else if mode === "screen"}
-        Click anywhere to capture this screen · esc cancel
-      {:else if box}
-        Click to capture this size · arrows nudge · esc cancel
-      {:else}
-        Drag to select · esc cancel
-      {/if}
-    </div>
+    <CaptureBar
+      bind:this={bar}
+      bare={!showBar}
+      {mode}
+      choose={setMode}
+      capture={shoot}
+      at={controls}
+      restart={startOver}
+      now={held ? { w: Math.round(held.w * perPoint), h: Math.round(held.h * perPoint) } : null}
+      how={howTo(mode, size ? `${size.w} × ${size.h}` : null, delay)}
+      ready={!!held || mode === "screen" || (mode === "window" && windows.length > 0)}
+      away={pulling || !!grip}
+      sizable={mode === "image"}
+      {timable}
+      max={{ w: Math.floor(window.innerWidth * perPoint), h: Math.floor(window.innerHeight * perPoint) }}
+      {last}
+      bind:size={() => size, setSize}
+      bind:delay
+      bind:pointer={showPointer}
+      bind:open={menu}
+      bind:over={onBar}
+      bind:aiming
+    />
+    {#if pulling && sel}
+      <!-- Where the bar was; at the top when the selection or the magnifier comes down to it. -->
+      <div class={["hint", { top: Math.max(sel.y + sel.h, focus.y + LOUPE + 60) > window.innerHeight - 90 }]}>
+        {adjust && showBar ? "Release to adjust" : mode === "scroll" ? "Release to start, then scroll" : delay && timable ? "Release to start the countdown" : `Release to copy ${mode === "text" ? "the text" : ""}`} · hold Space to move · ⇧ square · arrows nudge · esc cancel
+      </div>
+    {/if}
 
     {#if focus.x >= 0 && showLoupe}
       <div class="loupe" style="left:{loupePos.x}px;top:{loupePos.y}px">
         <canvas bind:this={loupe} style="width:{LOUPE}px;height:{LOUPE}px"></canvas>
         <div class="readout">
           {#if sel && sel.w > 0}
-            <b>{Math.round(sel.w * scale)} × {Math.round(sel.h * scale)}</b>
+            <b>{Math.round(sel.w * perPoint)} × {Math.round(sel.h * perPoint)}</b>
             {#if shiftHeld}<span class="tag">square</span>{/if}
             {#if spaceHeld}<span class="tag">moving</span>{/if}
+          {:else if held}
+            <b>{Math.round(held.w * perPoint)} × {Math.round(held.h * perPoint)}</b>
+            {#if shiftHeld && grip?.on.length === 2}<span class="tag">square</span>{/if}
           {:else}
             <span>{Math.round(focus.x * scale)}, {Math.round(focus.y * scale)}</span>
           {/if}
@@ -500,6 +618,141 @@
       0 0 0 1px rgba(0, 0, 0, 0.5),
       0 0 0 100000px rgba(0, 0, 0, 0.4);
   }
+  /* Kept after the drag: drag it to move it, its edges and corners to resize it. */
+  .sel.held {
+    cursor: move;
+  }
+  .dims {
+    position: absolute;
+    left: 0;
+    top: -30px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    font:
+      600 11px/16px -apple-system,
+      BlinkMacSystemFont,
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+    background: rgba(20, 20, 22, 0.85);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .dims.in {
+    left: 10px;
+    top: 10px;
+  }
+  .tiny .dims.in {
+    left: calc(100% + 12px);
+    top: 0;
+  }
+  /* By the screen's right side: runs to the left instead. */
+  .dims.right {
+    left: auto;
+    right: 0;
+  }
+  .tiny .dims.in.right {
+    left: auto;
+    right: calc(100% + 12px);
+  }
+  /* The whole edge can be pulled; the dot in its middle only shows that. */
+  .grip {
+    position: absolute;
+  }
+  .n,
+  .s {
+    left: 0;
+    right: 0;
+    height: 14px;
+    cursor: ns-resize;
+  }
+  .e,
+  .w {
+    top: 0;
+    bottom: 0;
+    width: 14px;
+    cursor: ew-resize;
+  }
+  .n {
+    top: -9px;
+  }
+  .s {
+    bottom: -9px;
+  }
+  .w {
+    left: -9px;
+  }
+  .e {
+    right: -9px;
+  }
+  .nw,
+  .ne,
+  .sw,
+  .se {
+    width: 22px;
+    height: 22px;
+  }
+  .nw,
+  .se {
+    cursor: nwse-resize;
+  }
+  .ne,
+  .sw {
+    cursor: nesw-resize;
+  }
+  .nw,
+  .ne {
+    top: -11px;
+  }
+  .sw,
+  .se {
+    bottom: -11px;
+  }
+  .nw,
+  .sw {
+    left: -11px;
+  }
+  .ne,
+  .se {
+    right: -11px;
+  }
+  .grip::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    box-sizing: border-box;
+    transform: translate(-50%, -50%);
+    border: 2px solid var(--azure);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    transition: transform 0.15s;
+  }
+  .n::after {
+    top: 9px;
+  }
+  .s::after {
+    top: 5px;
+  }
+  .w::after {
+    left: 9px;
+  }
+  .e::after {
+    left: 5px;
+  }
+  .grip:hover::after {
+    transform: translate(-50%, -50%) scale(1.3);
+  }
+  /* Too small for a dot on every side: the corners are enough. */
+  .tiny .n::after,
+  .tiny .s::after,
+  .tiny .e::after,
+  .tiny .w::after {
+    display: none;
+  }
   .hline,
   .vline {
     position: absolute;
@@ -537,10 +790,14 @@
   .hint {
     position: absolute;
     left: 50%;
-    top: 48px;
+    bottom: 40px;
     transform: translateX(-50%);
     padding: 8px 14px;
     color: var(--text-3);
+  }
+  .hint.top {
+    top: 48px;
+    bottom: auto;
   }
   .pointer {
     position: absolute;
@@ -562,71 +819,8 @@
     border-radius: 8px;
     white-space: nowrap;
   }
-  /* The choices drop down where the hint is. */
-  .hint.away {
-    visibility: hidden;
-  }
   .sel.text {
     outline-color: var(--azure);
-  }
-  .hint {
-    top: 96px;
-  }
-  .timer {
-    font-weight: 600;
-    color: var(--ink);
-    background: var(--tangerine);
-    border-radius: 999px;
-    padding: 2px 8px;
-    margin: -2px 8px -2px -6px;
-  }
-  .modes {
-    position: absolute;
-    left: 50%;
-    top: 44px;
-    transform: translateX(-50%);
-    display: flex;
-    gap: 2px;
-    padding: 3px;
-    background: var(--glass);
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
-    border: 0.5px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
-    border-radius: 10px;
-    box-shadow: var(--glass-rim), 0 8px 24px rgba(0, 0, 0, 0.3);
-    cursor: default;
-  }
-  .modes button {
-    font:
-      500 12px/1 -apple-system,
-      BlinkMacSystemFont,
-      sans-serif;
-    color: var(--text-3);
-    background: none;
-    border: 0;
-    border-radius: 7px;
-    padding: 7px 10px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-  }
-  .modes button:hover:not(.on) {
-    background: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.08));
-  }
-  /* The chosen mode wears the app's soft azure tint, like the editor's chosen tool. */
-  .modes button.on {
-    background: var(--soft);
-    color: var(--text);
-    font-weight: 600;
-  }
-  .modes kbd {
-    font: inherit;
-    font-size: 10px;
-    opacity: 0.55;
-  }
-  .modes button.on kbd {
-    opacity: 0.75;
   }
   .win {
     position: absolute;

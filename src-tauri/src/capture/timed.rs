@@ -36,8 +36,8 @@ pub fn start_timed(app: &AppHandle, secs: u32, what: Timed) -> Result<(), String
     ensure_permission()?;
     let secs = secs.clamp(1, MAX_DELAY);
     match what {
-        Timed::Region => start_region_with(app, Mode::Image, Some(secs), false),
-        Timed::Window => start_region_with(app, Mode::Window, Some(secs), false),
+        Timed::Region => start_region_with(app, Mode::Image, Some(secs), Bar::Hidden),
+        Timed::Window => start_region_with(app, Mode::Window, Some(secs), Bar::Hidden),
         Timed::Screen => {
             let (display, _) = display_under_cursor()?;
             let rect = (display.x, display.y, display.w, display.h);
@@ -52,7 +52,7 @@ pub fn start_timed(app: &AppHandle, secs: u32, what: Timed) -> Result<(), String
 
 /// Timed capture with any delay: the overlay opens with its delay choices showing.
 pub fn start_timed_choice(app: &AppHandle) -> Result<(), String> {
-    start_region_with(app, Mode::Image, None, true)
+    start_region_with(app, Mode::Image, None, Bar::Delay)
 }
 
 /// Shows the click-through frame around an area (global points).

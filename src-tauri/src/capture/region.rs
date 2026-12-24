@@ -20,34 +20,54 @@ use crate::util::err;
 struct OverlayStart {
     mode: Mode,
     delay: Option<u32>,
-    /// Open the delay choices straight away.
+    /// Show the bar with every kind of capture: not when the kind was already chosen in a menu.
+    bar: bool,
+    /// Open its delay choices straight away.
     choose_delay: bool,
     /// Where the pointer was (x, y, w, h in points on this display), and whether it's to show.
     pointer: Option<(f64, f64, f64, f64)>,
     show_pointer: bool,
+    /// With the bar showing, a selection stays to be adjusted before it is captured.
+    adjust: bool,
     /// Copies and exports are halved to 1x, so an exact size needs twice the pixels.
     one_x: bool,
     last_size: Option<(u32, u32)>,
     last_delay: Option<u32>,
 }
 
-/// Hotkey/tray entry point for region capture: freeze the display under the cursor and
+/// What the overlay's bar does when it opens.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Bar {
+    /// A menu already said what to capture.
+    Hidden,
+    Shown,
+    /// Shown, with its delay choices open.
+    Delay,
+}
+
+/// The capture screen, for the shortcut and the Capture button: ready for a region, with the
+/// bar to choose anything else.
+pub fn start_capture_screen(app: &AppHandle) -> Result<(), String> {
+    start_region_with(app, Mode::Image, None, Bar::Shown)
+}
+
+/// Region capture from a menu: freeze the display under the cursor and
 /// hand it to the overlay window. The overlay shows itself once the image is drawn.
 pub fn start_region_capture(app: &AppHandle) -> Result<(), String> {
     start_region(app, Mode::Image)
 }
 
-/// Grab Text (⌃⇧4): the same region selection, but the text in it goes to the clipboard.
+/// Grab Text: the same region selection, but the text in it goes to the clipboard.
 pub fn start_text_capture(app: &AppHandle) -> Result<(), String> {
     start_region(app, Mode::Text)
 }
 
-/// Window capture (⌃⇧2): the overlay opens with windows highlighted under the pointer.
+/// Window capture: the overlay opens with windows highlighted under the pointer.
 pub fn start_window_capture(app: &AppHandle) -> Result<(), String> {
     start_region(app, Mode::Window)
 }
 
-/// Scrolling capture (⌃⇧6): the overlay opens to choose the area that scrolls.
+/// Scrolling capture: the overlay opens to choose the area that scrolls.
 pub fn start_scroll_capture(app: &AppHandle) -> Result<(), String> {
     start_region(app, Mode::Scroll)
 }
@@ -57,10 +77,10 @@ pub fn overlay_windows(app: &AppHandle) -> Vec<OverlayWindow> {
 }
 
 fn start_region(app: &AppHandle, mode: Mode) -> Result<(), String> {
-    start_region_with(app, mode, None, false)
+    start_region_with(app, mode, None, Bar::Hidden)
 }
 
-pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>, choose_delay: bool) -> Result<(), String> {
+pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>, bar: Bar) -> Result<(), String> {
     let started = Instant::now();
     ensure_permission()?;
     if app.state::<CaptureState>().frozen.lock().unwrap().is_some() {
@@ -82,9 +102,11 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
     let start = OverlayStart {
         mode,
         delay,
-        choose_delay,
+        bar: bar != Bar::Hidden,
+        choose_delay: bar == Bar::Delay,
         pointer: pointer.as_ref().map(|p| (p.rect.0 - display.x, p.rect.1 - display.y, p.rect.2, p.rect.3)),
         show_pointer: settings.show_pointer,
+        adjust: !settings.capture_on_release,
         one_x: settings.export.one_x,
         last_size: settings.last_size,
         last_delay: settings.last_delay,

@@ -59,7 +59,7 @@ pub fn cancel_key() -> Shortcut {
     Shortcut::new(None, Code::Escape)
 }
 
-/// Hotkey and menu: starts choosing an area, or finishes the scrolling capture in progress.
+/// The menus: starts choosing an area, or finishes the scrolling capture in progress.
 pub fn start_or_finish(app: &AppHandle) -> Result<(), String> {
     if control(app, "done") { Ok(()) } else { capture::start_scroll_capture(app) }
 }

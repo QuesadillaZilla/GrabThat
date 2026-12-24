@@ -367,7 +367,7 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
 }
 
 /// Receives the flattened image (raw RGBA body, size in headers) and copies it, saves it,
-/// or writes it to a temp file for dragging out. Returns the path for "save" and "drag".
+/// pins it on screen, or writes it to a temp file for dragging out. Returns the path for "save" and "drag".
 pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected raw image bytes".into());
@@ -386,6 +386,12 @@ pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, 
             Ok(None)
         }
         "save" => save_as(app, &img),
+        "pin" => {
+            let id = header(request, "x-id")?.parse().map_err(err)?;
+            let scale = header(request, "x-scale")?.parse().map_err(err)?;
+            capture::pin_capture(app, id, img, scale)?;
+            Ok(None)
+        }
         "drag" => {
             let id = header(request, "x-id")?.parse().map_err(err)?;
             let (scale, name, taken) = details(app, id)?;

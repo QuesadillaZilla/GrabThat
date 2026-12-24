@@ -80,3 +80,45 @@ export function sizedRect(size: Size, at: Point, perPoint: number, scale: number
   const snap = (v: number) => Math.round(v * scale) / scale;
   return { x: snap(clamp(at.x - w / 2, 0, Math.max(0, width - w))), y: snap(clamp(at.y - h / 2, 0, Math.max(0, height - h))), w, h };
 }
+
+// ---- Adjusting a selection after the drag --------------------------------------------------------
+
+/** An edge or corner to pull, by compass point. */
+export type Handle = "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
+export const HANDLES: Handle[] = ["n", "s", "e", "w", "nw", "ne", "sw", "se"];
+
+/** As small as pulling an edge makes a selection, in points (unless it began smaller). */
+const LEAST = 10;
+
+/** A selection with one edge or corner pulled by some way. The opposite side stays where it is,
+ *  and the pulled one stops at the screen's edge. `square` (⇧ held) is for the corners. */
+export function resized(r: Rect, handle: Handle, by: Point, square: boolean, width: number, height: number): Rect {
+  const [west, east, north, south] = ["w", "e", "n", "s"].map((d) => handle.includes(d));
+  const right = r.x + r.w;
+  const bottom = r.y + r.h;
+  // The most each side can grow to before the screen ends.
+  const mostW = west ? right : width - r.x;
+  const mostH = north ? bottom : height - r.y;
+  let w = clamp(r.w + (west ? -by.x : east ? by.x : 0), Math.min(LEAST, r.w), mostW);
+  let h = clamp(r.h + (north ? -by.y : south ? by.y : 0), Math.min(LEAST, r.h), mostH);
+  if (square && (west || east) && (north || south)) w = h = Math.min(Math.max(w, h), mostW, mostH);
+  return { x: west ? right - w : r.x, y: north ? bottom - h : r.y, w, h };
+}
+
+/** A selection moved whole, kept on the screen. */
+export function shifted(r: Rect, by: Point, width: number, height: number): Rect {
+  return { ...r, x: clamp(r.x + by.x, 0, Math.max(0, width - r.w)), y: clamp(r.y + by.y, 0, Math.max(0, height - r.h)) };
+}
+
+/** Where the controls sit on a selection: the middle of the capture button, and whether the label
+ *  goes under it. Below the selection if there's room, else above it, else inside at the bottom. */
+export function controlsAt(r: Rect, width: number, height: number): Point & { place: "below" | "above" | "inside" } {
+  const GAP = 60; // from the selection's edge to the middle of the button
+  const REACH = 92; // from there to the far side of the label
+  const HALF = 150; // half the controls' width, and a little air
+  const x = clamp(r.x + r.w / 2, HALF, Math.max(HALF, width - HALF));
+  const bottom = r.y + r.h;
+  if (bottom + GAP + REACH <= height) return { x, y: bottom + GAP, place: "below" };
+  if (r.y - GAP - REACH >= 0) return { x, y: r.y - GAP, place: "above" };
+  return { x, y: Math.min(bottom, height) - GAP, place: "inside" };
+}

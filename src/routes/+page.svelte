@@ -9,12 +9,13 @@
   import Workspace from "$lib/Workspace.svelte";
   import Overlay from "$lib/Overlay.svelte";
   import Scroll from "$lib/Scroll.svelte";
+  import MenuPanel from "$lib/MenuPanel.svelte";
   import Pin from "$lib/Pin.svelte";
   import Update from "$lib/Update.svelte";
   import { startAppearance } from "$lib/appearance";
 
   const label = getCurrentWindow().label;
-  const view = ["overlay", "card", "countdown", "frame", "scroll", "editor", "about", "update"].includes(label) ? label : label.startsWith("pin-") ? "pin" : "settings";
+  const view = ["overlay", "card", "countdown", "frame", "scroll", "menu", "editor", "about", "update"].includes(label) ? label : label.startsWith("pin-") ? "pin" : "settings";
   // Each view's page-level styles key off this, since every view's CSS loads in every window.
   document.documentElement.dataset.view = view;
   startAppearance();
@@ -44,6 +45,8 @@
   <Frame />
 {:else if label === "scroll"}
   <Scroll />
+{:else if label === "menu"}
+  <MenuPanel />
 {:else if label === "editor"}
   <Workspace />
 {:else if label === "about"}

@@ -113,10 +113,17 @@ pub struct Settings {
     pub window_shadow_off: bool,
     /// Captures show the mouse pointer (PRD IC-13).
     pub show_pointer: bool,
+    /// Letting go of a drag on the capture screen captures it straight away. Off by default, so
+    /// the selection stays to be adjusted first (PRD IC-3).
+    pub capture_on_release: bool,
     /// The last exact size used for a region, in pixels (PRD IC-12), offered again next time.
     pub last_size: Option<(u32, u32)>,
     /// The last delay typed in, in seconds (PRD IC-9), offered again next time.
     pub last_delay: Option<u32>,
+    /// What the menu bar panel's capture button takes: an `Action` id. None: a region.
+    pub menu_kind: Option<String>,
+    /// Its delay in seconds; 0 for none.
+    pub menu_delay: u32,
 }
 
 /// Written beside the file, then swapped in, so a failed save can't lose the old one.
@@ -368,6 +375,7 @@ mod tests {
     fn older_settings_files_still_load_and_changes_are_kept() {
         let old: Settings = serde_json::from_str(r#"{"export":{"format":"jpeg"}}"#).unwrap();
         assert!(!old.window_shadow_off, "window captures keep their shadow");
+        assert!(!old.capture_on_release, "a selection can be adjusted first");
         assert!(!old.show_pointer, "the pointer stays out until it's asked for");
         assert_eq!((old.export.format, old.after_capture, old.shortcuts.len()), (Format::Jpeg, AfterCapture::Card, 0));
 

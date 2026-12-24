@@ -23,7 +23,7 @@ pub(super) fn display_of(m: &Monitor) -> Result<Display, String> {
 }
 
 /// Picks the display under the mouse cursor.
-pub(super) fn display_under_cursor() -> Result<(Display, Monitor), String> {
+pub fn display_under_cursor() -> Result<(Display, Monitor), String> {
     let monitors = Monitor::all().map_err(err)?;
     #[cfg(target_os = "macos")]
     {

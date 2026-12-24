@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 
 use crate::capture::{self, CARD_LABEL, OVERLAY_LABEL};
 use crate::editor;
+use crate::panel;
 use crate::util::err;
 #[cfg(target_os = "macos")]
 use crate::{macos, scroll};
@@ -151,6 +152,9 @@ pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
                 .build(),
         )
     })?;
+
+    // The panel under the menu bar icon.
+    floating_panel(app, panel::LABEL, panel::SIZE, |b| b.accept_first_mouse(true))?;
 
     // Timed-capture countdown: a small panel, shown while a countdown runs.
     floating_panel(app, capture::COUNTDOWN_LABEL, (capture::COUNTDOWN_SIZE, capture::COUNTDOWN_SIZE), |b| b)?;

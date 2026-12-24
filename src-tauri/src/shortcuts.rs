@@ -2,6 +2,9 @@
 //! another shortcut or none, and is registered on its own, so one that fails never stops the
 //! others. Clashes with GrabThat's own shortcuts and with the ones macOS has switched on are
 //! refused. macOS doesn't say which shortcuts other apps use, so those can't be checked.
+//!
+//! One shortcut opens the capture screen, whose bar reaches every kind of capture; the kinds
+//! have none of their own. A shortcut saved for one of them by an older version is ignored.
 
 use std::sync::Mutex;
 
@@ -27,6 +30,9 @@ pub enum Action {
 impl Action {
     pub const ALL: [Action; 8] =
         [Action::Region, Action::Window, Action::Full, Action::Scroll, Action::Text, Action::Timed, Action::Repeat, Action::Library];
+
+    /// The actions that can have a shortcut.
+    const WITH_SHORTCUT: [Action; 3] = [Action::Region, Action::Repeat, Action::Library];
 
     /// The name used in settings.json, by the web view and as the menu item's id.
     pub fn id(self) -> &'static str {
@@ -55,17 +61,17 @@ impl Action {
         }
     }
 
-    /// ⌃⇧1–6 and ⌃⇧R (PRD §9): clear of the system's ⌘⇧3/4/5.
+    /// What its shortcut is called: Region's opens the capture screen, for any kind.
+    fn shortcut_label(self) -> &'static str {
+        if self == Action::Region { "Capture" } else { self.label() }
+    }
+
+    /// ⌃⇧1 and ⌃⇧R (PRD §9): clear of the system's ⌘⇧3/4/5.
     fn default(self) -> Option<Shortcut> {
         let code = match self {
             Action::Region => Code::Digit1,
-            Action::Window => Code::Digit2,
-            Action::Full => Code::Digit3,
-            Action::Text => Code::Digit4,
-            Action::Timed => Code::Digit5,
-            Action::Scroll => Code::Digit6,
             Action::Repeat => Code::KeyR,
-            Action::Library => return None,
+            _ => return None,
         };
         Some(Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), code))
     }
@@ -96,10 +102,17 @@ pub struct Row {
     failed: bool,
 }
 
-/// The action's shortcut: the user's, or the default. `None` means switched off.
+/// The action's shortcut: the user's, or the default. `None` means it has none.
 fn chosen(app: &AppHandle, a: Action) -> Option<Shortcut> {
-    match app.state::<SettingsState>().get().shortcuts.get(a.id()) {
-        Some(s) if s.is_empty() => None,
+    choose(a, app.state::<SettingsState>().get().shortcuts.get(a.id()).map(String::as_str))
+}
+
+fn choose(a: Action, saved: Option<&str>) -> Option<Shortcut> {
+    if !Action::WITH_SHORTCUT.contains(&a) {
+        return None;
+    }
+    match saved {
+        Some("") => None,
         // One that can't be read (an edited file) falls back to the default.
         Some(s) => s.parse().ok().or_else(|| a.default()),
         None => a.default(),
@@ -108,11 +121,11 @@ fn chosen(app: &AppHandle, a: Action) -> Option<Shortcut> {
 
 pub fn rows(app: &AppHandle) -> Vec<Row> {
     let failed = app.state::<ShortcutState>().failed.lock().unwrap().clone();
-    Action::ALL
+    Action::WITH_SHORTCUT
         .into_iter()
         .map(|a| {
             let s = chosen(app, a);
-            Row { id: a.id(), label: a.label(), keys: s.map(|s| keys(&s)).unwrap_or_default(), is_default: s == a.default(), failed: failed.contains(&a) }
+            Row { id: a.id(), label: a.shortcut_label(), keys: s.map(|s| keys(&s)).unwrap_or_default(), is_default: s == a.default(), failed: failed.contains(&a) }
         })
         .collect()
 }
@@ -154,7 +167,7 @@ pub fn apply(app: &AppHandle) {
     suspend(app);
     let state = app.state::<ShortcutState>();
     let (mut bound, mut failed) = (Vec::new(), Vec::new());
-    for a in Action::ALL {
+    for a in Action::WITH_SHORTCUT {
         let Some(s) = chosen(app, a) else { continue };
         match app.global_shortcut().register(s) {
             Ok(()) => bound.push((a, s)),
@@ -175,13 +188,16 @@ pub fn apply(app: &AppHandle) {
 
 /// Gives an action a shortcut ("control+shift+Digit1"), or none with an empty string.
 pub fn set(app: &AppHandle, a: Action, accel: &str) -> Result<(), String> {
+    if !Action::WITH_SHORTCUT.contains(&a) {
+        return Err(format!("{} is on the capture screen, so it has no shortcut.", a.label()));
+    }
     let value = if accel.is_empty() {
         String::new()
     } else {
         let s: Shortcut = accel.parse().map_err(|_| "That key can't be used in a shortcut.".to_string())?;
         allowed(&s)?;
         if let Some(other) = Action::ALL.into_iter().find(|o| *o != a && chosen(app, *o) == Some(s)) {
-            return Err(format!("{} is already used for {}.", keys(&s).concat(), other.label()));
+            return Err(format!("{} is already used for {}.", keys(&s).concat(), other.shortcut_label()));
         }
         #[cfg(target_os = "macos")]
         if used_by_macos(&s) {
@@ -200,7 +216,7 @@ pub fn reset(app: &AppHandle, a: Option<Action>) -> Result<(), String> {
     if let Some(a) = a {
         let d = a.default();
         if let Some(other) = Action::ALL.into_iter().find(|o| *o != a && d.is_some() && chosen(app, *o) == d) {
-            return Err(format!("{} is already used for {}.", keys(&d.unwrap()).concat(), other.label()));
+            return Err(format!("{} is already used for {}.", keys(&d.unwrap()).concat(), other.shortcut_label()));
         }
     }
     app.state::<SettingsState>().update(|d| match a {
@@ -342,6 +358,17 @@ mod tests {
         for (i, d) in all.iter().enumerate() {
             assert!(allowed(d).is_ok());
             assert!(!all[..i].contains(d));
+        }
+    }
+
+    #[test]
+    fn one_shortcut_for_every_kind_of_capture() {
+        assert_eq!(choose(Action::Region, None), Some(s("control+shift+Digit1")));
+        assert_eq!(choose(Action::Region, Some("super+shift+KeyG")), Some(s("super+shift+KeyG")));
+        assert_eq!(choose(Action::Region, Some("")), None);
+        // Even one saved by an older version.
+        for a in [Action::Window, Action::Full, Action::Scroll, Action::Text, Action::Timed] {
+            assert_eq!((choose(a, None), choose(a, Some("control+shift+Digit2"))), (None, None));
         }
     }
 

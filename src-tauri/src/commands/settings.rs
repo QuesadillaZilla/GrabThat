@@ -48,6 +48,12 @@ pub fn settings_pointer(state: State<'_, settings::SettingsState>, on: bool) -> 
     state.update(|d| d.show_pointer = on)
 }
 
+/// Whether a selection on the capture screen stays to be adjusted before it's captured (PRD IC-3).
+#[tauri::command]
+pub fn settings_adjust(state: State<'_, settings::SettingsState>, on: bool) -> Result<(), String> {
+    state.update(|d| d.capture_on_release = !on)
+}
+
 /// Remembers the exact size or delay typed into the overlay, to offer it again.
 #[tauri::command]
 pub fn settings_last_used(state: State<'_, settings::SettingsState>, size: Option<(u32, u32)>, delay: Option<u32>) -> Result<(), String> {

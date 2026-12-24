@@ -36,7 +36,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.2.1). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.2.2). It runs on macOS today, and you can [download an early release](#install).
 
 ## Features
 
@@ -53,6 +53,8 @@ It lives in your menu bar, works offline, and needs no account.
 | **Repeat** | Capture the same area as last time |
 
 While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd>D</kbd> for a delay, or <kbd>P</kbd> to include the mouse pointer, which you can move or delete afterwards in the editor.
+
+Click the menu bar icon for a panel with the capture button, the pointer and delay, and your newest captures, ready to copy, edit, pin or drag out. Right-click it for the full menu.
 
 After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work.
 
@@ -119,13 +121,19 @@ These work from any app, and you can change or turn off each one in Settings.
 
 | Shortcut | Action |
 |---|---|
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> | Capture a region |
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>2</kbd> | Capture a window |
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>3</kbd> | Capture the full screen |
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>4</kbd> | Grab Text |
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>5</kbd> | Timed capture |
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>6</kbd> | Scrolling capture |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> | Open the capture screen |
 | <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>R</kbd> | Repeat the last region |
+
+On the capture screen, choose what to grab from the bar or with a key:
+
+| Key | Action |
+|---|---|
+| <kbd>R</kbd> <kbd>W</kbd> <kbd>S</kbd> <kbd>L</kbd> <kbd>T</kbd> | Region, window, screen, scrolling or text |
+| <kbd>P</kbd> <kbd>D</kbd> <kbd>Z</kbd> | Mouse pointer, delay or exact size |
+| <kbd>↩</kbd> | Capture your selection, the front window, the screen or the exact size |
+| <kbd>esc</kbd> | Let go of your selection, or close without capturing |
+
+After you drag, your selection stays put: pull its edges or corners to resize it, or drag it to move it, then press the orange button. To capture as soon as you let go, turn off **Adjust before capturing** in Settings.
 
 <details>
 <summary><b>Editor shortcuts</b></summary>
