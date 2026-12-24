@@ -55,6 +55,7 @@ pub fn icon(name: &str) -> Option<Image<'static>> {
         "library" => include_bytes!("../icons/menu/library.png"),
         "open" => include_bytes!("../icons/menu/open.png"),
         "settings" => include_bytes!("../icons/menu/settings.png"),
+        "update" => include_bytes!("../icons/menu/update.png"),
         "quit" => include_bytes!("../icons/menu/quit.png"),
         _ => return None,
     };

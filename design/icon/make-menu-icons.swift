@@ -17,6 +17,7 @@ let icons: [(file: String, symbols: [String])] = [
     ("library", ["square.grid.2x2"]),
     ("open", ["folder"]),
     ("settings", ["gearshape"]),
+    ("update", ["arrow.down.circle"]),
     ("quit", ["power"]),
 ]
 

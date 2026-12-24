@@ -177,6 +177,7 @@ The finished app is in `src-tauri/target/release/bundle/macos`. If you rebuild i
 Screenshots often show private things, so GrabThat keeps them on your Mac.
 
 - **No account, no cloud, no tracking.** The app has no upload feature and collects no usage data.
+- **One small question to GitHub** (from 0.1.3). When it opens and once a day, GrabThat asks GitHub for the latest version number, so it can tell you about updates. Your captures and how you use the app are never sent. Switch it off in **Settings → General → Look for updates**.
 - **Text is read on your Mac**, using Apple's own text recognition.
 - **Your captures are ordinary files** in `Pictures/GrabThat`. You can move, back up or delete them like any others.
 - **The code is open**, so you can check all of this for yourself.

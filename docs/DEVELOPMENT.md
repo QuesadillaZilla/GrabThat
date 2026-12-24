@@ -61,6 +61,7 @@ The app isn't notarized by Apple, so people allow it once in System Settings (se
 | `ocr.rs`, `redact.rs` | Apple Vision text recognition; smart redact's patterns |
 | `macos.rs` | Window levels, the overlay's frame lock, cursor location, front-app focus, permission checks |
 | `settings.rs`, `shortcuts.rs`, `login.rs`, `menu.rs` | Settings file, global shortcuts, open at login, the Mac menu bar |
+| `update.rs` | Asks GitHub for the latest version and tells the windows and menu. Try the notice with `GRABTHAT_FAKE_UPDATE=0.9.0 npm run tauri dev` |
 | `pasted.rs`, `stamps.rs`, `dragout.rs`, `rename.rs`, `util.rs` | Pasted images, the user's own stamps, dragging files out, the Snapmark → GrabThat move, shared helpers |
 
 ### Web UI (`src/`)

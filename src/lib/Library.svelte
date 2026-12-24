@@ -873,7 +873,6 @@
     {:else if name === "left"}<path d="M15 5l-7 7 7 7" />
     {:else if name === "right"}<path d="M9 5l7 7-7 7" />
     {:else if name === "tag"}<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3-8.7 8.7z" /><circle cx="8.2" cy="8.2" r="1.4" />
-    {:else if name === "settings"}<path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" />
     {:else if name === "import"}<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4.5 19.5h15" />
     {/if}
   </svg>
@@ -974,9 +973,6 @@
           {/each}
         {/if}
       {/if}
-      <button class="nav settings" onclick={() => run(() => invoke("open_settings"))} title={keys("Settings  ⌘,")}>
-        {@render icon("settings")}<span>Settings</span>
-      </button>
     </nav>
 
     <main bind:this={grid} {@attach gridScroll} onclick={(e) => { if (e.target === e.currentTarget) selected = []; }} role="presentation">
@@ -1486,9 +1482,6 @@
   }
   .nav.on em {
     color: light-dark(#0b5cc0, #c7dcff);
-  }
-  .settings {
-    margin-top: auto; /* at the foot of the sidebar */
   }
 
   /* ---- Grid ---- */

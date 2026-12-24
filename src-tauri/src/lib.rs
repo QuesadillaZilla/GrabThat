@@ -13,6 +13,7 @@ mod stamps;
 mod stitch;
 mod recent;
 mod tray;
+mod update;
 mod util;
 mod windows;
 #[cfg(target_os = "macos")]
@@ -31,7 +32,7 @@ use library::Library;
 use shortcuts::Action;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::ShortcutState;
-use windows::{update_dock, ABOUT_LABEL, SETTINGS_LABEL};
+use windows::{update_dock, ABOUT_LABEL, SETTINGS_LABEL, UPDATE_LABEL};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -61,6 +62,7 @@ pub fn run() {
         .manage(CaptureState::default())
         .manage(editor::EditorState::default())
         .manage(shortcuts::ShortcutState::default())
+        .manage(update::UpdateState::default())
         .invoke_handler(tauri::generate_handler![
             commands::capture::get_frozen,
             commands::capture::overlay_ready,
@@ -127,6 +129,14 @@ pub fn run() {
             commands::settings::quick_styles_get,
             commands::settings::quick_styles_set,
             commands::settings::open_github,
+            commands::settings::update_status,
+            commands::settings::update_check,
+            commands::settings::update_set,
+            commands::settings::update_skip,
+            commands::settings::update_window,
+            commands::settings::open_download,
+            commands::settings::open_release_notes,
+            commands::settings::report_bug,
             commands::settings::stamps_get,
             commands::settings::stamps_add,
             commands::settings::stamps_set,
@@ -195,6 +205,7 @@ pub fn run() {
             macos::ask_before_quitting(app.handle());
 
             tray::build(app)?;
+            update::watch(app.handle());
 
             shortcuts::apply(app.handle());
             login::refresh(app.handle());
@@ -221,8 +232,8 @@ pub fn run() {
                     shortcuts::apply(window.app_handle());
                     update_dock(window.app_handle(), Some(SETTINGS_LABEL));
                 }
-                tauri::WindowEvent::Destroyed if window.label() == ABOUT_LABEL => {
-                    update_dock(window.app_handle(), Some(ABOUT_LABEL));
+                tauri::WindowEvent::Destroyed if [ABOUT_LABEL, UPDATE_LABEL].contains(&window.label()) => {
+                    update_dock(window.app_handle(), Some(window.label()));
                 }
                 tauri::WindowEvent::Destroyed if window.label() == editor::EDITOR_LABEL => {
                     editor::set_unsaved(window.app_handle(), false);

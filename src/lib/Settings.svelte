@@ -16,6 +16,7 @@
   import Opening from "./Opening.svelte";
   import Wordmark from "./Wordmark.svelte";
   import { shortcuts, watchShortcuts, type Shortcut } from "$lib/shortcuts.svelte";
+  import { updates, watchUpdates } from "$lib/updates.svelte";
 
   type Format = "png" | "jpeg" | "webp" | "pdf";
   type Export = { format: Format; jpegQuality: number; folder: string | null; nameTemplate: string; oneX: boolean };
@@ -117,6 +118,24 @@
       if (errors.login) atLogin = !on;
     }
     input.checked = atLogin;
+  }
+
+  let checking = $state(false);
+  /** Check Now found nothing newer. */
+  let upToDate = $state(false);
+
+  async function checkNow() {
+    checking = true;
+    upToDate = false;
+    upToDate = (await attempt("updates", () => invoke("update_check"))) && !updates.release;
+    checking = false;
+  }
+
+  async function toggleUpdates(input: HTMLInputElement) {
+    const on = input.checked;
+    upToDate = false;
+    await attempt("updates", () => invoke("update_set", { on }));
+    input.checked = updates.on;
   }
 
   async function checkPermission() {
@@ -303,6 +322,7 @@
       ready = true;
     });
     getVersion().then((v) => (version = v), () => {});
+    watchUpdates();
     invoke<boolean>("login_get").then(
       (on) => (atLogin = on),
       (e) => (errors.login = String(e)),
@@ -527,6 +547,16 @@
             </div>
           {/if}
 
+          {#if updates.release}
+            <div class="banner news" role="status">
+              <div class="label">
+                <strong>GrabThat {updates.release.version} is available</strong>
+                <p class="note">You have {updates.current}.</p>
+              </div>
+              <button class="pill" onclick={() => attempt("news", () => invoke("update_window"))}>See What's New</button>
+            </div>
+          {/if}
+
           <section aria-labelledby="after-h">
             <h2 id="after-h">After a capture</h2>
             <div class="choices">
@@ -576,6 +606,16 @@
                 </div>
                 <input class="switch" type="checkbox" role="switch" checked={atLogin} onchange={(e) => toggleLogin(e.currentTarget)} />
               </label>
+              <div class="row">
+                <div class="label">
+                  <span id="updates">Look for updates</span>
+                  <p class="note">Asks GitHub for the latest version when GrabThat opens and once a day. Your captures and how you use GrabThat are never sent.</p>
+                  <p class="note" role="status">{checking ? "Checking…" : upToDate ? "You're up to date." : ""}</p>
+                  {@render problem("updates")}
+                </div>
+                <button class="pill" disabled={checking} onclick={checkNow}>Check Now</button>
+                <input class="switch" type="checkbox" role="switch" aria-labelledby="updates" checked={updates.on} onchange={(e) => toggleUpdates(e.currentTarget)} />
+              </div>
               <div class="row">
                 <div class="label">
                   <span>Library folder</span>
@@ -877,6 +917,13 @@
     border-radius: 12px;
     background: rgba(255, 159, 10, 0.12);
     border: 1px solid rgba(255, 159, 10, 0.3);
+  }
+  .banner.news {
+    background: color-mix(in srgb, var(--tangerine) 12%, transparent);
+    border-color: color-mix(in srgb, var(--tangerine) 34%, transparent);
+  }
+  .banner + .banner {
+    margin-top: 10px;
   }
   .banner .note {
     color: light-dark(#3a3a3c, #d1d1d6);

@@ -6,7 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::shortcuts::{self, Action};
 use crate::util::err;
-use crate::{editor, login, settings, stamps, windows};
+use crate::{editor, login, settings, stamps, update, windows};
 #[cfg(target_os = "macos")]
 use crate::macos;
 
@@ -145,12 +145,57 @@ pub fn request_permission() -> bool {
     true
 }
 
-/// The GitHub link in About: the project's page.
-const GITHUB: &str = "https://github.com/QuesadillaZilla/GrabThat";
-
+/// The GitHub link in About.
 #[tauri::command]
 pub fn open_github(app: AppHandle) -> Result<(), String> {
-    app.opener().open_url(GITHUB, None::<&str>).map_err(err)
+    app.opener().open_url(update::GITHUB, None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+pub fn update_status(app: AppHandle) -> update::Status {
+    update::status(&app)
+}
+
+/// Check Now in Settings.
+#[tauri::command]
+pub async fn update_check(app: AppHandle) -> Result<(), String> {
+    update::check(&app, true).map_err(|e| {
+        log::warn!("update check: {e}");
+        "Couldn't reach GitHub. Try again in a little while.".into()
+    })
+}
+
+#[tauri::command]
+pub async fn update_set(app: AppHandle, on: bool) -> Result<(), String> {
+    update::set_on(&app, on)
+}
+
+#[tauri::command]
+pub async fn update_skip(app: AppHandle) -> Result<(), String> {
+    update::skip(&app)
+}
+
+#[tauri::command]
+pub async fn update_window(app: AppHandle) -> Result<(), String> {
+    windows::show_update(&app)
+}
+
+/// The newest release's page, with its download.
+#[tauri::command]
+pub fn open_download(app: AppHandle) -> Result<(), String> {
+    app.opener().open_url(format!("{}/releases/latest", update::GITHUB), None::<&str>).map_err(err)
+}
+
+/// The page of the version that's running.
+#[tauri::command]
+pub fn open_release_notes(app: AppHandle) -> Result<(), String> {
+    let url = format!("{}/releases/tag/v{}", update::GITHUB, app.package_info().version);
+    app.opener().open_url(url, None::<&str>).map_err(err)
+}
+
+#[tauri::command]
+pub async fn report_bug(app: AppHandle) -> Result<(), String> {
+    app.opener().open_url(update::bug_report_url(&app)?, None::<&str>).map_err(err)
 }
 
 /// Opens System Settings at Screen Recording.

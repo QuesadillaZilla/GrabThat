@@ -7,7 +7,7 @@ use tauri::tray::TrayIconBuilder;
 use crate::actions::{open_from_menu, perform, timed};
 use crate::commands::library::reveal_library_folder;
 use crate::shortcuts::{self, Action};
-use crate::{capture, editor, menu, recent, windows};
+use crate::{capture, editor, menu, recent, update, windows};
 
 /// Builds the tray icon with its menu, and the menu bar.
 pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -38,6 +38,8 @@ pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             &quit,
         ],
     )?;
+    // Goes in at the top once there's a new version.
+    update::set_menu(app.handle(), &menu, menu::with_icon(app.handle(), update::MENU_ID, "Update", Some("update"))?)?;
     // The menu bar, while a window is open.
     let bar = menu::CaptureItems::new(app.handle(), false)?;
     app.set_menu(menu::build(app.handle(), &bar)?)?;
@@ -57,6 +59,11 @@ pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             "about" => {
                 if let Err(e) = windows::show_about(app) {
                     log::error!("opening About failed: {e}");
+                }
+            }
+            update::MENU_ID => {
+                if let Err(e) = windows::show_update(app) {
+                    log::error!("opening the update window failed: {e}");
                 }
             }
             "settings" => {

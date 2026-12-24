@@ -11,6 +11,7 @@ use crate::{macos, scroll};
 
 pub const SETTINGS_LABEL: &str = "settings";
 pub const ABOUT_LABEL: &str = "about";
+pub const UPDATE_LABEL: &str = "update";
 
 /// Opens the editor window on its library view (PRD LB-1).
 pub fn show_library(app: &AppHandle) -> Result<(), String> {
@@ -22,7 +23,7 @@ pub fn show_library(app: &AppHandle) -> Result<(), String> {
 pub fn update_dock(app: &AppHandle, closing: Option<&str>) {
     #[cfg(target_os = "macos")]
     {
-        let open = [SETTINGS_LABEL, ABOUT_LABEL, editor::EDITOR_LABEL].iter().any(|label| {
+        let open = [SETTINGS_LABEL, ABOUT_LABEL, UPDATE_LABEL, editor::EDITOR_LABEL].iter().any(|label| {
             Some(*label) != closing
                 && app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false))
         });
@@ -44,6 +45,30 @@ pub fn show_about(app: &AppHandle) -> Result<(), String> {
                 .background_color(tauri::window::Color(30, 30, 32, 255))
                 .inner_size(640.0, 400.0) // the splash artwork's shape
                 .resizable(false)
+                .maximizable(false)
+                .minimizable(false)
+                .center();
+            #[cfg(target_os = "macos")]
+            let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            w.build().map_err(err)?
+        }
+    };
+    let _ = w.show();
+    let _ = w.set_focus();
+    update_dock(app, None);
+    Ok(())
+}
+
+/// What's new in the version on offer (Update.svelte).
+pub fn show_update(app: &AppHandle) -> Result<(), String> {
+    let w = match app.get_webview_window(UPDATE_LABEL) {
+        Some(w) => w,
+        None => {
+            let w = WebviewWindowBuilder::new(app, UPDATE_LABEL, WebviewUrl::App("index.html".into()))
+                .title("GrabThat Update")
+                .background_color(tauri::window::Color(30, 30, 32, 255))
+                .inner_size(460.0, 440.0)
+                .min_inner_size(400.0, 320.0)
                 .maximizable(false)
                 .minimizable(false)
                 .center();

@@ -103,6 +103,10 @@ pub struct Settings {
     pub shortcuts: BTreeMap<String, String>,
     /// The welcome, with its practice capture, has been finished or skipped.
     pub welcomed: bool,
+    /// Don't look for new versions by itself (update.rs). Off by default, so it does.
+    pub update_check_off: bool,
+    /// The new version the user chose to hear no more about.
+    pub skipped_version: Option<String>,
 }
 
 /// Written beside the file, then swapped in, so a failed save can't lose the old one.
