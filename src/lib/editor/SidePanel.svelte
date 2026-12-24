@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The floating panel on the right: the tool (or selection) tab and the Image tab, or, closed up,
-  // a slim strip of the main settings (SlimPanel). The look
+  // The floating panel on the right: the settings of the tool (or selection), or of the image, or,
+  // closed up, a slim strip of the main settings (SlimPanel). The buttons at the right of the
+  // bottom bar (Editor.svelte) choose which. The look
   // shared by everything in it (cards, rows, buttons, notes) is set here, for the components
   // inside as well.
   import ImagePanel from "./ImagePanel.svelte";
@@ -15,12 +16,7 @@
 
 <aside class={["panel", { slim: !st.panelOpen }]} bind:this={ed.view.panelEl} aria-label="Styles and properties">
   {#if st.panelOpen}
-    <div class="tabs" role="tablist">
-      <button role="tab" aria-selected={st.panelTab === "tool"} class={{ on: st.panelTab === "tool" }} onclick={() => (st.panelTab = "tool")}>
-        {st.many ? `${st.picked.length} selected` : st.selected ? "Selection" : toolLabel(st.tool)}
-      </button>
-      <button role="tab" aria-selected={st.panelTab === "image"} class={{ on: st.panelTab === "image" }} onclick={() => (st.panelTab = "image")}>Image</button>
-    </div>
+    <h1>{st.panelTab === "image" ? "Image" : st.many ? `${st.picked.length} selected` : st.selected ? "Selection" : toolLabel(st.tool)}</h1>
     <button class="hide" onclick={() => ed.view.showPanel(false)} title="Shrink the side panel to its main settings" aria-label="Shrink the side panel to its main settings">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5l7 7-7 7M13 5l7 7-7 7" /></svg>
     </button>
@@ -85,23 +81,11 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    margin: 10px 42px 4px 12px;
-    padding: 2px;
-    border-radius: 9px;
-    background: light-dark(rgba(0, 0, 0, 0.042), rgba(255, 255, 255, 0.06));
-  }
-  .tabs button {
-    flex: 1;
-    height: 26px;
-    border-radius: 7px;
-    color: var(--text-3);
-    font-weight: 500;
-  }
-  .tabs button.on {
-    background: light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.14));
+  h1 {
+    margin: 12px 44px 4px 16px;
+    font-size: 13px;
+    line-height: 26px;
+    font-weight: 600;
     color: var(--text);
   }
   .hide {
@@ -142,14 +126,14 @@
   /* Shared by the panel's own parts (ToolPanel, ImagePanel, props/…), not the controls from
      ./panel, which style themselves. */
   .panel :global {
-    :where(.btn, .seg button, .q, .actions button, .tabs button, .switch) {
+    :where(.btn, .seg button, .q, .actions button, .switch) {
       font: inherit;
       color: inherit;
       border: 0;
       background: none;
       cursor: default;
     }
-    :where(.btn, .seg button, .q, .actions button, .tabs button, .switch, .stamp):focus-visible,
+    :where(.btn, .seg button, .q, .actions button, .switch, .stamp):focus-visible,
     input:focus-visible {
       outline: 2px solid var(--azure);
       outline-offset: 1px;

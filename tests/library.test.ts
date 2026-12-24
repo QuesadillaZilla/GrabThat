@@ -3,7 +3,7 @@
 process.env.TZ = "America/New_York";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dayKey, dayLabel, groupByDay, periodRange, snippetParts } from "../src/lib/library.ts";
+import { dayKey, dayLabel, fileSize, groupByDay, periodRange, snippetParts } from "../src/lib/library.ts";
 
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const NOW = at(2026, 12, 22, 9);
@@ -96,4 +96,8 @@ test("search snippets split into plain and matched parts", () => {
     { t: "y z", hit: true },
   ]);
   assert.deepEqual(snippetParts(""), []);
+});
+
+test("file sizes read as Finder's do", () => {
+  assert.deepEqual([0, 1, 999, 1000, 819600, 999499, 999500, 1440000].map(fileSize), ["0 bytes", "1 byte", "999 bytes", "1 KB", "820 KB", "999 KB", "1.0 MB", "1.4 MB"]);
 });

@@ -112,11 +112,12 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>)
 pub fn capture_fullscreen(app: &AppHandle) -> Result<(), String> {
     let started = Instant::now();
     ensure_permission()?;
-    let (app_name, _) = front_app();
+    let (app_name, app_pid) = front_app();
     let (display, monitor) = display_under_cursor()?;
     let image = grab(&display, &monitor)?;
+    let from = Source::of_screen(&windows_on(&display), &app_name, app_pid);
     let rect = (display.x, display.y, display.w, display.h);
-    deliver(app, image, started, "fullscreen", display, rect, app_name)
+    deliver(app, image, started, "fullscreen", display, rect, from)
 }
 
 /// The frozen display as raw RGBA, prefixed with width and height (u32 little-endian).
@@ -158,7 +159,8 @@ pub fn finish_region(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, mode: Opti
     std::thread::spawn(move || {
         let cropped = image::imageops::crop_imm(&frozen.image, px, py, pw, ph).to_image();
         drop(frozen.image); // the whole screen isn't needed any more
-        if let Err(e) = finish_crop(&app, cropped, mode, d, rect, frozen.started, frozen.app_name, frozen.delay) {
+        let from = Source::in_rect(&frozen.windows, &d, rect, &frozen.app_name);
+        if let Err(e) = finish_crop(&app, cropped, mode, d, rect, frozen.started, from, frozen.delay) {
             log::error!("capture failed: {e}");
             report_error(&app, e);
         }
@@ -174,22 +176,22 @@ fn finish_crop(
     d: Display,
     rect: (f64, f64, f64, f64),
     started: Instant,
-    app_name: String,
+    from: Source,
     delay: Option<u32>,
 ) -> Result<(), String> {
     if mode == Mode::Text {
-        return grab_text(app, cropped, started, d, app_name);
+        return grab_text(app, cropped, started, d, from.app);
     }
     #[cfg(target_os = "macos")]
     if mode == Mode::Scroll {
-        return crate::scroll::run(app, d, rect, app_name);
+        return crate::scroll::run(app, d, rect, from);
     }
     if let Some(secs) = delay {
         // Timed: the selection only marks the area. Count down, then capture it live.
         let done = countdown(app, &d, secs, Timed::Region, Some(rect))?;
-        return if done { capture_rect(app, d.id, rect, Instant::now(), app_name) } else { Ok(()) };
+        return if done { capture_rect(app, d.id, rect, Instant::now(), &from.app) } else { Ok(()) };
     }
-    deliver(app, cropped, started, "region", d, rect, app_name)
+    deliver(app, cropped, started, "region", d, rect, from)
 }
 
 /// Repeat Last Region (⌃⇧R, PRD IC-8): captures the same rectangle again at once, without
@@ -204,16 +206,17 @@ pub fn repeat_last_region(app: &AppHandle) -> Result<(), String> {
         .unwrap()
         .ok_or("No region to repeat yet. Capture a region first.")?;
     let (app_name, _) = front_app();
-    capture_rect(app, id, (x, y, w, h), started, app_name)
+    capture_rect(app, id, (x, y, w, h), started, &app_name)
 }
 
-/// Grabs a display now and delivers the given rectangle (global points) of it.
+/// Grabs a display now and delivers the given rectangle (global points) of it. `front` is the
+/// app to name if no window fills it.
 fn capture_rect(
     app: &AppHandle,
     display_id: u32,
     (x, y, w, h): (f64, f64, f64, f64),
     started: Instant,
-    app_name: String,
+    front: &str,
 ) -> Result<(), String> {
     let monitors = Monitor::all().map_err(err)?;
     let (display, monitor) = monitors
@@ -221,9 +224,10 @@ fn capture_rect(
         .find_map(|m| display_of(m).ok().filter(|d| d.id == display_id).map(|d| (d, m.clone())))
         .ok_or("That display is no longer connected.")?;
     let image = grab(&display, &monitor)?;
+    let from = Source::in_rect(&windows_on(&display), &display, (x, y, w, h), front);
     let (px, py, pw, ph) = crop_px(&image, display.w, (x - display.x, y - display.y, w, h));
     let cropped = image::imageops::crop_imm(&image, px, py, pw, ph).to_image();
-    deliver(app, cropped, started, "region", display, (x, y, w, h), app_name)
+    deliver(app, cropped, started, "region", display, (x, y, w, h), from)
 }
 /// Reads the text in a region and copies it. The image itself isn't saved or added to the
 /// recent captures, but the card can still copy it if the text isn't what was wanted.
@@ -274,7 +278,7 @@ pub fn finish_screen(app: &AppHandle) -> Result<(), String> {
         std::thread::spawn(move || {
             let rect = (d.x, d.y, d.w, d.h);
             let result = countdown(&app, &d, secs, Timed::Screen, Some(rect))
-                .and_then(|done| if done { capture_rect(&app, d.id, rect, Instant::now(), frozen.app_name) } else { Ok(()) });
+                .and_then(|done| if done { capture_rect(&app, d.id, rect, Instant::now(), &frozen.app_name) } else { Ok(()) });
             if let Err(e) = result {
                 log::error!("timed capture failed: {e}");
                 report_error(&app, e);
@@ -285,7 +289,8 @@ pub fn finish_screen(app: &AppHandle) -> Result<(), String> {
     // Off the main thread, as in `finish_region`.
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(e) = deliver(&app, frozen.image, frozen.started, "fullscreen", d, (d.x, d.y, d.w, d.h), frozen.app_name) {
+        let from = Source::of_screen(&frozen.windows, &frozen.app_name, frozen.app_pid);
+        if let Err(e) = deliver(&app, frozen.image, frozen.started, "fullscreen", d, (d.x, d.y, d.w, d.h), from) {
             log::error!("full-screen capture failed: {e}");
             report_error(&app, e);
         }
@@ -293,8 +298,8 @@ pub fn finish_screen(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Window mode: captures one window on its own, with its shadow and a transparent
-/// background (PRD IC-4). Falls back to cutting it out of the frozen screen.
+/// Window mode: captures one window on its own, on a transparent background, with its
+/// shadow unless that's switched off (PRD IC-4). Falls back to cutting it out of the frozen screen.
 pub fn finish_window(app: &AppHandle, id: u32) -> Result<(), String> {
     let frozen = app.state::<CaptureState>().frozen.lock().unwrap().take().ok_or("no capture in progress")?;
     hide_overlay(app);
@@ -317,7 +322,10 @@ pub fn finish_window(app: &AppHandle, id: u32) -> Result<(), String> {
             }
         }
         #[cfg(target_os = "macos")]
-        let live = crate::sck::capture_window(id, true);
+        let live = {
+            let shadow = !app.state::<crate::settings::SettingsState>().get().window_shadow_off;
+            crate::sck::capture_window(id, shadow)
+        };
         #[cfg(not(target_os = "macos"))]
         let live: Result<RgbaImage, String> = Err("not supported".into());
         let img = live.unwrap_or_else(|e| {
@@ -328,9 +336,12 @@ pub fn finish_window(app: &AppHandle, id: u32) -> Result<(), String> {
             let ph = ((win.h * s).round() as u32).clamp(1, frozen.image.height() - py);
             image::imageops::crop_imm(&frozen.image, px, py, pw, ph).to_image()
         });
-        let name = if win.app.is_empty() { frozen.app_name } else { win.app };
+        let mut from = Source::of(&win);
+        if from.app.is_empty() {
+            from.app = frozen.app_name;
+        }
         let started = if frozen.delay.is_some() { Instant::now() } else { frozen.started };
-        if let Err(e) = deliver(&app, img, started, "window", d, rect, name) {
+        if let Err(e) = deliver(&app, img, started, "window", d, rect, from) {
             log::error!("window capture failed: {e}");
             report_error(&app, e);
         }

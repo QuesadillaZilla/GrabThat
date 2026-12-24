@@ -30,6 +30,7 @@
   import { savedTips, setTips, watchTips } from "./tips";
   import TallMap from "./editor/TallMap.svelte";
   import TextOverlay from "./editor/TextOverlay.svelte";
+  import ZoomMenu from "./editor/ZoomMenu.svelte";
   import Toolbar from "./editor/Toolbar.svelte";
 
   const ed = createEditor();
@@ -238,7 +239,21 @@
 
   const count = $derived(s.doc.anns.length);
   const info = $derived(st.info);
+
+  const shows = (which: "tool" | "image") => st.panelOpen && st.panelTab === which;
+  /** Shows the image's settings or the tool's in the side panel, opening it if it's closed up. */
+  function showSettings(which: "tool" | "image") {
+    st.panelTab = which;
+    view.showPanel(true);
+  }
 </script>
+
+{#snippet settings(which: "tool" | "image", label: string, tip: string, d: string)}
+  <button class={["flat", { on: shows(which) }]} aria-pressed={shows(which)} aria-label={label} title={tip} onclick={() => showSettings(which)}>
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
+    <span class="word">{label}</span>
+  </button>
+{/snippet}
 
 <div class="editor">
   <TitleStrip sub={info ? (info.project?.split("/").pop() ?? (info.app || "Capture")) + (info.taken ? `, ${info.taken}` : "") : ""} />
@@ -307,21 +322,29 @@
 
   <footer bind:offsetHeight={st.footH}>
     <div class="status">
-      <button class="flat" onclick={recent.toggle} aria-expanded={recent.shown} aria-label={recent.shown ? "Hide recent" : "Show recent"}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg>
-        <span class="word">{recent.shown ? "Hide recent" : "Show recent"}</span>
-      </button>
-      {#if recent.shown}<SortToggle bind:value={recent.sort} key="grabthat.recentSort" compact />{/if}
-      <!-- Ids from 2^40 up are captures that aren't in the library (pasted, opened projects). -->
-      {#if info && info.id < 2 ** 40}<TagButton id={info.id} />{/if}
-      <span class="grow"></span>
-      <span class="meta">{count} {count === 1 ? "annotation" : "annotations"}</span>
-      <div class="zoom">
-        <button aria-label="Zoom out" onclick={() => view.zoomBy(0.8)}>−</button>
-        <button class="pct" title={keys(st.tall ? "Whole capture or its width  ⌘0 · Actual size  ⌘1" : "Fit  ⌘0 · Actual size  ⌘1")} onclick={view.fitOrWidth}>{st.zoomPct}%</button>
-        <button aria-label="Zoom in" onclick={() => view.zoomBy(1.25)}>+</button>
+      <div class="part">
+        <button class="flat" onclick={recent.toggle} aria-expanded={recent.shown} aria-label={recent.shown ? "Hide recent" : "Show recent"}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg>
+          <span class="word">{recent.shown ? "Hide recent" : "Show recent"}</span>
+        </button>
+        {#if recent.shown}<SortToggle bind:value={recent.sort} key="grabthat.recentSort" compact />{/if}
+        <!-- Ids from 2^40 up are captures that aren't in the library (pasted, opened projects). -->
+        {#if info && info.id < 2 ** 40}<TagButton id={info.id} />{/if}
       </div>
-      <button class="flat" onclick={() => { st.panelTab = "image"; view.showPanel(true); }} title="Image size and canvas">{st.outW} × {st.outH} px</button>
+      <div class="part">
+        <span class="meta">{count} {count === 1 ? "annotation" : "annotations"}</span>
+        <div class="zoom">
+          <button aria-label="Zoom out" onclick={() => view.zoomBy(0.8)}>−</button>
+          <ZoomMenu {ed} />
+          <button aria-label="Zoom in" onclick={() => view.zoomBy(1.25)}>+</button>
+        </div>
+        <button class="flat" onclick={() => showSettings("image")} title="Image size and canvas">{st.outW} × {st.outH} px</button>
+      </div>
+      <!-- What the side panel shows. -->
+      <div class="part end" role="group" aria-label="Side panel">
+        {@render settings("image", "Image", "Image effects and size", "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6")}
+        {@render settings("tool", "Tool", "Settings for the tool or what's selected", "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M8 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5")}
+      </div>
     </div>
     {#if recent.shown}<RecentTray {ed} />{/if}
   </footer>
@@ -584,15 +607,28 @@
   }
   .status {
     height: 36px;
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: 12px;
     padding: 0 12px;
     color: var(--text-4);
     font-size: 12px;
   }
-  .grow {
-    flex: 1;
+  /* Three groups: the middle one sits in the middle of the window while there's room. */
+  .part {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .part.end {
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .part .flat.on {
+    background: var(--soft);
+    color: var(--text);
   }
   .meta {
     white-space: nowrap;
@@ -619,29 +655,35 @@
     border-radius: 999px;
     padding: 2px;
   }
-  .zoom button {
+  .zoom > button {
     min-width: 26px;
     height: 24px;
     border-radius: 999px;
     color: light-dark(#1d1d1f, #f2f2f7);
     font-size: 14px;
   }
-  .zoom .pct {
-    min-width: 50px;
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
-  }
-  .status > .flat {
+  .part > .flat {
     white-space: nowrap;
     flex: none;
   }
   /* A small window keeps the zoom, the size and the tags; the rest waits for more room. */
-  @media (max-width: 760px) {
-    .status {
+  @media (max-width: 940px) {
+    .status,
+    .part {
       gap: 6px;
     }
-    .status .meta,
-    .status .word {
+    .part .meta,
+    .part:not(.end) .word {
+      display: none;
+    }
+  }
+  @media (max-width: 760px) {
+    .part .word {
+      display: none;
+    }
+  }
+  @media (max-width: 860px) {
+    .part :global(.sort) {
       display: none;
     }
   }

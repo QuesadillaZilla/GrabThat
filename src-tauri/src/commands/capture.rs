@@ -85,7 +85,7 @@ pub fn cancel_timed(app: AppHandle) {
     capture::cancel_timed(&app);
 }
 
-/// The scrolling capture panel's buttons: "done", "cancel" or "auto".
+/// The scrolling capture panel's buttons; see `scroll::control`.
 #[tauri::command]
 pub fn scroll_control(app: AppHandle, action: String) {
     #[cfg(target_os = "macos")]

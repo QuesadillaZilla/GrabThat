@@ -6,7 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::shortcuts::{self, Action};
 use crate::util::err;
-use crate::{editor, login, settings, stamps, update, windows};
+use crate::{editor, login, settings, stamps, update, website, windows};
 #[cfg(target_os = "macos")]
 use crate::macos;
 
@@ -34,6 +34,37 @@ pub fn settings_after_capture(state: State<'_, settings::SettingsState>, value: 
 #[tauri::command]
 pub fn settings_welcomed(state: State<'_, settings::SettingsState>) -> Result<(), String> {
     state.update(|d| d.welcomed = true)
+}
+
+/// Whether window captures include the window's shadow (PRD IC-4).
+#[tauri::command]
+pub fn settings_window_shadow(state: State<'_, settings::SettingsState>, on: bool) -> Result<(), String> {
+    state.update(|d| d.window_shadow_off = !on)
+}
+
+/// Whether captures keep their web address, and whether macOS lets GrabThat read it.
+#[tauri::command]
+pub fn websites_status(state: State<'_, settings::SettingsState>) -> (bool, bool) {
+    (state.get().save_websites, website::allowed())
+}
+
+#[tauri::command]
+pub fn websites_set(state: State<'_, settings::SettingsState>, on: bool) -> Result<(), String> {
+    state.update(|d| d.save_websites = on)
+}
+
+/// Asks macOS for Accessibility. True if it's already allowed.
+#[tauri::command]
+pub fn websites_allow() -> bool {
+    website::ask()
+}
+
+/// Opens System Settings at Accessibility.
+#[tauri::command]
+pub fn open_accessibility_settings(app: AppHandle) -> Result<(), String> {
+    app.opener()
+        .open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", None::<&str>)
+        .map_err(err)
 }
 
 #[tauri::command]

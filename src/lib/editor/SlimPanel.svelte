@@ -85,11 +85,6 @@
   const num = $derived<NumOf | null>(!t || (t === "highlighter" && v.draw === "shape") || (t === "blur" && v.mode === "solid") ? null : (NUMS[t] ?? null));
   const rows = $derived(st.cutOpts.axis === "y");
   const amount = $derived(num ? `${Math.round((v[num.key] as number) * (num.pct ? 100 : 1) * 10) / 10}${num.pct ? "%" : num.unit === "×" ? "×" : ""}` : "");
-
-  function openImage() {
-    st.panelTab = "image";
-    ed.view.showPanel(true);
-  }
 </script>
 
 {#snippet item(label: string, control: Snippet)}
@@ -167,9 +162,6 @@
   {#if st.selected}
     {@render button("Delete", st.many ? `Delete these ${st.picked.length}` : "Delete", "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", () => ed.s.removeSelected())}
   {/if}
-
-  <hr />
-  {@render button("Image", "Image effects and size", "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6", openImage)}
 </div>
 
 <style>
@@ -253,13 +245,6 @@
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
-  hr {
-    width: 32px;
-    height: 1px;
-    margin: 2px 0;
-    border: 0;
-    background: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.12));
-  }
   /* A short window: the names are in their tips, then everything gets a little smaller, so the
      most a tool has (Arrow, with one selected) fits without scrolling. */
   @media (max-height: 720px) {
@@ -284,9 +269,6 @@
     }
     .tool {
       padding: 4px 0;
-    }
-    hr {
-      margin: 1px 0;
     }
   }
 </style>

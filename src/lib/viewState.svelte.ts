@@ -12,6 +12,8 @@ export const ws = $state({
   hasChosen: false,
   /** The window is too narrow for the top bar to name its buttons (measured by the editor). */
   iconsOnly: false,
+  /** The library capture whose Info panel is open (CaptureInfo.svelte). */
+  info: null as number | null,
   /** Asks for a project or image to open. `say` shows what went wrong, if not the editor. */
   openFile: null as ((say?: (msg: string) => void) => Promise<void>) | null,
   /** Asks for images to add to the library. */

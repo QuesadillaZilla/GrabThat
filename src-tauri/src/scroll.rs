@@ -30,11 +30,16 @@ const RUNNING: u8 = 0;
 const DONE: u8 = 1;
 const CANCELLED: u8 = 2;
 
+const ALLOW: u8 = 1;
+const LATER: u8 = 2;
+
 /// Lets the panel and hotkeys steer the capture in progress.
 #[derive(Default)]
 pub struct Control {
     stop: AtomicU8,
     auto: AtomicBool,
+    /// The answer to why Accessibility is needed: `ALLOW` or `LATER`.
+    answer: AtomicU8,
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -45,6 +50,8 @@ struct Status {
     height: usize,
     auto: bool,
     note: Option<String>,
+    /// Auto-scroll needs Accessibility: "why" explains it, "waiting" once macOS has asked.
+    ask: Option<&'static str>,
 }
 
 /// Esc cancels while a scrolling capture runs. It is only registered during one.
@@ -57,7 +64,7 @@ pub fn start_or_finish(app: &AppHandle) -> Result<(), String> {
     if control(app, "done") { Ok(()) } else { capture::start_scroll_capture(app) }
 }
 
-/// "done", "cancel" or "auto" (toggle). False if no scrolling capture is running.
+/// "done", "cancel", "auto" (toggle), or "allow" or "later" when asked about Accessibility. False if no scrolling capture is running.
 pub fn control(app: &AppHandle, action: &str) -> bool {
     let state = app.state::<CaptureState>();
     let guard = state.scroll.lock().unwrap();
@@ -68,6 +75,8 @@ pub fn control(app: &AppHandle, action: &str) -> bool {
         "auto" => {
             c.auto.fetch_xor(true, Ordering::Relaxed);
         }
+        "allow" => c.answer.store(ALLOW, Ordering::Relaxed),
+        "later" => c.answer.store(LATER, Ordering::Relaxed),
         _ => {}
     }
     true
@@ -75,7 +84,7 @@ pub fn control(app: &AppHandle, action: &str) -> bool {
 
 /// Films `rect` (global points) until done, then delivers the joined image. Blocks: call it off
 /// the main thread.
-pub fn run(app: &AppHandle, display: Display, rect: (f64, f64, f64, f64), app_name: String) -> Result<(), String> {
+pub fn run(app: &AppHandle, display: Display, rect: (f64, f64, f64, f64), from: capture::Source) -> Result<(), String> {
     let ctl = Arc::new(Control::default());
     {
         let state = app.state::<CaptureState>();
@@ -107,7 +116,7 @@ pub fn run(app: &AppHandle, display: Display, rect: (f64, f64, f64, f64), app_na
     let (w, h) = (iw * k, ih * k);
     let x = (rect.0 + (rect.2 - w) / 2.0).clamp(display.x, (display.x + display.w - w).max(display.x));
     let y = rect.1.min(display.y + display.h - h).max(display.y);
-    capture::deliver(app, img, Instant::now(), "scroll", display, (x, y, w, h), app_name)
+    capture::deliver(app, img, Instant::now(), "scroll", display, (x, y, w, h), from)
 }
 
 fn film(
@@ -125,7 +134,7 @@ fn film(
     }
 
     let panel = app.get_webview_window(SCROLL_LABEL).ok_or("scroll panel missing")?;
-    let mut status = Status { state: "ready", width: pw, height: ph as usize, auto: false, note: None };
+    let mut status = Status { state: "ready", width: pw, height: ph as usize, auto: false, note: None, ask: None };
     let _ = panel.emit("scroll:status", status.clone());
     capture::place_frame(app, display, (x, y, w, h));
     let (px, py) = panel_place(display, (x, y, w, h));
@@ -149,6 +158,20 @@ fn film(
             RUNNING => {}
             CANCELLED => return Ok(None),
             _ => break,
+        }
+        if status.ask.is_some() {
+            // Nothing is filmed meanwhile: System Settings may be over the area.
+            let next = answered(&status, ctl.answer.swap(0, Ordering::Relaxed), crate::macos::can_post_events());
+            if next != status {
+                if next.ask == Some("waiting") {
+                    crate::website::ask();
+                }
+                status = next;
+                let _ = panel.emit("scroll:status", status.clone());
+            }
+            ctl.auto.store(false, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
         }
         let t = Instant::now();
         let step = match grabber.grab() {
@@ -187,8 +210,8 @@ fn film(
                 auto.start();
             } else {
                 ctl.auto.store(false, Ordering::Relaxed);
-                crate::macos::request_post_events();
-                next.note = Some("Allow GrabThat under System Settings → Privacy & Security → Accessibility, then try again. Or scroll by hand.".into());
+                ctl.answer.store(0, Ordering::Relaxed);
+                next.ask = Some("why");
             }
         }
         was_auto = ctl.auto.load(Ordering::Relaxed);
@@ -229,6 +252,19 @@ fn panel_place(d: &Display, (x, y, w, h): (f64, f64, f64, f64)) -> (f64, f64) {
         d.y + d.h - PANEL_H - GAP
     };
     (px, py)
+}
+
+/// What the panel shows next while it explains Accessibility.
+fn answered(now: &Status, answer: u8, allowed: bool) -> Status {
+    let mut next = now.clone();
+    if allowed {
+        (next.ask, next.note) = (None, Some("Allowed. Press Auto-scroll to go on.".into()));
+    } else if answer == LATER {
+        next.ask = None;
+    } else if answer == ALLOW {
+        next.ask = Some("waiting");
+    }
+    next
 }
 
 enum Auto {
@@ -304,6 +340,18 @@ mod tests {
     /// Films a real area of the main display (needs Screen Recording permission):
     /// `GRABTHAT_AREA=x,y,w,h GRABTHAT_SECS=6 GRABTHAT_OUT=file.png cargo test --lib films_an_area -- --ignored --nocapture`
     /// With GRABTHAT_AUTO=1 it scrolls the area itself (needs Accessibility permission).
+    #[test]
+    fn accessibility_is_explained_before_macos_asks() {
+        let why = Status { state: "still", width: 10, height: 20, auto: false, note: None, ask: Some("why") };
+        assert!(answered(&why, 0, false) == why, "waits for an answer");
+        let waiting = answered(&why, ALLOW, false);
+        assert_eq!(waiting.ask, Some("waiting"));
+        assert!(answered(&waiting, 0, false) == waiting);
+        assert_eq!(answered(&waiting, 0, true).ask, None, "goes on by itself once allowed");
+        let later = answered(&why, LATER, false);
+        assert_eq!((later.ask, later.note), (None, None), "back to scrolling by hand");
+    }
+
     #[test]
     #[ignore]
     fn films_an_area() {

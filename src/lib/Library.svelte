@@ -32,6 +32,10 @@
     thumb_rev: number;
     name: string;
     app: string;
+    /** The title of the window it shows; empty if it had none. */
+    title: string;
+    /** The website it shows, by name ("docs.google.com"); empty if none was saved. */
+    site: string;
     taken: number;
     /** When its annotations last changed; the capture time if never edited. */
     modified: number;
@@ -46,6 +50,9 @@
     ocr: number;
     tags: string[];
     snippet: string | null;
+    /** The title with what matched a search marked, like `snippet`. */
+    title_hit: string | null;
+    site_hit: string | null;
   };
   type Imported = { added: number; duplicates: number; skipped: number };
   type Facets = {
@@ -695,6 +702,7 @@
       items: [
         { id: "edit", text: "Open in Editor", enabled: single, action: () => edit(it.id) },
         { id: "look", text: "Quick Look", enabled: single, action: () => (looking = it.id) },
+        { id: "info", text: "Get Info", enabled: single, action: () => (ws.info = it.id) },
         await sep(),
         { id: "copy", text: "Copy Image", enabled: single, action: () => copy(it.id) },
         ...(os === "mac" ? [{ id: "share", text: "Share…", action: () => share(ids) }] : []),
@@ -772,6 +780,9 @@
       moveSelection(-columns());
     } else if (e.key === "Enter" && one !== null) {
       edit(one);
+    } else if (cmd(e) && !e.shiftKey && e.key.toLowerCase() === "i" && one !== null) {
+      e.preventDefault();
+      ws.info = one;
     } else if (e.key.toLowerCase() === "t" && !cmd(e) && selected.length) {
       e.preventDefault();
       openTags(selected);
@@ -854,6 +865,11 @@
   {/if}
 {/snippet}
 
+<!-- Text with the words that matched a search marked. -->
+{#snippet marked(text: string)}
+  {#each snippetParts(text) as p, i (i)}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}
+{/snippet}
+
 {#snippet icon(name: string)}
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     {#if name === "all"}<rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
@@ -887,7 +903,7 @@
       <input
         bind:this={searchInput}
         bind:value={text}
-        placeholder="Search text in captures, apps and names"
+        placeholder="Search text, titles, websites and apps"
         spellcheck="false"
         autocomplete="off"
         aria-label="Search the library"
@@ -1055,14 +1071,15 @@
                 </div>
                 <div class="cap">
                   {#if appIcons[it.app]}<img class="app-icon" src={appIcons[it.app]} alt="" draggable="false" />{/if}
-                  <span class="name">{it.app || it.name || "Capture"}</span>
+                  <span class="name" title={it.site || undefined}>{it.app || it.name || "Capture"}{#if it.site}<span class="site">{@render marked(it.site_hit ?? it.site)}</span>{/if}</span>
                   <span class="when" title={sort === "modified" && it.modified !== it.taken ? "Edited" : "Captured"}>{timeLabel(when(it))}</span>
                 </div>
+                {#if it.title && !it.missing}
+                  <span class="meta title-line" title="{it.title}&#10;{it.width} × {it.height} px">{@render marked(it.title_hit ?? it.title)}</span>
+                {/if}
                 {#if it.snippet && it.snippet.includes("\u0001")}
-                  <p class="snippet">
-                    {#each snippetParts(it.snippet) as p, i (i)}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}
-                  </p>
-                {:else}
+                  <p class="snippet">{@render marked(it.snippet)}</p>
+                {:else if !it.title || it.missing}
                   <span class={["meta", { lost: it.missing }]} title={it.missing ? `Not found: ${it.path}. Put the file back to open it again; your edits and tags are kept.` : undefined}>{#if it.missing}Original file missing{:else}{it.width} × {it.height} px{it.ocr === 0 ? " · reading text…" : ""}{/if}</span>
                 {/if}
                 {#if it.tags.length}
@@ -1165,8 +1182,8 @@
       <div class="look-top">
         <button class="round" aria-label="Close" onclick={() => (looking = null)}>{@render icon("close")}</button>
         <div class="look-title">
-          <b>{lookItem.app || "Capture"}</b>
-          <span>{dayLabel(lookItem.taken)}, {new Date(lookItem.taken).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {lookItem.width} × {lookItem.height} px</span>
+          <b title={lookItem.title || undefined}>{lookItem.title || lookItem.app || "Capture"}</b>
+          <span>{lookItem.title && lookItem.app ? `${lookItem.app} · ` : ""}{lookItem.site ? `${lookItem.site} · ` : ""}{dayLabel(lookItem.taken)}, {new Date(lookItem.taken).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {lookItem.width} × {lookItem.height} px</span>
         </div>
         <button class="pill" onclick={() => copy(lookItem.id)}>{@render icon("copy")}Copy</button>
         <button class="pill primary" onclick={() => edit(lookItem.id)}>{@render icon("edit")}Open in Editor</button>
@@ -1666,6 +1683,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .site {
+    margin-left: 6px;
+    font-weight: 400;
+    color: var(--text-4);
+  }
   .when {
     margin-left: auto;
     flex-shrink: 0;
@@ -1677,6 +1699,12 @@
     padding: 0 2px;
     color: var(--text-5);
     font-size: 12px;
+  }
+  .title-line,
+  .look-title b {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .snippet {
     margin: 0;

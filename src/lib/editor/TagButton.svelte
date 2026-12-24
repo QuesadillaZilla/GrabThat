@@ -93,7 +93,7 @@
     {#if tags.length}
       <span class="chips">{#each tags as t (t)}<span class="chip">{t}</span>{/each}</span>
     {:else}
-      Add tags
+      <span class="chips">Add tags</span>
     {/if}
   </button>
 

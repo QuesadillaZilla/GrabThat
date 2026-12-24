@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import CaptureInfo from "./CaptureInfo.svelte";
   import Editor from "./Editor.svelte";
   import Library from "./Library.svelte";
   import { choose } from "./menu";
@@ -27,3 +28,4 @@
 
 <Editor />
 <Library hidden={ws.view !== "library"} />
+{#if ws.info !== null}<CaptureInfo id={ws.info} close={() => (ws.info = null)} />{/if}

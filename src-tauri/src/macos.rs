@@ -82,6 +82,21 @@ pub fn frontmost_app() -> Option<FrontApp> {
     })
 }
 
+/// A running app's name, as `frontmost_app` gives it. (The window list's own name for an app
+/// can differ: "Code" for Visual Studio Code.)
+pub fn app_name(pid: i32) -> Option<String> {
+    objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?.localizedName().map(|n| n.to_string())
+}
+
+/// Whether an app opens web addresses: a browser, or near enough.
+pub fn opens_websites(pid: i32) -> bool {
+    let app = objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(pid);
+    let web = objc2_foundation::NSURL::URLWithString(&objc2_foundation::NSString::from_str("https://example.com"));
+    let (Some(home), Some(web)) = (app.and_then(|a| a.bundleURL()).and_then(|u| u.path()), web) else { return false };
+    let browsers = objc2_app_kit::NSWorkspace::sharedWorkspace().URLsForApplicationsToOpenURL(&web);
+    browsers.iter().any(|b| b.path().is_some_and(|p| p == home))
+}
+
 /// Brings an app back to the front, e.g. after the capture overlay closes.
 pub fn activate_app(pid: i32) {
     if pid == std::process::id() as i32 {
@@ -114,6 +129,7 @@ pub fn make_floating_panel(ns_window: *mut std::ffi::c_void) {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct WindowInfo {
     pub id: u32,
+    pub pid: i32,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -170,6 +186,7 @@ pub fn list_windows() -> Vec<WindowInfo> {
         }
         out.push(WindowInfo {
             id: num(&d, "kCGWindowNumber").unwrap_or(0.0) as u32,
+            pid: num(&d, "kCGWindowOwnerPID").unwrap_or(0.0) as i32,
             x,
             y,
             w,
@@ -185,12 +202,8 @@ pub fn list_windows() -> Vec<WindowInfo> {
 
 /// True if GrabThat may send scroll events to other apps (the Accessibility permission).
 pub fn can_post_events() -> bool {
-    objc2_core_graphics::CGPreflightPostEventAccess()
-}
-
-/// Asks for that permission; macOS shows its own prompt the first time.
-pub fn request_post_events() -> bool {
-    objc2_core_graphics::CGRequestPostEventAccess()
+    // Either says so: the first may only notice after GrabThat is reopened.
+    objc2_core_graphics::CGPreflightPostEventAccess() || crate::website::allowed()
 }
 
 /// Moves the pointer to a global top-left-origin point.

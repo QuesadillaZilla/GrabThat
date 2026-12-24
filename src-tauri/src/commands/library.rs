@@ -167,6 +167,33 @@ pub fn library_copy_path(app: AppHandle, id: i64) -> Result<(), String> {
     app.clipboard().write_text(item.path).map_err(err)
 }
 
+/// Everything known about a capture, for its Info panel (PRD LB-13).
+#[tauri::command]
+pub async fn library_info(app: AppHandle, id: i64) -> Result<library::Info, String> {
+    library::get(&app)?.info(id)
+}
+
+/// Copies one thing from a capture's Info panel.
+#[tauri::command]
+pub async fn library_copy_info(app: AppHandle, id: i64, what: String) -> Result<(), String> {
+    let info = library::get(&app)?.info(id)?;
+    let text = match what.as_str() {
+        "url" => info.url,
+        "title" => info.item.title,
+        "text" => info.text,
+        _ => return Err("Nothing to copy".into()),
+    };
+    app.clipboard().write_text(text).map_err(err)
+}
+
+/// Opens the page a capture shows, in the usual browser.
+#[tauri::command]
+pub async fn library_open_page(app: AppHandle, id: i64) -> Result<(), String> {
+    let info = library::get(&app)?.info(id)?;
+    let url = crate::website::openable(&info.url).ok_or("This capture has no web address")?;
+    app.opener().open_url(url, None::<&str>).map_err(err)
+}
+
 /// The file behind a library capture or one of this session's captures.
 fn capture_file(app: &AppHandle, id: u64) -> Result<std::path::PathBuf, String> {
     if id < capture::SESSION_ID_BASE {

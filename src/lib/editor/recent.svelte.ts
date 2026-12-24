@@ -9,7 +9,7 @@ import { ws } from "../viewState.svelte";
 import { rgbaCanvas } from "./rgba";
 import type { Ed } from "./ed.svelte";
 
-export type Recent = { id: number; width: number; height: number; app: string; taken: string; thumb: string | null; thumb_rev: number };
+export type Recent = { id: number; width: number; height: number; app: string; title: string; taken: string; thumb: string | null; thumb_rev: number };
 
 export class RecentList {
   ed: Ed;
@@ -103,6 +103,8 @@ export class RecentList {
         { id: "reveal", text: "Show in Finder", action: () => invoke("reveal_capture", { id: r.id }).then(() => io.originalNote(r.id), fail) },
         { id: "path", text: "Copy File Path", action: () => invoke("copy_capture_path", { id: r.id }).then(() => io.originalNote(r.id, "File path copied"), fail) },
         { id: "library", text: "Show in Library", action: () => (ws.view = "library") },
+        await PredefinedMenuItem.new({ item: "Separator" }),
+        { id: "info", text: "Get Info", enabled: inLibrary, action: () => (ws.info = r.id) },
       ],
     });
     await menu.popup();

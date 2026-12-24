@@ -107,6 +107,10 @@ pub struct Settings {
     pub update_check_off: bool,
     /// The new version the user chose to hear no more about.
     pub skipped_version: Option<String>,
+    /// Keep the page's address with captures of a browser (website.rs). Needs Accessibility.
+    pub save_websites: bool,
+    /// Leave the shadow out of window captures. Off by default, so it's in.
+    pub window_shadow_off: bool,
 }
 
 /// Written beside the file, then swapped in, so a failed save can't lose the old one.
@@ -357,6 +361,7 @@ mod tests {
     #[test]
     fn older_settings_files_still_load_and_changes_are_kept() {
         let old: Settings = serde_json::from_str(r#"{"export":{"format":"jpeg"}}"#).unwrap();
+        assert!(!old.window_shadow_off, "window captures keep their shadow");
         assert_eq!((old.export.format, old.after_capture, old.shortcuts.len()), (Format::Jpeg, AfterCapture::Card, 0));
 
         let path = std::env::temp_dir().join(format!("grabthat-settings-{}.json", std::process::id()));

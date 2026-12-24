@@ -36,7 +36,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.1.3). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.2.0). It runs on macOS today, and you can [download an early release](#install).
 
 ## Features
 
@@ -45,7 +45,7 @@ It lives in your menu bar, works offline, and needs no account.
 | Mode | What it does |
 |---|---|
 | **Region** | Drag over any part of a frozen screen, with a magnifier and exact pixel sizes |
-| **Window** | Click a window to capture it cleanly, with its shadow and a transparent background, even if something is in front of it |
+| **Window** | Click a window to capture it cleanly, with or without its shadow, on a transparent background, even if something is in front of it |
 | **Full screen** | The whole display at once |
 | **Scrolling** | Scroll a long page or list, or let GrabThat scroll for you, and get one tall picture |
 | **Timed** | A countdown first, so you can open a menu or set the scene |
@@ -90,12 +90,12 @@ Add a backdrop, rounded corners, a shadow, a border or a torn-paper edge, and se
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/effects-dark.png">
-  <img src="docs/images/effects-light.png" alt="The Image tab, with a purple backdrop, rounded corners and a shadow around a capture" width="100%">
+  <img src="docs/images/effects-light.png" alt="The Image settings, with a purple backdrop, rounded corners and a shadow around a capture" width="100%">
 </picture>
 
 ### Find it again
 
-The library keeps every capture and reads the text in it. Search for a word you remember, or browse by date, app, tag or favorite. You can import the screenshots you already have, too.
+The library keeps every capture and reads the text in it. Search for a word you remember, or the title of the window it came from, or browse by date, app, tag or favorite. If you turn it on, captures of a browser keep the page's address too. Right-click a capture and choose **Get Info** to see where it came from. You can import the screenshots you already have, too.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
@@ -159,7 +159,7 @@ GrabThat needs macOS 14.5 or later, on a Mac with Apple silicon or an Intel proc
 
 **First launch**
 
-GrabThat asks for permission to see your screen. Turn it on under **System Settings → Privacy & Security → Screen Recording**, then reopen the app. Automatic scrolling also needs the **Accessibility** permission, and only asks when you first use it.
+GrabThat asks for permission to see your screen. Turn it on under **System Settings → Privacy & Security → Screen Recording**, then reopen the app. Automatic scrolling, and saving the web address with a capture (off unless you turn it on), also need the **Accessibility** permission. GrabThat asks for it only when you first use one of them.
 
 ### Build it yourself
 
@@ -179,6 +179,7 @@ Screenshots often show private things, so GrabThat keeps them on your Mac.
 - **No account, no cloud, no tracking.** The app has no upload feature and collects no usage data.
 - **One small question to GitHub** (from 0.1.3). When it opens and once a day, GrabThat asks GitHub for the latest version number, so it can tell you about updates. Your captures and how you use the app are never sent. Switch it off in **Settings → General → Look for updates**.
 - **Text is read on your Mac**, using Apple's own text recognition.
+- **Where a capture came from stays in your Library** (from 0.2.0). Window titles, and web addresses if you turn those on, are never added to exported pictures or project files.
 - **Your captures are ordinary files** in `Pictures/GrabThat`. You can move, back up or delete them like any others.
 - **The code is open**, so you can check all of this for yourself.
 

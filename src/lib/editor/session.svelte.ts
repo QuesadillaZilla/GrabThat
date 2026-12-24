@@ -307,8 +307,4 @@ export class Session {
       if (d.canvas.shadow && d.canvas.padding < 24 * px) d.canvas.padding = 24 * px;
     });
   }
-
-  resetCanvas() {
-    this.commit((d) => (d.canvas = { ...emptyDoc().canvas, scale: d.canvas.scale }));
-  }
 }

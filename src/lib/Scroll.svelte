@@ -13,9 +13,11 @@
     height: number;
     auto: boolean;
     note: string | null;
+    /** Auto-scroll needs Accessibility: explaining why, or waiting for it to be turned on. */
+    ask: "why" | "waiting" | null;
   };
 
-  let s = $state<Status>({ state: "ready", width: 0, height: 0, auto: false, note: null });
+  let s = $state<Status>({ state: "ready", width: 0, height: 0, auto: false, note: null, ask: null });
 
   const message = $derived(
     s.note ??
@@ -29,7 +31,7 @@
   );
 
   // A failure leaves the panel as it was; the app's status events say what's really going on.
-  const act = (action: "auto" | "done" | "cancel") =>
+  const act = (action: "auto" | "done" | "cancel" | "allow" | "later") =>
     invoke("scroll_control", { action }).catch((e) => console.error("scroll control failed", action, e));
 
   onMount(() => {
@@ -39,13 +41,27 @@
 </script>
 
 <div class="panel" role="group" aria-label="Scrolling capture">
-  <span class={["dot", s.state]} aria-hidden="true"></span>
-  <div class="text">
-    <span class={["msg", { warn: s.state === "lost", long: !!s.note }]} role="status">{message}</span>
-    {#if !s.note}<span class="size">{s.width} × {s.height}</span>{/if}
-  </div>
-  <button onclick={() => act("auto")} aria-pressed={s.auto}>{s.auto ? "Pause" : "Auto-scroll"}</button>
-  <button class="primary" onclick={() => act("done")} title={withShortcut("Finish", "scroll")}>Done</button>
+  {#if s.ask}
+    <div class="text" role="status">
+      {#if s.ask === "why"}
+        <b>Let GrabThat scroll for you?</b>
+        <span class="why">macOS calls this Accessibility. You can also keep scrolling by hand.</span>
+      {:else}
+        <b>Turn on GrabThat in the list</b>
+        <span class="why">It's in System Settings, under Accessibility. Then come back here.</span>
+      {/if}
+    </div>
+    <button onclick={() => act("later")}>Not Now</button>
+    {#if s.ask === "why"}<button class="primary" onclick={() => act("allow")}>Allow…</button>{/if}
+  {:else}
+    <span class={["dot", s.state]} aria-hidden="true"></span>
+    <div class="text">
+      <span class={["msg", { warn: s.state === "lost", long: !!s.note }]} role="status">{message}</span>
+      {#if !s.note}<span class="size">{s.width} × {s.height}</span>{/if}
+    </div>
+    <button onclick={() => act("auto")} aria-pressed={s.auto}>{s.auto ? "Pause" : "Auto-scroll"}</button>
+    <button class="primary" onclick={() => act("done")} title={withShortcut("Finish", "scroll")}>Done</button>
+  {/if}
   <button class="close" onclick={() => act("cancel")} title="Cancel (Esc)" aria-label="Cancel the scrolling capture">
     <CloseX />
   </button>
@@ -106,6 +122,14 @@
   }
   .msg.long {
     font-size: 10.5px;
+  }
+  .text b {
+    font-weight: 600;
+  }
+  .why {
+    font-size: 11px;
+    font-weight: 400;
+    color: #c7c7cc;
   }
   .size {
     color: #aeaeb2;

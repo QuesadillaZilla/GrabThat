@@ -1,6 +1,7 @@
 //! Screen capture: freeze a display, let the overlay pick a region, crop, copy, then show
 //! the after-capture card (PRD IC-7, §9.1).
 //!
+//! - `source`: which app and window a capture shows
 //! - `screen`: displays, grabbing pixels, and which app was in front
 //! - `region`: the overlay's region, window and screen captures, and Grab Text
 //! - `timed`: timed captures' countdown and frame
@@ -13,6 +14,7 @@ mod deliver;
 mod pin;
 mod region;
 mod screen;
+mod source;
 mod timed;
 
 pub use card::*;
@@ -20,6 +22,7 @@ pub use deliver::*;
 pub use pin::*;
 pub use region::*;
 pub use screen::*;
+pub use source::*;
 pub use timed::*;
 
 use std::collections::HashMap;
@@ -67,6 +70,8 @@ pub enum Mode {
 #[derive(Clone, Debug, Serialize)]
 pub struct OverlayWindow {
     pub id: u32,
+    #[serde(skip)]
+    pub pid: i32,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -159,23 +164,11 @@ impl CaptureState {
         recent.insert(0, item);
         trim(&mut recent);
     }
-
-    /// The capture's file is written: from now on it can be read back, so it may be dropped.
-    pub fn saved_to(&self, image: &Arc<RgbaImage>, path: &std::path::Path) {
-        if let Some(last) = self.last.lock().unwrap().as_mut().filter(|l| Arc::ptr_eq(&l.image, image)) {
-            last.path = Some(path.to_path_buf());
-        }
-        let mut recent = self.recent.lock().unwrap();
-        for r in recent.iter_mut().filter(|r| Arc::ptr_eq(&r.image, image)) {
-            r.path = Some(path.to_path_buf());
-        }
-        trim(&mut recent);
-    }
 }
 
 /// Drops the oldest captures the library can load again, once the ones kept pass
 /// `LOADED_BYTES`. The newest entry always stays, and so do captures whose only copy is this
-/// one: those not saved (yet), and opened projects, whose file may have been moved since.
+/// one: those that couldn't be saved, and opened projects, whose file may have been moved since.
 fn trim(recent: &mut Vec<Last>) {
     let mut used = 0;
     let mut newest = true;
@@ -246,9 +239,5 @@ mod loaded_tests {
             s.keep(item(id, 60, true));
         }
         assert_eq!(ids(&s), [5, SESSION_ID_BASE + 1, 1]);
-        // Once it's written it can go like the others.
-        let image = s.recent.lock().unwrap()[2].image.clone();
-        s.saved_to(&image, std::path::Path::new("y.png"));
-        assert_eq!(ids(&s), [5, SESSION_ID_BASE + 1]);
     }
 }

@@ -15,6 +15,7 @@ mod recent;
 mod tray;
 mod update;
 mod util;
+mod website;
 mod windows;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -78,6 +79,9 @@ pub fn run() {
             commands::library::library_list,
             commands::library::app_icon,
             commands::library::library_facets,
+            commands::library::library_info,
+            commands::library::library_copy_info,
+            commands::library::library_open_page,
             commands::library::library_favourite,
             commands::library::library_trash,
             commands::library::library_untrash,
@@ -126,6 +130,11 @@ pub fn run() {
             commands::settings::settings_pick_folder,
             commands::settings::settings_name_preview,
             commands::settings::settings_welcomed,
+            commands::settings::settings_window_shadow,
+            commands::settings::websites_status,
+            commands::settings::websites_set,
+            commands::settings::websites_allow,
+            commands::settings::open_accessibility_settings,
             commands::settings::quick_styles_get,
             commands::settings::quick_styles_set,
             commands::settings::open_github,

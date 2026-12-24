@@ -132,6 +132,7 @@ pub(super) fn windows_on(display: &Display) -> Vec<OverlayWindow> {
                 let y1 = (w.y + w.h).min(display.y + display.h);
                 (x1 - x0 >= 20.0 && y1 - y0 >= 20.0).then_some(OverlayWindow {
                     id: w.id,
+                    pid: w.pid,
                     x: x0 - display.x,
                     y: y0 - display.y,
                     w: x1 - x0,

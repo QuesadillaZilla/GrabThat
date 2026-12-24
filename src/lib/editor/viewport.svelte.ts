@@ -75,11 +75,11 @@ export class Viewport {
 
   /** Frames the picture: all of it, or for a tall one its full width at the place you were
    *  (`at`), unless you asked for the whole. Cropping and cutting always start on the whole. */
-  fitZoom() {
+  fitZoom(whole = this.whole) {
     const { st } = this.ed;
     const o = st.viewed();
     const wide = (this.viewW() - 80) / o.w;
-    return st.tall && !this.whole && !st.bare() ? Math.min(wide, 1 / st.px) : Math.min(wide, (this.viewH() - 80) / o.h, 1 / st.px);
+    return st.tall && !whole && !st.bare() ? Math.min(wide, 1 / st.px) : Math.min(wide, (this.viewH() - 80) / o.h, 1 / st.px);
   }
 
   fit = () => {
@@ -104,7 +104,13 @@ export class Viewport {
     this.ed.scene.render();
   }
 
-  /** ⌘0 and the zoom button: fits. A tall picture switches between its width and the whole. */
+  /** The zoom menu: fits all of the picture, or a tall one's width. */
+  fitTo(whole: boolean) {
+    if (this.ed.st.tall && !this.ed.st.bare()) this.whole = whole;
+    this.fit();
+  }
+
+  /** ⌘0: fits. A tall picture switches between its width and the whole. */
   fitOrWidth = () => {
     if (this.ed.st.tall && !this.ed.st.bare()) this.whole = !this.whole;
     this.fit();

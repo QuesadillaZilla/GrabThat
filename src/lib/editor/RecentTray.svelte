@@ -17,7 +17,7 @@
         onclick={() => ed.io.openRecent(r.id)}
         onpointerdown={(e) => recent.drag(e, r.id)}
         oncontextmenu={(e) => recent.menu(e, r)}
-        title="{r.app || 'Capture'} · {r.taken} · {r.width} × {r.height} px. Click to open, or drag into another app"
+        title="{r.title ? `${r.title}\n` : ''}{r.app || 'Capture'} · {r.taken} · {r.width} × {r.height} px. Click to open, or drag into another app"
       >
         {#if recent.thumbs[r.id]}<img src={recent.thumbs[r.id]} alt="" draggable="false" />{/if}
         <span>{r.app || "Capture"} · {r.taken}</span>

@@ -63,6 +63,12 @@
   let exp = $state<Export | null>(null);
   let after = $state<AfterCapture>("card");
   let atLogin = $state(false);
+  let shadow = $state(true);
+  /** Captures of a browser keep the site's name. */
+  let websites = $state(false);
+  /** Accessibility, which reading it needs, is allowed. */
+  let readable = $state(true);
+  let askedToRead = $state(false);
   let folderShown = $state("");
   let namePreview = $state("");
   let version = $state("");
@@ -118,6 +124,31 @@
       if (errors.login) atLogin = !on;
     }
     input.checked = atLogin;
+  }
+
+  async function toggleShadow(input: HTMLInputElement) {
+    const on = input.checked;
+    if (await attempt("shadow", () => invoke("settings_window_shadow", { on }))) shadow = on;
+    input.checked = shadow;
+  }
+
+  async function checkWebsites() {
+    await attempt("websites", async () => ([websites, readable] = await invoke<[boolean, boolean]>("websites_status")));
+  }
+
+  async function toggleWebsites(input: HTMLInputElement) {
+    const on = input.checked;
+    if (await attempt("websites", () => invoke("websites_set", { on }))) await checkWebsites();
+    input.checked = websites;
+  }
+
+  /** macOS's own prompt comes up once; after that, straight to its settings. */
+  async function allowReading() {
+    await attempt("websites", async () => {
+      if (askedToRead) await invoke("open_accessibility_settings");
+      else readable = await invoke<boolean>("websites_allow");
+      askedToRead = true;
+    });
   }
 
   let checking = $state(false);
@@ -323,14 +354,16 @@
     });
     getVersion().then((v) => (version = v), () => {});
     watchUpdates();
+    checkWebsites();
     invoke<boolean>("login_get").then(
       (on) => (atLogin = on),
       (e) => (errors.login = String(e)),
     );
     attempt("export", async () => {
-      const s = await invoke<{ export: Export; afterCapture: AfterCapture }>("settings_get");
+      const s = await invoke<{ export: Export; afterCapture: AfterCapture; windowShadowOff: boolean }>("settings_get");
       exp = s.export;
       after = s.afterCapture;
+      shadow = !s.windowShadowOff;
       folderShown = (await invoke<string | null>("settings_folder")) ?? "";
       namePreview = await invoke<string>("settings_name_preview", { template: s.export.nameTemplate });
     });
@@ -355,6 +388,7 @@
     };
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", checkPermission);
+    window.addEventListener("focus", checkWebsites);
     return () => {
       unPage();
       unTips();
@@ -367,6 +401,7 @@
       window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", checkPermission);
+      window.removeEventListener("focus", checkWebsites);
     };
   });
 </script>
@@ -571,6 +606,37 @@
             </div>
             <p class="under">Every capture is copied to the clipboard and kept in your Library, whichever you choose.</p>
             {@render problem("after")}
+          </section>
+
+          <section aria-labelledby="captures-h">
+            <h2 id="captures-h">Captures</h2>
+            <div class="group">
+              <label class="row">
+                <div class="label">
+                  <span>Window shadow</span>
+                  <p class="note">Window captures include the shadow around the window. Off keeps only the window. Either way the background is clear.</p>
+                  {@render problem("shadow")}
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={shadow} onchange={(e) => toggleShadow(e.currentTarget)} />
+              </label>
+              <label class="row">
+                <div class="label">
+                  <span>Save the website</span>
+                  <p class="note">Keeps the page's address with captures of a browser, so you can search by site and go back to the page. Addresses can hold private details; they stay in your Library on this Mac. Private windows are skipped when the browser marks them.</p>
+                  {@render problem("websites")}
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={websites} onchange={(e) => toggleWebsites(e.currentTarget)} />
+              </label>
+              {#if websites && !readable}
+                <div class="row need" role="status">
+                  <div class="label">
+                    <span>Allow Accessibility to finish</span>
+                    <p class="note">macOS keeps a browser's address behind this permission. GrabThat uses it only to read the page's address when you capture, and to scroll for you in Auto-scroll. {#if askedToRead}Turn on GrabThat in the list, then come back here.{/if}</p>
+                  </div>
+                  <button class="pill" onclick={allowReading}>{askedToRead ? "Open System Settings" : "Allow…"}</button>
+                </div>
+              {/if}
+            </div>
           </section>
 
           <section aria-labelledby="app-h">

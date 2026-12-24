@@ -67,3 +67,15 @@ export function snippetParts(snippet: string): { t: string; hit: boolean }[] {
   }
   return out;
 }
+
+/** The full date and time, "Wednesday, December 23, 2026 at 11:17 PM". */
+export function wholeDate(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "full", timeStyle: "short" });
+}
+
+/** A file's size the way Finder says it, in thousands: "820 KB", "1.4 MB". */
+export function fileSize(bytes: number): string {
+  if (bytes < 1000) return `${bytes} ${bytes === 1 ? "byte" : "bytes"}`;
+  if (bytes < 999500) return `${Math.round(bytes / 1000)} KB`;
+  return `${(bytes / 1e6).toFixed(1)} MB`;
+}

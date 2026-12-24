@@ -4,8 +4,8 @@
 //!
 //! - Images stay where they are (`~/Pictures/GrabThat`). `library.db` and `thumbs/` live in
 //!   the app data folder (`~/Library/Application Support/dev.grabthat.app`).
-//! - A capture's row is added the moment it's taken (its id is the capture's id), then a
-//!   background worker makes the thumbnail and reads the text.
+//! - A capture's row is added as soon as its file is on disk (its id is the capture's id), then
+//!   a background worker makes the thumbnail and reads the text.
 //! - At launch the folder is rescanned: images added by hand are imported, and captures whose
 //!   file was renamed are matched to it again. A capture whose file is gone keeps its row (and
 //!   so its annotations, tags and favourite) and shows as missing until the file is back.
@@ -21,11 +21,12 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::capture::Source;
 use crate::util::err;
 
 pub const THUMB_W: u32 = 480;
 pub const THUMB_H: u32 = 300;
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 7;
 /// Images the library lists. Other formats are converted to PNG when imported.
 const LISTED: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 /// Formats `sips` converts on import (iPhone photos, GIFs, TIFFs, BMPs).
@@ -79,6 +80,10 @@ pub struct Item {
     pub thumb_rev: i64,
     pub name: String,
     pub app: String,
+    /// The title of the window it shows, if it had one.
+    pub title: String,
+    /// The website it shows, by name ("docs.google.com"), if it was saved.
+    pub site: String,
     /// Unix time in milliseconds.
     pub taken: i64,
     /// When its annotations last changed (Unix ms); the capture time if never edited.
@@ -96,6 +101,22 @@ pub struct Item {
     pub tags: Vec<String>,
     /// For searches: the matching text, with the match between \u{1} and \u{2}.
     pub snippet: Option<String>,
+    /// For searches: the window title, with any match marked the same way.
+    pub title_hit: Option<String>,
+    pub site_hit: Option<String>,
+}
+
+/// A capture with what its Info panel adds.
+#[derive(Serialize)]
+pub struct Info {
+    #[serde(flatten)]
+    pub item: Item,
+    /// The exact address of the page it shows, if that was saved.
+    pub url: String,
+    /// The text read from it.
+    pub text: String,
+    /// The file's size; none if it's missing.
+    pub bytes: Option<u64>,
 }
 
 /// What an import did.
@@ -206,31 +227,51 @@ impl Library {
         (path, rev)
     }
 
-    /// Adds a capture as it's taken, before its file is written. Returns its id.
-    pub fn add(&self, path: &Path, app_name: &str, taken: chrono::DateTime<chrono::Local>, w: u32, h: u32, scale: f64) -> Result<i64, String> {
+    /// Adds a capture whose file is on disk. Returns its id.
+    pub fn add(&self, path: &Path, from: &Source, taken: chrono::DateTime<chrono::Local>, w: u32, h: u32, scale: f64) -> Result<i64, String> {
         let conn = self.conn.lock().unwrap();
         let id = self.top.fetch_add(1, Ordering::Relaxed) + 1;
         conn.execute(
-            "INSERT INTO captures (id, path, name, app, taken, width, height, scale) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![id, path.to_string_lossy(), stem(path), app_name, taken.timestamp_millis(), w, h, scale],
+            "INSERT INTO captures (id, path, name, app, title, taken, width, height, scale) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![id, path.to_string_lossy(), stem(path), from.app, from.title, taken.timestamp_millis(), w, h, scale],
         )
         .map_err(err)?;
         Ok(id)
     }
 
-    /// The capture's file is on disk: make its thumbnail and read its text.
+    /// Makes a fresh capture's thumbnail and reads its text, in the background.
     pub fn saved(&self, id: i64, image: Arc<RgbaImage>) {
         let _ = self.jobs.send(Job { id, image: Some(image) });
     }
 
-    /// Writing the file failed, so the capture isn't in the library after all.
+    /// Keeps the web page a capture shows.
+    pub fn set_page(&self, id: i64, page: &crate::website::Page) -> Result<(), String> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE captures SET site = ?2, url = ?3 WHERE id = ?1", params![id, page.site, page.url]).map_err(err)?;
+        Ok(())
+    }
+
+    /// Everything known about a capture, for its Info panel.
+    pub fn info(&self, id: i64) -> Result<Info, String> {
+        let item = self.get(id)?;
+        let (url, text) = self
+            .conn
+            .lock()
+            .unwrap()
+            .query_row("SELECT url, text FROM captures WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(err)?;
+        let bytes = std::fs::metadata(&item.path).ok().map(|m| m.len());
+        Ok(Info { item, url, text, bytes })
+    }
+
+    /// Drops a row that never got a picture.
     pub fn forget(&self, id: i64) {
         let _ = self.conn.lock().unwrap().execute("DELETE FROM captures WHERE id = ?1", [id]);
     }
 
     pub fn get(&self, id: i64) -> Result<Item, String> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(&format!("SELECT {COLUMNS}, NULL FROM captures c WHERE c.id = ?1"), [id], |r| self.row(r))
+        conn.query_row(&format!("SELECT {COLUMNS}, NULL, NULL, NULL FROM captures c WHERE c.id = ?1"), [id], |r| self.row(r))
             .optional()
             .map_err(err)?
             .ok_or_else(|| "That capture is no longer in your Library".into())
@@ -267,10 +308,10 @@ impl Library {
         let (from, snippet) = if text.is_some() {
             (
                 "captures_fts JOIN captures c ON c.id = captures_fts.rowid",
-                "snippet(captures_fts, 0, char(1), char(2), '…', 12)",
+                "snippet(captures_fts, 0, char(1), char(2), '…', 12), highlight(captures_fts, 4, char(1), char(2)), highlight(captures_fts, 5, char(1), char(2))",
             )
         } else {
-            ("captures c", "NULL")
+            ("captures c", "NULL, NULL, NULL")
         };
         let order = if q.sort.as_deref() == Some("modified") { "coalesce(c.modified, c.taken)" } else { "c.taken" };
         args.push(q.limit.unwrap_or(500).into());
@@ -528,7 +569,11 @@ impl Library {
             tags: split_tags(&r.get::<_, String>(10)?),
             edited: r.get(11)?,
             modified: r.get(12)?,
-            snippet: r.get(13)?,
+            title: r.get(13)?,
+            site: r.get(14)?,
+            snippet: r.get(15)?,
+            title_hit: r.get(16)?,
+            site_hit: r.get(17)?,
         })
     }
 }
@@ -566,7 +611,7 @@ fn put_row(conn: &Connection, row: &[(String, Value)]) -> Result<(), String> {
 /// Saves a capture's annotations (?2) and, if they changed, when (?3).
 const SET_DOC: &str = "UPDATE captures SET modified = CASE WHEN doc IS ?2 THEN modified ELSE ?3 END, doc = ?2 WHERE id = ?1";
 
-const COLUMNS: &str = "c.id, c.path, c.name, c.app, c.taken, c.width, c.height, c.scale, c.favourite, c.ocr, c.tags, c.doc IS NOT NULL, coalesce(c.modified, c.taken)";
+const COLUMNS: &str = "c.id, c.path, c.name, c.app, c.taken, c.width, c.height, c.scale, c.favourite, c.ocr, c.tags, c.doc IS NOT NULL, coalesce(c.modified, c.taken), c.title, c.site";
 
 /// Tags are stored one per line in `captures.tags` (so search sees them as words).
 fn split_tags(s: &str) -> Vec<String> {
@@ -595,8 +640,13 @@ fn count_tags(rows: &[String]) -> Vec<(String, i64)> {
 }
 
 fn migrate(conn: &Connection) -> Result<(), String> {
+    migrate_to(conn, SCHEMA_VERSION)
+}
+
+/// `to` is only ever lower in tests, to make a library as an older version left it.
+fn migrate_to(conn: &Connection, to: i64) -> Result<(), String> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(err)?;
-    if version >= SCHEMA_VERSION {
+    if version >= to {
         return Ok(());
     }
     if version < 1 {
@@ -644,6 +694,79 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             "ALTER TABLE captures ADD COLUMN modified INTEGER;
              CREATE INDEX captures_modified ON captures (coalesce(modified, taken) DESC);
              PRAGMA user_version = 4;",
+        )?;
+    }
+    if version < 5 && to >= 5 {
+        // v5: the title of the window each capture shows (PRD LB-2), searchable like the rest.
+        // Captures from before have none.
+        step(
+            conn,
+            "
+            ALTER TABLE captures ADD COLUMN title TEXT NOT NULL DEFAULT '';
+            DROP TRIGGER captures_ai;
+            DROP TRIGGER captures_ad;
+            DROP TRIGGER captures_au;
+            DROP TABLE captures_fts;
+            CREATE VIRTUAL TABLE captures_fts USING fts5(
+                text, app, name, tags, title,
+                content = 'captures', content_rowid = 'id',
+                tokenize = 'unicode61 remove_diacritics 2'
+            );
+            CREATE TRIGGER captures_ai AFTER INSERT ON captures BEGIN
+                INSERT INTO captures_fts (rowid, text, app, name, tags, title) VALUES (new.id, new.text, new.app, new.name, new.tags, new.title);
+            END;
+            CREATE TRIGGER captures_ad AFTER DELETE ON captures BEGIN
+                INSERT INTO captures_fts (captures_fts, rowid, text, app, name, tags, title) VALUES ('delete', old.id, old.text, old.app, old.name, old.tags, old.title);
+            END;
+            CREATE TRIGGER captures_au AFTER UPDATE OF text, app, name, tags, title ON captures BEGIN
+                INSERT INTO captures_fts (captures_fts, rowid, text, app, name, tags, title) VALUES ('delete', old.id, old.text, old.app, old.name, old.tags, old.title);
+                INSERT INTO captures_fts (rowid, text, app, name, tags, title) VALUES (new.id, new.text, new.app, new.name, new.tags, new.title);
+            END;
+            INSERT INTO captures_fts (captures_fts) VALUES ('rebuild');
+            PRAGMA user_version = 5;
+            ",
+        )?;
+    }
+    if version < 6 && to >= 6 {
+        // v6: the website each capture shows (PRD LB-9), searchable too. Only new captures
+        // have one, and only if the user wants them saved.
+        step(
+            conn,
+            "
+            ALTER TABLE captures ADD COLUMN site TEXT NOT NULL DEFAULT '';
+            DROP TRIGGER captures_ai;
+            DROP TRIGGER captures_ad;
+            DROP TRIGGER captures_au;
+            DROP TABLE captures_fts;
+            CREATE VIRTUAL TABLE captures_fts USING fts5(
+                text, app, name, tags, title, site,
+                content = 'captures', content_rowid = 'id',
+                tokenize = 'unicode61 remove_diacritics 2'
+            );
+            CREATE TRIGGER captures_ai AFTER INSERT ON captures BEGIN
+                INSERT INTO captures_fts (rowid, text, app, name, tags, title, site) VALUES (new.id, new.text, new.app, new.name, new.tags, new.title, new.site);
+            END;
+            CREATE TRIGGER captures_ad AFTER DELETE ON captures BEGIN
+                INSERT INTO captures_fts (captures_fts, rowid, text, app, name, tags, title, site) VALUES ('delete', old.id, old.text, old.app, old.name, old.tags, old.title, old.site);
+            END;
+            CREATE TRIGGER captures_au AFTER UPDATE OF text, app, name, tags, title, site ON captures BEGIN
+                INSERT INTO captures_fts (captures_fts, rowid, text, app, name, tags, title, site) VALUES ('delete', old.id, old.text, old.app, old.name, old.tags, old.title, old.site);
+                INSERT INTO captures_fts (rowid, text, app, name, tags, title, site) VALUES (new.id, new.text, new.app, new.name, new.tags, new.title, new.site);
+            END;
+            INSERT INTO captures_fts (captures_fts) VALUES ('rebuild');
+            PRAGMA user_version = 6;
+            ",
+        )?;
+    }
+    if version < 7 && to >= 7 {
+        // v7: the page's exact address, for the Info panel. Not in the search index: addresses
+        // are full of words that aren't on the page.
+        step(
+            conn,
+            "
+            ALTER TABLE captures ADD COLUMN url TEXT NOT NULL DEFAULT '';
+            PRAGMA user_version = 7;
+            ",
         )?;
     }
     Ok(())
@@ -792,6 +915,13 @@ fn relink(conn: &Connection, id: i64, path: &Path) -> Result<(), String> {
         .map_err(err)
 }
 
+/// Whether a file has the kind of name GrabThat gives captures.
+pub fn is_ours(path: &Path) -> bool {
+    let name = stem(path);
+    // macOS names its own screenshots much the same way, so the start counts too.
+    ["GrabThat ", "Snapmark "].iter().any(|n| name.starts_with(n)) && taken_from_name(path).is_some()
+}
+
 /// An empty capture file over a minute old (a fresh one is empty only for the moment between
 /// claiming its name and writing it).
 fn is_dead_placeholder(path: &Path) -> bool {
@@ -805,6 +935,11 @@ fn is_dead_placeholder(path: &Path) -> bool {
 pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
     let lib = get(app)?;
     let dir = app.path().picture_dir().map_err(err)?.join(crate::rename::PICTURES);
+    // First, captures cut off while being saved.
+    let recovered = crate::capture::recover(&dir);
+    if recovered > 0 {
+        log::info!("library: recovered {recovered} interrupted captures");
+    }
     let known: Vec<(Lost, String, i64)> = {
         let conn = lib.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT id, taken, width, height, path, ocr FROM captures").map_err(err)?;
@@ -824,8 +959,8 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
         if !Path::new(&path).exists() {
             lost.push(row);
         } else if is_dead_placeholder(Path::new(&path)) {
-            // A capture's file is made empty to claim its name, then written. Still empty a
-            // while later means the app stopped in between: there's no picture to keep.
+            // From before captures were saved first (0.1.3): the app stopped before writing the
+            // picture, so there's none to keep.
             log::warn!("library: removing capture {} whose file was never written", row.id);
             let _ = std::fs::remove_file(&path);
             lib.forget(row.id);
@@ -844,6 +979,10 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
             .collect();
         new.sort();
         for path in new {
+            if is_ours(&path) && is_dead_placeholder(&path) {
+                let _ = std::fs::remove_file(&path); // a name claimed by a capture that was cut off
+                continue;
+            }
             let Ok((w, h)) = image::image_dimensions(&path) else { continue };
             let made = std::fs::metadata(&path).and_then(|m| m.created()).map(chrono::DateTime::<chrono::Local>::from);
             if let Some(id) = made.ok().and_then(|t| renamed_from(&lost, t.timestamp_millis(), w, h)) {
@@ -853,7 +992,7 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
                 changed = true;
                 continue;
             }
-            match lib.add(&path, "", file_time(&path), w, h, 2.0) {
+            match lib.add(&path, &Source::default(), file_time(&path), w, h, 2.0) {
                 Ok(id) => {
                     queue.push(id);
                     changed = true;
@@ -1003,7 +1142,7 @@ pub fn import(app: &AppHandle, paths: &[PathBuf]) -> Result<Imported, String> {
             continue;
         };
         // Photos and other images have no Retina scale; treat them as 1 pixel per point.
-        match lib.add(&dest, "", taken, w, h, 1.0) {
+        match lib.add(&dest, &Source::default(), taken, w, h, 1.0) {
             Ok(id) => {
                 added.push(id);
                 out.added += 1;
@@ -1051,6 +1190,8 @@ mod tests {
         let old = taken_from_name(Path::new("/x/Snapmark 2026-12-20 at 23.01.49.png")).unwrap();
         assert_eq!(old, taken_from_name(Path::new("/x/GrabThat 2026-12-20 at 23.01.49.png")).unwrap(), "names from before the rename");
         assert!(taken_from_name(Path::new("/x/holiday.png")).is_none());
+        assert!(is_ours(Path::new("/x/GrabThat 2026-12-20 at 23.01.49 (2).png.part")));
+        assert!(!is_ours(Path::new("/x/Screenshot 2026-12-20 at 23.01.49.png")));
     }
 
     #[test]
@@ -1225,7 +1366,7 @@ mod tests {
         let (lib, dir) = scratch("untrash");
         let path = dir.join("a.png");
         std::fs::write(&path, b"picture").unwrap();
-        let id = lib.add(&path, "Safari", chrono::Local::now(), 8, 6, 2.0).unwrap();
+        let id = lib.add(&path, &Source::new("Safari", "Q3 Budget – Sheets"), chrono::Local::now(), 8, 6, 2.0).unwrap();
         lib.set_doc(id, Some("{\"anns\":[1]}")).unwrap();
         lib.set_tags(&[id], &["Invoices".into()], &[]).unwrap();
         std::fs::write(lib.edited_thumb_path(id), b"preview").unwrap();
@@ -1244,15 +1385,61 @@ mod tests {
         assert_eq!(lib.get(id).unwrap().tags, vec!["Invoices"]);
         let found = lib.list(&Query { text: Some("invoices".into()), ..Default::default() }).unwrap();
         assert_eq!(found.len(), 1, "and it can be searched for again");
+        assert_eq!(found[0].title, "Q3 Budget – Sheets");
         assert!(lib.untrash(1).is_err());
         assert!(!dir.join("undo/1").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
+    fn captures_are_found_by_window_title() {
+        let (lib, dir) = scratch("titles");
+        let add = |name: &str, app: &str, title: &str| lib.add(&dir.join(name), &Source::new(app, title), chrono::Local::now(), 1, 1, 1.0).unwrap();
+        let sheet = add("a.png", "Safari", "Q3 Budget – Sheets");
+        add("b.png", "Safari", "News");
+        let find = |t: &str| lib.list(&Query { text: Some(t.into()), ..Default::default() }).unwrap();
+        let page = crate::website::Page { site: "docs.google.com".into(), url: "https://docs.google.com/d/1?x=secret".into() };
+        lib.set_page(sheet, &page).unwrap();
+        assert_eq!(lib.info(sheet).unwrap().url, page.url);
+        assert!(find("secret").is_empty(), "only the site is searched");
+        let google = find("google");
+        assert_eq!((google.len(), google[0].site_hit.as_deref()), (1, Some("docs.\u{1}google\u{2}.com")));
+        assert_eq!(find("docs.google.com").len(), 1);
+        let hits = find("budg safari");
+        assert_eq!(hits.iter().map(|i| i.id).collect::<Vec<_>>(), [sheet]);
+        assert_eq!(hits[0].title_hit.as_deref(), Some("Q3 \u{1}Budget\u{2} – Sheets"));
+        assert_eq!(find("safari").len(), 2);
+        assert!(lib.get(sheet).unwrap().title_hit.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_library_from_an_older_version_still_works() {
+        for version in [4, 5, 6] {
+            upgrades_from(version);
+        }
+    }
+
+    /// Version 4 is as 0.1.3 left it.
+    fn upgrades_from(version: i64) {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_to(&conn, version).unwrap();
+        let old = "INSERT INTO captures (path, name, app, taken, text, tags) VALUES (?1, 'a', 'Mail', 1, 'Invoice 4417', 'work')";
+        conn.execute(old, ["/a.png"]).unwrap();
+        migrate(&conn).unwrap();
+        let hits = |q: &str| conn.query_row("SELECT count(*) FROM captures_fts WHERE captures_fts MATCH ?1", [fts_query(q)], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!((hits("invoice"), hits("work"), hits("mail")), (1, 1, 1));
+        // An older GrabThat can go on adding to it.
+        conn.execute(old, ["/b.png"]).unwrap();
+        assert_eq!(hits("invoice"), 2);
+        conn.execute("DELETE FROM captures WHERE path = '/a.png'", []).unwrap();
+        assert_eq!(hits("invoice"), 1);
+    }
+
+    #[test]
     fn a_trashed_captures_id_is_never_reused() {
         let (lib, dir) = scratch("ids");
-        let add = |name: &str| lib.add(&dir.join(name), "", chrono::Local::now(), 1, 1, 1.0).unwrap();
+        let add = |name: &str| lib.add(&dir.join(name), &Source::default(), chrono::Local::now(), 1, 1, 1.0).unwrap();
         let first = add("a.png");
         lib.forget(first);
         assert!(add("b.png") > first);

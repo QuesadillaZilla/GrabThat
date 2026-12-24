@@ -279,6 +279,8 @@ pub struct RecentItem {
     pub width: u32,
     pub height: u32,
     pub app: String,
+    /// The title of the window it shows, if it had one.
+    pub title: String,
     pub taken: String,
     /// The library thumbnail file, once made. Without one the tray asks for pixels.
     pub thumb: Option<String>,
@@ -302,6 +304,7 @@ pub fn recent(app: &AppHandle, sort: Option<String>) -> Vec<RecentItem> {
             width: r.image.width(),
             height: r.image.height(),
             app: r.app_name.clone(),
+            title: String::new(),
             taken: r.taken.format("%H:%M").to_string(),
             thumb: None,
             thumb_rev: 0,
@@ -319,6 +322,7 @@ pub fn recent(app: &AppHandle, sort: Option<String>) -> Vec<RecentItem> {
                 width: i.width,
                 height: i.height,
                 app: i.app,
+                title: i.title,
                 taken: taken
                     .map(|t| if t.date_naive() == today { t.format("%H:%M") } else { t.format("%b %-d") }.to_string())
                     .unwrap_or_default(),
