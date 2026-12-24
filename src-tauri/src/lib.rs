@@ -67,6 +67,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::capture::get_frozen,
             commands::capture::overlay_ready,
+            commands::capture::overlay_pointer,
             commands::capture::finish_region,
             commands::capture::finish_window,
             commands::capture::finish_screen,
@@ -131,6 +132,8 @@ pub fn run() {
             commands::settings::settings_name_preview,
             commands::settings::settings_welcomed,
             commands::settings::settings_window_shadow,
+            commands::settings::settings_pointer,
+            commands::settings::settings_last_used,
             commands::settings::websites_status,
             commands::settings::websites_set,
             commands::settings::websites_allow,

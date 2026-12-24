@@ -111,6 +111,12 @@ pub struct Settings {
     pub save_websites: bool,
     /// Leave the shadow out of window captures. Off by default, so it's in.
     pub window_shadow_off: bool,
+    /// Captures show the mouse pointer (PRD IC-13).
+    pub show_pointer: bool,
+    /// The last exact size used for a region, in pixels (PRD IC-12), offered again next time.
+    pub last_size: Option<(u32, u32)>,
+    /// The last delay typed in, in seconds (PRD IC-9), offered again next time.
+    pub last_delay: Option<u32>,
 }
 
 /// Written beside the file, then swapped in, so a failed save can't lose the old one.
@@ -362,6 +368,7 @@ mod tests {
     fn older_settings_files_still_load_and_changes_are_kept() {
         let old: Settings = serde_json::from_str(r#"{"export":{"format":"jpeg"}}"#).unwrap();
         assert!(!old.window_shadow_off, "window captures keep their shadow");
+        assert!(!old.show_pointer, "the pointer stays out until it's asked for");
         assert_eq!((old.export.format, old.after_capture, old.shortcuts.len()), (Format::Jpeg, AfterCapture::Card, 0));
 
         let path = std::env::temp_dir().join(format!("grabthat-settings-{}.json", std::process::id()));

@@ -46,7 +46,9 @@ pub fn wait_for_saves(limit: Duration) -> bool {
 
 /// Copies the image to the clipboard and saves it to the library folder at the same time, then
 /// shows the card or the editor: nothing shows until the capture is safe on disk (PRD QA-1).
+/// The pointer goes on the copy, and into the library as something the editor can move.
 /// Slow for a moment (tens of ms, more for tall captures): call off the main thread.
+#[allow(clippy::too_many_arguments)]
 pub fn deliver(
     app: &AppHandle,
     img: RgbaImage,
@@ -55,16 +57,18 @@ pub fn deliver(
     display: Display,
     rect: (f64, f64, f64, f64),
     from: Source,
+    pointer: Option<Placed>,
 ) -> Result<(), String> {
     let (w, h) = (img.width(), img.height());
     let img = Arc::new(img);
+    let finished = pointer.as_ref().map_or_else(|| img.clone(), |p| Arc::new(p.drawn_on(&img)));
     let saving = Saving::start();
     let (copied, copied_ms, saved, saved_ms) = std::thread::scope(|sc| {
         let save = sc.spawn(|| {
             let saved = library_path(app).and_then(|p| save_now(&p, &img).map(|_| p));
             (saved, started.elapsed().as_millis())
         });
-        let copied = copy_to_clipboard(app, &img, display.scale);
+        let copied = copy_to_clipboard(app, &finished, display.scale);
         let copied_ms = started.elapsed().as_millis();
         let (saved, saved_ms) = save.join().unwrap_or_else(|_| (Err("saving stopped unexpectedly".into()), copied_ms));
         (copied, copied_ms, saved, saved_ms)
@@ -92,15 +96,22 @@ pub fn deliver(
             .ok(),
         _ => None,
     };
+    if let (Some(id), Some(lib), Some(p)) = (lib_id, &lib, &pointer)
+        && let Err(e) = p.keep(app, lib, id, &finished)
+    {
+        log::error!("the pointer could not be added to the capture: {e}");
+    }
     let id = lib_id.map(|i| i as u64).unwrap_or_else(|| state.next_id());
     state.remember(Last {
         id,
-        image: img.clone(),
+        // Outside the library there are no edits to keep the pointer in: it's part of the picture.
+        image: if lib_id.is_some() { img.clone() } else { finished },
         path: saved.as_ref().ok().cloned(),
         rect,
         app_name: from.app.clone(),
         scale: display.scale,
         taken,
+        pointer: pointer.filter(|_| lib_id.is_some()),
     });
 
     let problem = problem_with(&copied, &saved);

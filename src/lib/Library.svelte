@@ -1211,7 +1211,7 @@
     color: light-dark(#b25000, #ff9f0a);
   }
   .library {
-    --nav: 252px; /* the sidebar's room */
+    --nav: 221px; /* the sidebar's room */
     position: fixed;
     inset: 0;
     z-index: 5;
@@ -1379,7 +1379,7 @@
     background: light-dark(rgb(250, 250, 252), rgb(44, 44, 47));
   }
   nav {
-    width: 231px; /* its edge meets the divider in the top bar (BarStart.svelte) */
+    width: 200px;
     flex-shrink: 0;
     padding: 12px 10px;
     margin: 16px 0 20px 20px; /* a floating panel like the editor's, at the window's 20 px margin */

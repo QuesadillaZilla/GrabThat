@@ -16,7 +16,6 @@
   {:else}
     <BarButton {bare} label="Editor" d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z" act={() => (ws.view = "editor")} tip="Back to the editor" />
   {/if}
-  <span class={["vsep", { edge: here === "library" }]} aria-hidden="true"></span>
 </div>
 
 <style>
@@ -27,25 +26,5 @@
     gap: 1px;
     flex: 1 1 0;
     min-width: max-content;
-  }
-  .vsep {
-    flex: none;
-    width: 1px;
-    height: 28px;
-    margin: 0 6px;
-    background: light-dark(rgba(0, 0, 0, 0.084), rgba(255, 255, 255, 0.12));
-  }
-  /* In the library it sits over the sidebar's edge, whatever is to its left (the panel is
-     at the window's 20 px margin). */
-  .edge {
-    position: absolute;
-    left: 271px;
-    margin: 0;
-  }
-  /* Below this the centered search box reaches the line. */
-  @media (max-width: 1060px) {
-    .edge {
-      display: none;
-    }
   }
 </style>

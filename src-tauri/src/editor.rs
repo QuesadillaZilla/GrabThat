@@ -140,6 +140,7 @@ fn find(app: &AppHandle, id: u64) -> Result<Last, String> {
                 app_name: item.app,
                 scale: item.scale,
                 taken: local_time(item.taken),
+                pointer: None,
             };
             capture.keep(l.clone());
             Ok(l)
@@ -618,6 +619,7 @@ fn load_project(app: &AppHandle, path: &Path) -> Result<(), String> {
         taken: chrono::DateTime::parse_from_rfc3339(&manifest.taken)
             .map(|t| t.with_timezone(&chrono::Local))
             .unwrap_or_else(|_| chrono::Local::now()),
+        pointer: None,
     };
     capture.remember(last.clone());
     let state = app.state::<EditorState>();
@@ -706,6 +708,7 @@ mod tests {
             app_name: "Safari".into(),
             scale: 2.0,
             taken: chrono::Local::now(),
+            pointer: None,
         };
         let doc = serde_json::json!({ "anns": [{ "type": "picture", "picture": "p1" }, { "type": "picture", "picture": "gone" }] });
         write_project(&path, &last, doc.clone(), &[("p1".into(), b"pixels".to_vec())]).unwrap();

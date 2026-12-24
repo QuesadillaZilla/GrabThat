@@ -1,7 +1,7 @@
 // @ts-nocheck: node runs this directly; the app's type checker has no node types.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clamp, moved, nudged, selectionRect, windowAt } from "../src/lib/selection.ts";
+import { clamp, fits, moved, nudged, selectionRect, sizedRect, whole, windowAt } from "../src/lib/selection.ts";
 
 const zero = { x: 0, y: 0 };
 
@@ -57,4 +57,28 @@ test("the frontmost window under the pointer is picked; far edges are outside", 
   assert.equal(windowAt(wins, 100, 100)?.id, 1);
   assert.equal(windowAt(wins, 1000, 10), null);
   assert.equal(windowAt([], 1, 1), null);
+});
+
+test("an exact size keeps its size anywhere on the screen", () => {
+  const hd = { w: 1280, h: 720 };
+  // A Retina screen: half as many points, around the pointer.
+  assert.deepEqual(sizedRect(hd, { x: 700, y: 400 }, 2, 2, 1470, 956), { x: 380, y: 220, w: 640, h: 360 });
+  // Pushed against each corner, it stays whole.
+  assert.deepEqual(sizedRect(hd, { x: 0, y: 0 }, 2, 2, 1470, 956), { x: 0, y: 0, w: 640, h: 360 });
+  assert.deepEqual(sizedRect(hd, { x: 1469, y: 955 }, 2, 2, 1470, 956), { x: 830, y: 596, w: 640, h: 360 });
+  // Copies halved to 1x: a point is one pixel of the finished picture.
+  assert.deepEqual(sizedRect(hd, { x: 700, y: 400 }, 1, 2, 1470, 956), { x: 60, y: 40, w: 1280, h: 720 });
+  // Odd sizes and a pointer between pixels: the pixels it covers are exactly the size.
+  for (const x of [333.3, 400.25, 401.5]) {
+    const r = sizedRect({ w: 801, h: 599 }, { x, y: x }, 2, 2, 1470, 956);
+    assert.equal(r.x * 2, Math.round(r.x * 2));
+    assert.deepEqual([Math.round(r.w * 2), Math.round(r.h * 2)], [801, 599]);
+  }
+});
+
+test("typed sizes have to be whole and fit the screen", () => {
+  assert.ok(whole(1) && whole(1280));
+  for (const bad of [0, -5, 1.5, null, undefined, NaN]) assert.ok(!whole(bad));
+  assert.ok(fits({ w: 2940, h: 1912 }, { w: 2940, h: 1912 }));
+  assert.ok(!fits({ w: 100, h: 1913 }, { w: 2940, h: 1912 }));
 });

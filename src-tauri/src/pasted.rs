@@ -134,12 +134,15 @@ fn stamp_size((w, h): (u32, u32)) -> Option<(u32, u32)> {
 pub fn paste(app: &AppHandle) -> Result<Vec<Pasted>, String> {
     from_clipboard(app)?
         .iter()
-        .map(|img| {
-            let id = new_id();
-            std::fs::write(path(app, &id)?, crate::capture::encode_png_fast(img)?).map_err(err)?;
-            Ok(Pasted { id, width: img.width(), height: img.height() })
-        })
+        .map(|img| Ok(Pasted { id: store(app, img)?, width: img.width(), height: img.height() }))
         .collect()
+}
+
+/// Keeps an image for a document to use. Returns its id.
+pub fn store(app: &AppHandle, img: &RgbaImage) -> Result<String, String> {
+    let id = new_id();
+    std::fs::write(path(app, &id)?, crate::capture::encode_png_fast(img)?).map_err(err)?;
+    Ok(id)
 }
 
 /// Adds what's on the clipboard to the library as captures of its own.

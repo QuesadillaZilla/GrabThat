@@ -221,7 +221,7 @@ pub fn capture_window(window_id: u32, shadow: bool) -> Result<RgbaImage, String>
     if shadow {
         // The content size covers the window only, so the shadow gets squeezed in by
         // shrinking the window. Measure how much, and shoot again big enough for both.
-        if let Some((ow, oh)) = opaque_size(&img) {
+        if let Some((_, _, ow, oh)) = opaque_box(&img) {
             let (kx, ky) = (w / ow as f64, h / oh as f64);
             // A shadow only adds a margin. Much more than that means the window is mostly
             // see-through (a HUD, a translucent terminal), so the opaque box says nothing about
@@ -238,9 +238,9 @@ pub fn capture_window(window_id: u32, shadow: bool) -> Result<RgbaImage, String>
     Ok(img)
 }
 
-/// Width and height of the box around the fully opaque pixels (the window without its
+/// The box (x, y, width, height) around the fully opaque pixels (the window without its
 /// shadow), or None if there are none.
-fn opaque_size(img: &RgbaImage) -> Option<(u32, u32)> {
+pub fn opaque_box(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for (x, y, p) in img.enumerate_pixels() {
         if p[3] == 255 {
@@ -250,7 +250,7 @@ fn opaque_size(img: &RgbaImage) -> Option<(u32, u32)> {
             y1 = y1.max(y);
         }
     }
-    (x0 <= x1).then(|| (x1 - x0 + 1, y1 - y0 + 1))
+    (x0 <= x1).then(|| (x0, y0, x1 - x0 + 1, y1 - y0 + 1))
 }
 
 /// Copies an 8-bit CGImage into a tightly packed RGBA buffer. With `keep_alpha` the
@@ -316,7 +316,7 @@ mod tests {
         for shadow in [true, false] {
             let img = super::capture_window(front.id, shadow).unwrap();
             let clear = img.pixels().filter(|p| p[3] == 0).count();
-            let (ow, oh) = super::opaque_size(&img).unwrap();
+            let (_, _, ow, oh) = super::opaque_box(&img).unwrap();
             println!(
                 "shadow={shadow}: {}x{} px, window itself {ow}x{oh} px, for a {}x{} pt window, {clear} clear pixels",
                 img.width(), img.height(), front.w, front.h

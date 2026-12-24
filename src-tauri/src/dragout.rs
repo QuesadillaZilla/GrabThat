@@ -60,7 +60,7 @@ pub fn prepare_edited(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &s
 /// The newest capture: the one on the corner card.
 pub fn prepare_last(app: &AppHandle, state: &CaptureState) -> Result<String, String> {
     let last = state.last.lock().unwrap().clone().ok_or("no capture yet")?;
-    prepare_capture(app, &last.image, last.scale, &last.app_name, last.taken)
+    prepare_capture(app, &last.finished(), last.scale, &last.app_name, last.taken)
 }
 
 /// A capture as it was taken.

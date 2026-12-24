@@ -36,7 +36,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.2.0). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.2.1). It runs on macOS today, and you can [download an early release](#install).
 
 ## Features
 
@@ -48,9 +48,11 @@ It lives in your menu bar, works offline, and needs no account.
 | **Window** | Click a window to capture it cleanly, with or without its shadow, on a transparent background, even if something is in front of it |
 | **Full screen** | The whole display at once |
 | **Scrolling** | Scroll a long page or list, or let GrabThat scroll for you, and get one tall picture |
-| **Timed** | A countdown first, so you can open a menu or set the scene |
+| **Timed** | A countdown first, from 1 to 60 seconds, so you can open a menu or set the scene |
 | **Grab Text** | Drag over text in an image, a video or an app, and copy it as real text |
 | **Repeat** | Capture the same area as last time |
+
+While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd>D</kbd> for a delay, or <kbd>P</kbd> to include the mouse pointer, which you can move or delete afterwards in the editor.
 
 After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work.
 

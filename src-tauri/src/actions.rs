@@ -19,6 +19,11 @@ pub fn timed(app: &AppHandle, secs: u32, what: capture::Timed) {
     });
 }
 
+/// Opens the overlay with its delay choices showing.
+pub fn timed_choice(app: &AppHandle) {
+    run_capture(app, capture::start_timed_choice);
+}
+
 /// Runs a capture action off the main thread and reports failures to the user.
 fn run_capture(app: &AppHandle, f: fn(&AppHandle) -> Result<(), String>) {
     let app = app.clone();

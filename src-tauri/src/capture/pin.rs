@@ -7,12 +7,8 @@ use crate::util::err;
 
 /// "Pin": floats the last capture on screen exactly where it was taken.
 pub fn pin_last(app: &AppHandle) -> Result<(), String> {
-    let (img, rect) = {
-        let state = app.state::<CaptureState>();
-        let guard = state.last.lock().unwrap();
-        let last = guard.as_ref().ok_or("no capture yet")?;
-        (last.image.clone(), last.rect)
-    };
+    let last = app.state::<CaptureState>().last.lock().unwrap().clone().ok_or("no capture yet")?;
+    let (img, rect) = (last.finished(), last.rect);
     let state = app.state::<CaptureState>();
     let label = {
         let mut n = state.pin_seq.lock().unwrap();

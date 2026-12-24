@@ -5,11 +5,15 @@
   // Window: hover highlights the window under the pointer, click captures it; a drag still
   // selects a region. Screen: click anywhere for the whole display. Text: Grab Text.
   // Scroll: pick the area (or click a window) that scrolling capture films (PRD IC-10).
+  // Size (Z): a box of an exact size follows the pointer, and a click captures it (PRD IC-12).
+  // Delay (D) counts down before the capture, Pointer (P) shows the mouse pointer in it.
   // R / W / S / T / L switch modes. Esc or right-click cancels.
   import { invoke } from "@tauri-apps/api/core";
   import { onMount, tick } from "svelte";
   import { onEvent } from "./events";
-  import { moved, nudged, selectionRect, windowAt, type Win } from "./selection";
+  import { pngUrl } from "./blobUrl";
+  import CaptureOptions from "./CaptureOptions.svelte";
+  import { moved, nudged, selectionRect, sizedRect, windowAt, type Rect, type Size, type Win } from "./selection";
 
   const LOUPE = 128; // loupe size in CSS px
   const ZOOM = 8; // magnification
@@ -25,10 +29,31 @@
     { id: "text", label: "Text", key: "T" },
     { id: "scroll", label: "Scrolling", key: "L" },
   ];
+  type Start = {
+    mode: Mode;
+    delay: number | null;
+    chooseDelay: boolean;
+    /** Where the pointer was: x, y, width and height in points. */
+    pointer: [number, number, number, number] | null;
+    showPointer: boolean;
+    oneX: boolean;
+    lastSize: [number, number] | null;
+    lastDelay: number | null;
+  };
   // "text" for Grab Text (⌃⇧4): the selection's text is copied instead of the image.
   let mode = $state<Mode>("image");
   // Timed capture: seconds to count down after the selection, before the live capture.
   let delay = $state<number | null>(null);
+  /** An exact size for the region, in pixels of the finished picture. */
+  let size = $state<Size | null>(null);
+  /** The mouse pointer shows in captures, and its picture as it was when the screen froze. */
+  let showPointer = $state(false);
+  let pointer = $state<(Rect & { src: string }) | null>(null);
+  let last = $state<{ size: Size | null; delay: number | null }>({ size: null, delay: null });
+  /** Copies and exports are halved to 1x. */
+  let oneX = $state(false);
+  let menu = $state<"size" | "delay" | null>(null);
+  let options = $state<CaptureOptions>();
   // Windows on this display, front to back (window mode).
   let windows = $state<Win[]>([]);
   let mouse = $state({ x: -1, y: -1 });
@@ -42,12 +67,19 @@
 
   const sel = $derived(anchor ? selectionRect(anchor, mouse, nudge, shiftHeld, window.innerWidth, window.innerHeight) : null);
 
+  /** Pixels of the finished picture in a point of the screen. */
+  const perPoint = $derived(oneX ? 1 : scale);
+  /** The box of an exact size, around the pointer. */
+  const box = $derived(size && mode === "image" ? sizedRect(size, mouse, perPoint, scale, window.innerWidth, window.innerHeight) : null);
+  /** Captures of a region, window or screen take a delay and the pointer. */
+  const timable = $derived(mode !== "text" && mode !== "scroll");
+
   // Modes where a click picks a window.
   const picks = $derived(mode === "window" || mode === "scroll");
   // The frontmost window under the pointer, in those modes before a drag starts.
   const hovered = $derived(picks && !(sel && sel.w > 2 && sel.h > 2) ? windowAt(windows, mouse.x, mouse.y) : null);
   // The magnifier helps with exact regions; window and screen modes don't need it until a drag.
-  const showLoupe = $derived(mode === "image" || mode === "text" || (picks && dragging && !!sel && sel.w > 2));
+  const showLoupe = $derived((mode === "image" && !size) || mode === "text" || (picks && dragging && !!sel && sel.w > 2));
 
   function reset() {
     anchor = null;
@@ -63,12 +95,21 @@
       load's answers do, and those mustn't land on the new picture. */
   let loads = 0;
 
-  async function load() {
+  async function load(at: [number, number, number, number] | null) {
     const mine = ++loads;
     reset();
     busy = false;
     ready = false;
     windows = [];
+    if (pointer) URL.revokeObjectURL(pointer.src);
+    pointer = null;
+    if (at)
+      invoke<ArrayBuffer>("overlay_pointer").then(
+        (png) => {
+          if (mine === loads) pointer = { x: at[0], y: at[1], w: at[2], h: at[3], src: pngUrl(png) };
+        },
+        (e) => console.error("overlay pointer failed", e),
+      );
     invoke<Win[]>("overlay_windows").then(
       (w) => {
         if (mine === loads) windows = w;
@@ -116,8 +157,17 @@
 
   function onDown(e: MouseEvent) {
     if (e.button !== 0 || busy) return;
+    if (menu) {
+      menu = null; // a click away from the choices only closes them
+      return;
+    }
     if (mode === "screen") {
       finishScreen();
+      return;
+    }
+    if (box) {
+      mouse = { x: e.clientX, y: e.clientY };
+      placing = true;
       return;
     }
     anchor = { x: e.clientX, y: e.clientY };
@@ -126,6 +176,9 @@
     shiftHeld = e.shiftKey;
     dragging = true;
   }
+
+  /** The mouse is down on a box of an exact size; letting go captures it. */
+  let placing = false;
 
   function onMove(e: MouseEvent) {
     if (dragging && spaceHeld && anchor) {
@@ -137,6 +190,11 @@
   }
 
   async function onUp(e: MouseEvent) {
+    if (e.button === 0 && placing) {
+      placing = false;
+      await finishBox();
+      return;
+    }
     if (e.button !== 0 || !dragging || !sel || busy) return;
     dragging = false;
     const s = sel;
@@ -146,21 +204,27 @@
       anchor = null;
       if (w) {
         if (mode === "scroll") await send("finish_region", { x: w.x, y: w.y, width: w.w, height: w.h, mode });
-        else await send("finish_window", { id: w.id });
+        else await send("finish_window", { id: w.id, delay });
       }
       return;
     }
-    await send("finish_region", { x: s.x, y: s.y, width: s.w, height: s.h, mode: mode === "text" || mode === "scroll" ? mode : "image" });
+    await send("finish_region", { x: s.x, y: s.y, width: s.w, height: s.h, mode: mode === "text" || mode === "scroll" ? mode : "image", delay: timable ? delay : null });
+  }
+
+  async function finishBox() {
+    if (busy || !box) return;
+    await send("finish_region", { x: box.x, y: box.y, width: box.w, height: box.h, mode, delay });
   }
 
   async function finishScreen() {
     if (busy) return;
-    await send("finish_screen");
+    await send("finish_screen", { delay });
   }
 
   function setMode(m: Mode) {
     if (dragging) return;
     mode = m;
+    menu = null;
   }
 
   async function cancel() {
@@ -171,9 +235,22 @@
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();
-      if (!e.repeat) cancel();
+      if (menu) menu = null;
+      else if (!e.repeat) cancel();
       return;
     }
+    const typing = e.target instanceof HTMLInputElement;
+    if (!dragging && !e.metaKey && !e.ctrlKey && !e.repeat) {
+      const key = e.key.toUpperCase();
+      if (key === "Z" || key === "D" || key === "P") {
+        e.preventDefault();
+        if (key === "P") options?.togglePointer();
+        else options?.toggle(key === "Z" ? "size" : "delay");
+        return;
+      }
+    }
+    // While choosing, the other keys are for the choices: digits, Tab, Return, the arrows.
+    if (menu && (typing || !/^[a-z]$/i.test(e.key))) return;
     shiftHeld = e.shiftKey;
     if (e.key === " ") {
       e.preventDefault();
@@ -186,9 +263,9 @@
       setMode(m.id);
       return;
     }
-    if (e.key === "Enter" && mode === "screen") {
+    if (e.key === "Enter" && (mode === "screen" || box)) {
       e.preventDefault();
-      if (!e.repeat) finishScreen();
+      if (!e.repeat) mode === "screen" ? finishScreen() : finishBox();
       return;
     }
     const step: Record<string, [number, number]> = {
@@ -206,7 +283,10 @@
         anchor = n.anchor;
         nudge = n.nudge;
       } else {
-        mouse = { x: mouse.x + d[0], y: mouse.y + d[1] };
+        // An exact size moves by a pixel of the screen, starting from where its box really is.
+        const from = box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : mouse;
+        const by = box ? 1 / scale : 1;
+        mouse = { x: from.x + d[0] * by, y: from.y + d[1] * by };
       }
     }
   }
@@ -256,14 +336,20 @@
   });
 
   onMount(() => {
-    const un = onEvent<{ mode: Mode; delay: number | null } | null>("overlay:frozen", (p) => {
+    const un = onEvent<Start | null>("overlay:frozen", (p) => {
       mode = p?.mode ?? "image";
       delay = p?.delay ?? null;
-      load();
+      size = null;
+      showPointer = p?.showPointer ?? false;
+      oneX = p?.oneX ?? false;
+      last = { size: p?.lastSize ? { w: p.lastSize[0], h: p.lastSize[1] } : null, delay: p?.lastDelay ?? null };
+      menu = p?.chooseDelay ? "delay" : null;
+      load(p?.pointer ?? null);
     });
     // The overlay waits hidden between captures: don't hold a full-screen picture meanwhile.
     const unHidden = onEvent("overlay:hidden", () => {
       ready = false;
+      menu = null;
       if (frozen) frozen.width = frozen.height = 0;
     });
     window.addEventListener("keydown", onKeyDown);
@@ -291,7 +377,14 @@
   <canvas bind:this={frozen} class={["frozen", { hidden: !ready }]}></canvas>
 
   {#if ready}
-    {#if mode === "screen"}
+    {#if pointer && showPointer && timable}
+      <img class="pointer" src={pointer.src} alt="" style="left:{pointer.x}px;top:{pointer.y}px;width:{pointer.w}px;height:{pointer.h}px" />
+    {/if}
+    {#if box && size}
+      <div class="sel" style="left:{box.x}px;top:{box.y}px;width:{box.w}px;height:{box.h}px">
+        <span class="size-label">{size.w} × {size.h}</span>
+      </div>
+    {:else if mode === "screen"}
       <div class="screen-pick"></div>
     {:else if sel && sel.w > 0 && sel.h > 0}
       <div class={["sel", { text: mode === "text" }]} style="left:{sel.x}px;top:{sel.y}px;width:{sel.w}px;height:{sel.h}px"></div>
@@ -319,12 +412,23 @@
           {m.label}<kbd>{m.key}</kbd>
         </button>
       {/each}
+      <CaptureOptions
+        bind:this={options}
+        sizable={mode === "image"}
+        {timable}
+        max={{ w: Math.floor(window.innerWidth * perPoint), h: Math.floor(window.innerHeight * perPoint) }}
+        {last}
+        bind:size
+        bind:delay
+        bind:pointer={showPointer}
+        bind:open={menu}
+      />
     </div>
 
-    <div class="hint">
-      {#if delay && mode !== "text" && mode !== "scroll"}<span class="timer">Captures {delay} s after you choose</span>{/if}
+    <div class={["hint", { away: menu }]}>
+      {#if delay && timable}<span class="timer">Captures {delay} s after you choose</span>{/if}
       {#if dragging}
-        {mode === "scroll" ? "Release to start, then scroll" : delay && mode !== "text" ? "Release to start the countdown" : `Release to copy ${mode === "text" ? "the text" : ""}`} · hold Space to move · ⇧ square · arrows nudge · esc cancel
+        {mode === "scroll" ? "Release to start, then scroll" : delay && timable ? "Release to start the countdown" : `Release to copy ${mode === "text" ? "the text" : ""}`} · hold Space to move · ⇧ square · arrows nudge · esc cancel
       {:else if mode === "text"}
         Drag over the text to copy · esc cancel
       {:else if mode === "window"}
@@ -333,6 +437,8 @@
         Click a window or drag over the part that scrolls · start at the top · esc cancel
       {:else if mode === "screen"}
         Click anywhere to capture this screen · esc cancel
+      {:else if box}
+        Click to capture this size · arrows nudge · esc cancel
       {:else}
         Drag to select · esc cancel
       {/if}
@@ -435,6 +541,30 @@
     transform: translateX(-50%);
     padding: 8px 14px;
     color: var(--text-3);
+  }
+  .pointer {
+    position: absolute;
+    pointer-events: none;
+  }
+  .size-label {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    padding: 5px 10px;
+    font:
+      600 12px/1.2 -apple-system,
+      BlinkMacSystemFont,
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+    background: rgba(20, 20, 22, 0.85);
+    border-radius: 8px;
+    white-space: nowrap;
+  }
+  /* The choices drop down where the hint is. */
+  .hint.away {
+    visibility: hidden;
   }
   .sel.text {
     outline-color: var(--azure);

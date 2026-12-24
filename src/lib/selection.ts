@@ -48,3 +48,35 @@ export function moved(anchor: Point, from: Point, to: Point): Point {
 export function windowAt(windows: Win[], x: number, y: number): Win | null {
   return windows.find((w) => x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) ?? null;
 }
+
+// ---- Exact sizes and delays --------------------------------------------------------------------
+
+/** In pixels of the finished picture. */
+export type Size = { w: number; h: number };
+
+/** Sizes people are asked for: video, social posts and link previews. */
+export const SIZES: (Size & { name: string })[] = [
+  { w: 1280, h: 720, name: "HD video" },
+  { w: 1920, h: 1080, name: "Full HD video" },
+  { w: 1080, h: 1080, name: "Square post" },
+  { w: 1200, h: 630, name: "Link preview" },
+];
+
+/** The longest delay, in seconds; timed.rs keeps to the same. */
+export const MAX_DELAY = 60;
+
+/** A typed number that can be used: whole, and at least 1. */
+export const whole = (n: number | null | undefined) => Number.isInteger(n) && n! >= 1;
+export const fits = (s: Size, max: Size) => s.w <= max.w && s.h <= max.h;
+
+/**
+ * A box of an exact size around the pointer, kept on the screen. `perPoint` is how many of the
+ * finished picture's pixels a point makes, and `scale` how many the screen has: the corner sits
+ * on a whole screen pixel, so rounding can't change the size.
+ */
+export function sizedRect(size: Size, at: Point, perPoint: number, scale: number, width: number, height: number): Rect {
+  const w = size.w / perPoint;
+  const h = size.h / perPoint;
+  const snap = (v: number) => Math.round(v * scale) / scale;
+  return { x: snap(clamp(at.x - w / 2, 0, Math.max(0, width - w))), y: snap(clamp(at.y - h / 2, 0, Math.max(0, height - h))), w, h };
+}

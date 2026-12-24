@@ -21,6 +21,12 @@ pub async fn get_frozen(app: AppHandle) -> Result<Response, String> {
     Ok(Response::new(raw))
 }
 
+/// The picture of the pointer as it was when the display was frozen, as a PNG.
+#[tauri::command]
+pub fn overlay_pointer(app: AppHandle) -> Result<Response, String> {
+    capture::overlay_pointer(&app).map(Response::new)
+}
+
 /// Called by the overlay once the frozen image is drawn, so it never flashes a stale frame.
 #[tauri::command]
 pub fn overlay_ready(app: AppHandle, state: State<'_, CaptureState>) -> Result<(), String> {
@@ -34,18 +40,18 @@ pub fn overlay_ready(app: AppHandle, state: State<'_, CaptureState>) -> Result<(
 }
 
 #[tauri::command]
-pub fn finish_region(app: AppHandle, x: f64, y: f64, width: f64, height: f64, mode: Option<capture::Mode>) -> Result<(), String> {
-    capture::finish_region(&app, x, y, width, height, mode)
+pub fn finish_region(app: AppHandle, x: f64, y: f64, width: f64, height: f64, mode: Option<capture::Mode>, delay: Option<u32>) -> Result<(), String> {
+    capture::finish_region(&app, x, y, width, height, mode, delay)
 }
 
 #[tauri::command]
-pub fn finish_window(app: AppHandle, id: u32) -> Result<(), String> {
-    capture::finish_window(&app, id)
+pub fn finish_window(app: AppHandle, id: u32, delay: Option<u32>) -> Result<(), String> {
+    capture::finish_window(&app, id, delay)
 }
 
 #[tauri::command]
-pub fn finish_screen(app: AppHandle) -> Result<(), String> {
-    capture::finish_screen(&app)
+pub fn finish_screen(app: AppHandle, delay: Option<u32>) -> Result<(), String> {
+    capture::finish_screen(&app, delay)
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 [package]
 name = "grabthat"
-version = "0.2.0"
+version = "0.2.1"
 description = "Screen capture and annotation"
 authors = ["QuesadillaZilla"]
 license = "GPL-3.0-only"
@@ -54,7 +54,7 @@ strip = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSGeometry", "NSArray", "NSError", "NSString", "NSDictionary", "NSValue", "NSRange", "NSURL", "NSData"] }
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSResponder", "NSEvent", "NSGraphics", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSSharingService", "NSView", "objc2-core-graphics", "libc"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSWindow", "NSResponder", "NSEvent", "NSGraphics", "NSRunningApplication", "NSWorkspace", "NSCursor", "NSPasteboard", "NSPasteboardItem", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSSharingService", "NSView", "objc2-core-graphics", "libc"] }
 objc2-core-graphics = { version = "0.3", features = ["CGImage", "CGDataProvider", "CGDirectDisplay", "CGColorSpace", "CGWindow", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
 objc2-application-services = { version = "0.3", features = ["HIServices", "AXUIElement", "AXValue", "AXError", "libc"] }
 objc2-core-foundation = { version = "0.3", features = ["CFArray", "CFDictionary", "CFString", "CFURL", "CFNumber", "CFCGTypes"] }

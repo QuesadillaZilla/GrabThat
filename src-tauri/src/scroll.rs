@@ -116,7 +116,7 @@ pub fn run(app: &AppHandle, display: Display, rect: (f64, f64, f64, f64), from: 
     let (w, h) = (iw * k, ih * k);
     let x = (rect.0 + (rect.2 - w) / 2.0).clamp(display.x, (display.x + display.w - w).max(display.x));
     let y = rect.1.min(display.y + display.h - h).max(display.y);
-    capture::deliver(app, img, Instant::now(), "scroll", display, (x, y, w, h), from)
+    capture::deliver(app, img, Instant::now(), "scroll", display, (x, y, w, h), from, None)
 }
 
 fn film(

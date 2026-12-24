@@ -64,6 +64,8 @@
   let after = $state<AfterCapture>("card");
   let atLogin = $state(false);
   let shadow = $state(true);
+  /** Captures show the mouse pointer. The capture screen switches it too. */
+  let pointer = $state(false);
   /** Captures of a browser keep the site's name. */
   let websites = $state(false);
   /** Accessibility, which reading it needs, is allowed. */
@@ -130,6 +132,16 @@
     const on = input.checked;
     if (await attempt("shadow", () => invoke("settings_window_shadow", { on }))) shadow = on;
     input.checked = shadow;
+  }
+
+  async function checkPointer() {
+    await attempt("pointer", async () => (pointer = (await invoke<{ showPointer: boolean }>("settings_get")).showPointer));
+  }
+
+  async function togglePointer(input: HTMLInputElement) {
+    const on = input.checked;
+    if (await attempt("pointer", () => invoke("settings_pointer", { on }))) pointer = on;
+    input.checked = pointer;
   }
 
   async function checkWebsites() {
@@ -355,6 +367,7 @@
     getVersion().then((v) => (version = v), () => {});
     watchUpdates();
     checkWebsites();
+    checkPointer();
     invoke<boolean>("login_get").then(
       (on) => (atLogin = on),
       (e) => (errors.login = String(e)),
@@ -389,6 +402,7 @@
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", checkPermission);
     window.addEventListener("focus", checkWebsites);
+    window.addEventListener("focus", checkPointer);
     return () => {
       unPage();
       unTips();
@@ -402,6 +416,7 @@
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", checkPermission);
       window.removeEventListener("focus", checkWebsites);
+      window.removeEventListener("focus", checkPointer);
     };
   });
 </script>
@@ -618,6 +633,14 @@
                   {@render problem("shadow")}
                 </div>
                 <input class="switch" type="checkbox" role="switch" checked={shadow} onchange={(e) => toggleShadow(e.currentTarget)} />
+              </label>
+              <label class="row">
+                <div class="label">
+                  <span>Mouse pointer</span>
+                  <p class="note">Region, window and screen captures include the pointer. You can move or delete it in the editor. P switches it while you capture.</p>
+                  {@render problem("pointer")}
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={pointer} onchange={(e) => togglePointer(e.currentTarget)} />
               </label>
               <label class="row">
                 <div class="label">

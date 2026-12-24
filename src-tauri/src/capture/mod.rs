@@ -7,11 +7,13 @@
 //! - `timed`: timed captures' countdown and frame
 //! - `deliver`: clipboard, library file and the capture:done event for every capture
 //! - `card`: the after-capture card and its actions
+//! - `pointer`: the mouse pointer, kept apart from the picture
 //! - `pin`: captures pinned on screen
 
 mod card;
 mod deliver;
 mod pin;
+mod pointer;
 mod region;
 mod screen;
 mod source;
@@ -20,6 +22,7 @@ mod timed;
 pub use card::*;
 pub use deliver::*;
 pub use pin::*;
+pub use pointer::{Placed, Pointer};
 pub use region::*;
 pub use screen::*;
 pub use source::*;
@@ -90,9 +93,9 @@ pub struct Frozen {
     pub app_name: String,
     pub app_pid: Option<i32>,
     pub started: Instant,
-    /// Timed capture (PRD IC-9): after the selection, count down this many seconds, then
-    /// capture the selected area live.
-    pub delay: Option<u32>,
+    /// The pointer as it was then, whether or not it ends up in the capture: the overlay can
+    /// switch it on or off (PRD IC-13).
+    pub pointer: Option<Pointer>,
 }
 
 /// A capture: the latest one drives the card's Edit / Save / Pin, and the session's recent
@@ -109,6 +112,18 @@ pub struct Last {
     /// Image pixels per point on the display it came from (2.0 on Retina).
     pub scale: f64,
     pub taken: chrono::DateTime<chrono::Local>,
+    /// The mouse pointer, if the capture shows it. It isn't in `image`: see `finished`.
+    pub pointer: Option<Placed>,
+}
+
+impl Last {
+    /// The capture as it's shown and given out: with the pointer, if it has one.
+    pub fn finished(&self) -> Arc<RgbaImage> {
+        match &self.pointer {
+            Some(p) => Arc::new(p.drawn_on(&self.image)),
+            None => self.image.clone(),
+        }
+    }
 }
 
 /// A selected region: its display's id and the rectangle (x, y, w, h) in global points.
@@ -211,6 +226,7 @@ mod loaded_tests {
             app_name: String::new(),
             scale: 2.0,
             taken: chrono::Local::now(),
+            pointer: None,
         }
     }
 

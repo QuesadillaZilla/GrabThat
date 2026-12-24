@@ -85,14 +85,8 @@ pub fn hide_card(app: &AppHandle) {
 
 /// A small PNG of the last capture for the card's preview.
 pub fn last_thumbnail(app: &AppHandle) -> Result<Vec<u8>, String> {
-    let img = app
-        .state::<CaptureState>()
-        .last
-        .lock()
-        .unwrap()
-        .as_ref()
-        .map(|l| l.image.clone())
-        .ok_or("no capture yet")?;
+    let last = app.state::<CaptureState>().last.lock().unwrap().clone().ok_or("no capture yet")?;
+    let img = last.finished();
     // 2× the card's 112×66 preview box, keeping aspect ratio.
     let (tw, th) = fit(img.width(), img.height(), 224, 132);
     let thumb = image::imageops::thumbnail(img.as_ref(), tw, th);
@@ -102,5 +96,5 @@ pub fn last_thumbnail(app: &AppHandle) -> Result<Vec<u8>, String> {
 /// "Save": asks where, then writes a PNG there.
 pub fn save_last_as(app: &AppHandle) -> Result<Option<String>, String> {
     let last = app.state::<CaptureState>().last.lock().unwrap().clone().ok_or("no capture yet")?;
-    crate::settings::save_dialog(app, "Save Capture", &last.image, last.scale, &last.app_name, last.taken)
+    crate::settings::save_dialog(app, "Save Capture", &last.finished(), last.scale, &last.app_name, last.taken)
 }

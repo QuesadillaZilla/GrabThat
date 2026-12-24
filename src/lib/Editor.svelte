@@ -275,7 +275,6 @@
     />
 
     <div class="right" data-tauri-drag-region>
-      <span class="vsep" aria-hidden="true"></span>
       {#if density < 4}
         {#each undoing as b (b.label)}<BarButton bare={iconsOnly} {...b} />{/each}
       {/if}
@@ -505,13 +504,6 @@
     flex: 1 1 0;
     min-width: max-content;
     justify-content: flex-end;
-  }
-  .vsep {
-    flex: none;
-    width: 1px;
-    height: 28px;
-    margin: 0 6px;
-    background: light-dark(rgba(0, 0, 0, 0.084), rgba(255, 255, 255, 0.12));
   }
 
   /* ---- Canvas ---- */

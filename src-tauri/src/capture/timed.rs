@@ -9,6 +9,9 @@ use crate::util::err;
 /// How far the frame sits outside the area, so its border doesn't cover the edge pixels.
 const FRAME_PAD: f64 = 4.0;
 
+/// The longest delay, in seconds. The overlay offers no more than this either.
+pub(super) const MAX_DELAY: u32 = 60;
+
 /// What a timed capture does when the countdown ends (PRD IC-9).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,10 +34,10 @@ struct Tick {
 /// down, then captures.
 pub fn start_timed(app: &AppHandle, secs: u32, what: Timed) -> Result<(), String> {
     ensure_permission()?;
-    let secs = secs.clamp(1, 60);
+    let secs = secs.clamp(1, MAX_DELAY);
     match what {
-        Timed::Region => start_region_with(app, Mode::Image, Some(secs)),
-        Timed::Window => start_region_with(app, Mode::Window, Some(secs)),
+        Timed::Region => start_region_with(app, Mode::Image, Some(secs), false),
+        Timed::Window => start_region_with(app, Mode::Window, Some(secs), false),
         Timed::Screen => {
             let (display, _) = display_under_cursor()?;
             let rect = (display.x, display.y, display.w, display.h);
@@ -45,6 +48,11 @@ pub fn start_timed(app: &AppHandle, secs: u32, what: Timed) -> Result<(), String
             }
         }
     }
+}
+
+/// Timed capture with any delay: the overlay opens with its delay choices showing.
+pub fn start_timed_choice(app: &AppHandle) -> Result<(), String> {
+    start_region_with(app, Mode::Image, None, true)
 }
 
 /// Shows the click-through frame around an area (global points).
@@ -129,4 +137,5 @@ pub fn cancel_timed(app: &AppHandle) {
             let _ = w.hide();
         }
     }
+    bring_back(app);
 }

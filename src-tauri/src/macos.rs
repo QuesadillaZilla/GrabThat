@@ -31,6 +31,37 @@ pub fn cursor_location_top_left(primary_height: f64) -> (f64, f64) {
     (p.x, primary_height - p.y)
 }
 
+/// A pointer: its picture, the spot it points at (global top-left-origin points), that spot
+/// within the picture, and the picture's size, both in points.
+type PointerNow = (image::RgbaImage, (f64, f64), (f64, f64), (f64, f64));
+
+/// The pointer showing right now, whichever app set it, drawn big enough to stay sharp when
+/// it's made larger.
+pub fn pointer() -> Option<PointerNow> {
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSCursor};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    const DETAIL: f64 = 4.0;
+
+    objc2::rc::autoreleasepool(|_| {
+        // Apple would rather ScreenCaptureKit drew it into the screenshot, but then it couldn't
+        // be moved or deleted afterwards. If a future macOS says None, it's left out.
+        #[allow(deprecated)]
+        let cursor = NSCursor::currentSystemCursor()?;
+        let event = objc2_core_graphics::CGEvent::new(None)?;
+        let at = objc2_core_graphics::CGEvent::location(Some(&event));
+        let (spot, picture) = (cursor.hotSpot(), cursor.image());
+        let size = picture.size();
+        let mut big = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(size.width * DETAIL, size.height * DETAIL));
+        // SAFETY: the rectangle outlives the call, and there are no hints.
+        let cg = unsafe { picture.CGImageForProposedRect_context_hints(&mut big, None, None) }?;
+        let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &cg);
+        // SAFETY: no properties are given.
+        let png = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
+        let image = image::load_from_memory_with_format(&png.to_vec(), image::ImageFormat::Png).ok()?.to_rgba8();
+        Some((image, (at.x, at.y), (spot.x, spot.y), (size.width, size.height)))
+    })
+}
+
 /// Lifts the capture overlay above the menu bar and Dock, and lets it appear on every
 /// Space, including over full-screen apps. Must run on the main thread.
 pub fn make_overlay_window(ns_window: *mut std::ffi::c_void) {

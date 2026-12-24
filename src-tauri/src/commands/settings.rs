@@ -42,6 +42,21 @@ pub fn settings_window_shadow(state: State<'_, settings::SettingsState>, on: boo
     state.update(|d| d.window_shadow_off = !on)
 }
 
+/// Whether captures show the mouse pointer (PRD IC-13). Also switched from the overlay.
+#[tauri::command]
+pub fn settings_pointer(state: State<'_, settings::SettingsState>, on: bool) -> Result<(), String> {
+    state.update(|d| d.show_pointer = on)
+}
+
+/// Remembers the exact size or delay typed into the overlay, to offer it again.
+#[tauri::command]
+pub fn settings_last_used(state: State<'_, settings::SettingsState>, size: Option<(u32, u32)>, delay: Option<u32>) -> Result<(), String> {
+    state.update(|d| {
+        d.last_size = size.or(d.last_size);
+        d.last_delay = delay.or(d.last_delay);
+    })
+}
+
 /// Whether captures keep their web address, and whether macOS lets GrabThat read it.
 #[tauri::command]
 pub fn websites_status(state: State<'_, settings::SettingsState>) -> (bool, bool) {
