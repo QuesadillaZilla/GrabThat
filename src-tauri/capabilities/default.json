@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Normal windows: Settings, About, What's New, the editor and the library. Window buttons (Windows and Linux), dragging by the title area, and the light or dark theme.",
+  "description": "Normal windows: Settings, About, What's New, the editor and the library. Closing (the editor saves first, then destroys its window), window buttons (Windows and Linux), dragging by the title area, and the light or dark theme.",
   "windows": [
     "settings",
     "about",
@@ -13,6 +13,7 @@
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-close",
+    "core:window:allow-destroy",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-set-theme"
