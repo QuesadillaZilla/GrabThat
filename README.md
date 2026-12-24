@@ -29,7 +29,7 @@ GrabThat is a free screenshot tool for people who explain things with pictures: 
 
 The screenshot tools built into a computer are fine for a plain picture. GrabThat covers what comes next:
 
-- **Grab.** Capture an area, a window, the whole screen, or a page longer than your screen. It's on your clipboard as soon as you let go.
+- **Grab.** Capture an area, a window, the whole screen, or a page longer than your screen. It's on your clipboard right away.
 - **Mark it up.** Add arrows, callouts, numbered steps and highlights, and hide what's private. Everything you add stays editable.
 - **Find it later.** Every capture goes into a library you can search by the words in the picture.
 
@@ -54,7 +54,26 @@ It lives in your menu bar, works offline, and needs no account.
 
 While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd>D</kbd> for a delay, or <kbd>P</kbd> to include the mouse pointer, which you can move or delete afterwards in the editor.
 
-Click the menu bar icon for a panel with the capture button, the pointer and delay, and your newest captures, ready to copy, edit, pin or drag out. Right-click it for the full menu.
+**One capture screen.** Press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> and every kind of capture is on one bar, with the pointer, delay and exact size beside it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/capture-dark.png">
+  <img src="docs/images/capture-light.png" alt="The capture screen: a browser window highlighted in blue, and a bar at the bottom with an orange capture button, three settings and five kinds of capture" width="100%">
+</picture>
+
+**Adjust before you capture.** Your selection stays when you let go. Pull its edges, move it or give it an exact size, then press the orange button.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/adjust-dark.png">
+  <img src="docs/images/adjust-light.png" alt="A selection around a chart, with handles on its edges and corners, its size in pixels, and the capture button and settings attached below it" width="100%">
+</picture>
+
+**Your menu bar.** Click the GrabThat icon to choose what to capture, set the pointer and delay, and get to your newest captures, ready to copy, edit, pin or drag out. Right-click it for the full menu.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+  <img src="docs/images/menu-light.png" alt="The menu bar panel: an orange capture button ringed by the kinds of capture, with the newest captures in a pile beside it" width="75%">
+</picture>
 
 After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work.
 
