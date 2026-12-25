@@ -42,8 +42,6 @@ pub const COUNTDOWN_LABEL: &str = "countdown";
 pub const COUNTDOWN_SIZE: f64 = 200.0;
 /// A click-through frame around the chosen area while a timed capture counts down.
 pub const FRAME_LABEL: &str = "frame";
-pub const CARD_W: f64 = 320.0;
-pub const CARD_H: f64 = 156.0;
 
 /// A display, in global top-left-origin points.
 #[derive(Clone, Copy, Debug)]
@@ -143,6 +141,15 @@ pub struct CaptureState {
     pub last_region: Mutex<Option<LastRegion>>,
     /// Bumped to start or cancel a timed capture; a countdown stops when it changes.
     pub timer_gen: Mutex<u64>,
+    /// The capture screen is still up, folding its controls into the countdown: the app to give
+    /// focus back to when it goes. See `timed::end_fold`.
+    pub folding: Mutex<Option<Option<i32>>>,
+    /// How many of the countdown's two windows (it and the frame) have drawn themselves.
+    pub countdown_drawn: std::sync::atomic::AtomicU32,
+    /// The capture that failed, for the card's Try Again.
+    pub again: Mutex<Option<Again>>,
+    /// The captures on the corner card.
+    pub burst: Mutex<Burst>,
     /// The region behind the last Grab Text, for the card's "Copy image instead".
     pub grabbed: Mutex<Option<Arc<RgbaImage>>>,
     /// The scrolling capture in progress, if any.
@@ -209,7 +216,14 @@ pub struct CaptureDone {
     /// Grab Text: the copied text (shortened for the card) and its line count.
     pub text: Option<String>,
     pub lines: usize,
-    /// What went wrong, if anything; kind "error" means there's no capture at all.
+    /// Grab Text: where those lines are in the picture (x, y, w, h), as fractions of its size.
+    pub marks: Vec<[f64; 4]>,
+    /// The capture's id, for the card's buttons; 0 if there's no picture.
+    pub id: u64,
+    /// Its pixels per point.
+    pub scale: f64,
+    /// What went wrong, if anything. There's no capture at all if the kind is "failed" (the card
+    /// offers to try again) or "error" (something else didn't work).
     pub problem: Option<String>,
 }
 

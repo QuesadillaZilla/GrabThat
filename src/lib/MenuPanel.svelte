@@ -1,22 +1,27 @@
 <script lang="ts">
-  // The panel under the menu bar icon (PRD SH-9; its window: src-tauri/src/panel.rs). The capture
-  // button takes the kind of capture its icon shows. The kinds wait on an orbit around it as dots
-  // and open when the pointer comes near; choosing one only changes what the button takes. The
-  // pointer and the delay sit on the orbit's far side, always in view. On the right are the newest captures.
+  // The panel under the menu bar icon (PRD SH-9, SH-10; its window: src-tauri/src/panel.rs; the
+  // numbers: docs/MENU-AND-CARD-SPEC.md). The capture button takes the kind of capture its icon
+  // shows. The kinds are dots on an orbit around it, and open when the pointer rests on them;
+  // choosing one only changes what the button takes. On the right, the newest captures lie in a
+  // pile to scroll through, which ends with a card that opens the Library.
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
+  import { pngUrl } from "./blobUrl";
+  import { Browse } from "./browse.svelte";
   import { dragOut } from "./dragOut";
   import { createEditor, type Ed } from "./editor/ed.svelte";
   import { onEvent } from "./events";
   import Glyph from "./Glyph.svelte";
-  import { DELAYS, nextDelay, pileOrder, waits, type Kind } from "./menuPanel";
-  import { keys } from "./platform";
-  import { shortcutText, watchShortcuts } from "./shortcuts.svelte";
+  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, nextDelay, polar, settingsLine, waits, type Kind } from "./menuPanel";
+  import MoonButton from "./MoonButton.svelte";
+  import { MENU_POSES, poseStyle } from "./pile";
+  import PilePicture from "./PilePicture.svelte";
+  import Slip from "./Slip.svelte";
   import { updates, watchUpdates } from "./updates.svelte";
   import Wordmark from "./Wordmark.svelte";
 
-  type Capture = { id: number; thumb: string; thumb_rev: number; name: string; app: string; title: string; missing: boolean };
+  type Capture = { id: number; thumb: string; thumb_rev: number; name: string; app: string; title: string; missing: boolean; edited: boolean; width: number; height: number; scale: number; /** Grabbed text: the start of it. It has no picture. */ slip: string | null };
 
   // The same icons as the capture screen and the Capture button's menu.
   const KINDS: { id: Kind; label: string; d: string }[] = [
@@ -36,29 +41,38 @@
     library: "M3 3h7.5v7.5H3zM13.5 3H21v7.5h-7.5zM3 13.5h7.5V21H3zM13.5 13.5H21V21h-7.5z",
     power: "M12 3v8M7 6a8 8 0 1 0 10 0",
   };
-  /** The panel's width, as in panel.rs, and how much smaller it's drawn than laid out. */
-  const W = 360;
-  const ZOOM = 0.9;
-  /** How many captures the pile holds; the last one is hidden until one in front goes. */
-  const PILE = 4;
+  /** The panel's width, as in panel.rs. */
+  const W = 420;
+  /** A card in the pile. */
+  const CARD_W = 174;
+  const CARD_H = 108;
+  /** How many captures the pile holds, before the card that opens the Library. */
+  const PILE = 10;
+  /** Resting on the dots for this long opens them, and leaving for this long closes them (ms). */
+  const HOLD = 100;
+  const LINGER = 140;
 
   let kind = $state<Kind>("region");
   let delay = $state(0);
   let pointer = $state(false);
   let captures = $state<Capture[]>([]);
   let total = $state(0);
-  /** The capture brought to the front of the pile, until the panel closes. */
-  let front = $state<number | null>(null);
-  /** A capture taken since the panel was last open: it flies in from the capture button. */
-  let fresh = $state<number | null>(null);
+  /** Large, sharp starts of the very tall and very wide captures, by id. */
+  let starts = $state<Record<number, string>>({});
+  /** The newest capture when the panel was last open: a newer one lands on the pile. */
   let seen: number | null = null;
-  /** The pointer is over the kinds, or over the pile. Kept here rather than as :hover, which
-      stays on when the window goes from under the pointer. */
+  /** The landing: the pile makes room beside itself, then the newest capture drops there and
+      lifts onto it. Until it lands, the pile looks as it did without it. */
+  let landing = $state<"no" | "room" | "land">("no");
+  let landTimers: ReturnType<typeof setTimeout>[] = [];
+  /** The dots are open. Kept here, like the pile's hover, rather than as :hover, which stays on
+      when the window goes from under the pointer. */
   let near = $state(false);
   let overPile = $state(false);
   /** The keyboard is on the orbit. */
   let keyed = $state(false);
   let over = $state<Kind | null>(null);
+  let pileEl = $state<HTMLElement>();
   let copied = $state<number | null>(null);
   let dragging = $state(false);
   let say = $state("");
@@ -71,11 +85,12 @@
 
   const chosen = $derived(KINDS.find((k) => k.id === kind)!);
   const shown = $derived(KINDS.find((k) => k.id === (over ?? kind))!);
-  const pile = $derived(pileOrder(captures, front));
   const update = $derived(updates.release && !updates.skipped ? updates.release.version : null);
-  const settingsText = $derived(
-    waits(shown.id) ? `${pointer ? "Pointer on" : "Pointer off"}, ${delay ? `${delay} s delay` : "no delay"}` : "No pointer or delay here",
-  );
+  const browse = new Browse(() => captures.length);
+  /** The card that opens the Library is in front, or as good as: `at` waits for the pile to stop. */
+  const atEnd = $derived(Math.round(browse.pos) === captures.length);
+  /** The front card's number while the newest hasn't landed: it's still past the front. */
+  const pos = $derived(browse.pos + (landing === "room" ? 1 : 0));
 
   const nameOf = (c: Capture) => c.title || c.app || c.name;
   const moving = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -102,27 +117,65 @@
       ]);
       captures = items.filter((c) => !c.missing).slice(0, PILE);
       total = facets.total;
+      loadStarts();
     } catch (e) {
       console.error("captures not listed", e);
     }
   }
 
+  /** A long page or a toolbar only shows its start, for which the usual small picture is too
+      coarse. Edited ones keep it: the file on disk doesn't have what was hidden. */
+  async function loadStarts() {
+    const odd = captures.filter((c) => !c.edited && c.slip === null && (c.width / c.height < 0.25 || c.width / c.height > 6));
+    for (const id of Object.keys(starts).map(Number))
+      if (!odd.some((c) => c.id === id)) {
+        URL.revokeObjectURL(starts[id]);
+        delete starts[id];
+      }
+    for (const c of odd)
+      if (!starts[c.id])
+        await invoke<ArrayBuffer>("library_start", { id: c.id }).then(
+          (png) => (starts[c.id] = pngUrl(png)),
+          (e) => console.error("no closer picture", e),
+        );
+  }
+
+  /** Whether the dots have introduced themselves; true until the settings say otherwise. */
+  let introduced = true;
   async function loadSettings() {
     try {
-      const s = await invoke<{ menuKind: string | null; menuDelay: number; showPointer: boolean }>("settings_get");
+      const s = await invoke<{ menuKind: string | null; menuDelay: number; showPointer: boolean; menuSeen: boolean }>("settings_get");
       kind = KINDS.find((k) => k.id === s.menuKind)?.id ?? "region";
       delay = DELAYS.includes(s.menuDelay) ? s.menuDelay : 0;
       pointer = s.showPointer;
+      introduced = s.menuSeen;
     } catch (e) {
       console.error("settings not read", e);
     }
   }
 
   function rest() {
-    clearTimeout(leaving);
+    calm();
+    landTimers.forEach(clearTimeout);
+    landing = "no";
     near = overPile = keyed = dragging = false;
-    over = front = copied = fresh = null;
+    over = copied = null;
+    browse.reset();
     say = "";
+  }
+
+  /** The newest capture lands on the pile (docs/MENU-AND-CARD-SPEC.md, "what happens on a grab"). */
+  function land() {
+    if (!moving()) return;
+    landing = "room";
+    landTimers = [setTimeout(() => (landing = "land"), 560), setTimeout(() => (landing = "no"), 1910)];
+  }
+
+  /** The first time ever, the dots open for a moment, to show what they are. */
+  function introduce() {
+    introduced = true;
+    invoke("panel_seen").catch((e) => console.error("not remembered", e));
+    landTimers = [setTimeout(() => (near = true), 700), setTimeout(() => (near = false), 2600)];
   }
 
   /** The panel drops out of the menu bar icon, then its parts settle: the capture button pops,
@@ -133,40 +186,43 @@
     const spring = "cubic-bezier(0.3, 1.5, 0.5, 1)";
     const run = (what: string, frames: Keyframe[], duration: number, delay = 0, easing = spring, step = 0) =>
       panel!.querySelectorAll(what).forEach((el, i) => el.animate(frames, { duration, delay: delay + i * step, easing, fill: "backwards" }));
-    panel.style.transformOrigin = `${from / ZOOM}px 0`;
+    panel.style.transformOrigin = `${from}px 0`;
     panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 130, easing: "ease-out" });
     panel.animate([{ transform: "translateY(-10px) scale(0.86, 0.72)" }, { transform: "none" }], { duration: 340, easing: "cubic-bezier(0.2, 1.25, 0.35, 1)" });
-    run(".shutter", [{ transform: "scale(0.4)" }, { transform: "none" }], 420, 70);
+    run(".shut", [{ transform: "scale(0.4)" }, { transform: "none" }], 420, 70);
     run(".path circle", [{ strokeDasharray: "0 1" }, { strokeDasharray: "1 1" }], 460, 110, "cubic-bezier(0.4, 0, 0.2, 1)");
-    run(".petal", [{ transform: "rotate(var(--turn)) translateX(24px) rotate(calc(-1 * var(--turn))) scale(0)" }, {}], 400, 150, spring, 28);
+    run(".petal", [{ transform: "rotate(var(--turn)) translateX(28px) rotate(calc(-1 * var(--turn))) scale(0)" }, {}], 400, 150, spring, 28);
     run(".moon", [{ transform: "scale(0)" }, {}], 360, 190, spring, 50);
-    run(".z1, .z2", [{ transform: "none" }, {}], 480, 140);
     // As one, so a card behind never shows through the front one.
     run(".pile", [{ transform: "translateX(24px) scale(0.9)", opacity: 0 }, { transform: "none", opacity: 1 }], 380, 70, "cubic-bezier(0.2, 1.1, 0.35, 1)");
-    run(".head, .caption, .foot", [{ transform: "translateY(-5px)", opacity: 0 }, { transform: "none", opacity: 1 }], 240, 70, "ease-out", 45);
+    run(".head, .caption, .rule, .foot", [{ transform: "translateY(-5px)", opacity: 0 }, { transform: "none", opacity: 1 }], 240, 70, "ease-out", 45);
   }
 
   /** `from` is where the menu bar icon's middle is, along the panel's top edge. */
   async function opened(from: number) {
     rest();
+    // Known already, usually; the lists below catch up with anything newer.
+    const settings = loadSettings();
     const isNew = () => {
       const newest = captures[0]?.id ?? null;
-      if (seen !== null && newest !== null && newest > seen) fresh = newest;
+      const fresh = seen !== null && newest !== null && newest > seen;
       if (newest !== null) seen = newest;
+      return fresh;
     };
-    isNew();
+    let fresh = isNew();
+    if (fresh && introduced) land();
     ready = true;
     await tick();
     enter(from);
     // The panel itself, so nothing looks chosen until a key is used.
     panel?.focus();
-    loadSettings();
-    await loadCaptures();
-    isNew();
+    const intro = !introduced;
+    if (intro) introduce();
+    await Promise.all([settings, loadCaptures()]);
+    if (isNew() && !fresh && !intro && ready) land();
   }
 
   onMount(() => {
-    watchShortcuts();
     watchUpdates();
     loadSettings();
     loadCaptures().then(() => (seen ??= captures[0]?.id ?? 0));
@@ -191,20 +247,81 @@
       off.forEach((f) => f());
       clearTimeout(timer);
       clearTimeout(sayTimer);
+      rest();
+      Object.values(starts).forEach((u) => URL.revokeObjectURL(u));
     };
   });
 
+  let holding: ReturnType<typeof setTimeout> | undefined;
   let leaving: ReturnType<typeof setTimeout> | undefined;
-  function arrive() {
+  function calm() {
+    clearTimeout(holding);
     clearTimeout(leaving);
-    near = true;
+    holding = leaving = undefined;
   }
-  /** After a moment, so cutting a corner from one kind to another doesn't close them. */
+  function open(on: boolean) {
+    calm();
+    near = on;
+    if (!on) over = null;
+  }
+  /** Where the pointer is on the dial. */
+  function spot(e: PointerEvent) {
+    const b = shutter!.getBoundingClientRect();
+    return polar(e.clientX - b.left - b.width / 2, e.clientY - b.top - b.height / 2);
+  }
+  /** Passing over the dots does nothing; resting on them opens them. */
+  function track(e: PointerEvent) {
+    if (e.pointerType === "touch") return;
+    const p = spot(e);
+    if (near) {
+      if (inBloom(p)) {
+        clearTimeout(leaving);
+        leaving = undefined;
+      } else depart();
+    } else if (!inBand(p)) {
+      clearTimeout(holding);
+      holding = undefined;
+    } else holding ??= setTimeout(() => open(true), HOLD);
+  }
   function depart() {
-    over = null;
-    clearTimeout(leaving);
-    leaving = setTimeout(() => (near = false), 140);
+    clearTimeout(holding);
+    holding = undefined;
+    if (near) leaving ??= setTimeout(() => open(false), LINGER);
   }
+  /** A press on a closed dot chooses it at once, and opens them. */
+  function press(e: PointerEvent) {
+    const p = spot(e);
+    if (near) return void (inBloom(p) || open(false));
+    const i = dotAt(p);
+    if (i >= 0) choose(KINDS[i].id);
+    if (inBand(p)) open(true);
+  }
+
+  /** Scrolling over the dial steps through the kinds, one for each small push. */
+  let turned = 0;
+  let turnedAt = 0;
+  function turn(e: WheelEvent) {
+    e.preventDefault();
+    const now = performance.now();
+    if (now - turnedAt > 260) turned = 0;
+    if (now - turnedAt < 130 && !turned) return;
+    turned += e.deltaMode === 1 ? e.deltaY * 20 : e.deltaY;
+    if (Math.abs(turned) < 24) return;
+    over = null;
+    step(Math.sign(turned));
+    turned = 0;
+    turnedAt = now;
+  }
+  function step(by: number): number {
+    const i = (KINDS.indexOf(chosen) + by + KINDS.length) % KINDS.length;
+    choose(KINDS[i].id);
+    return i;
+  }
+  const onDial = (el: HTMLElement) => {
+    const o = { passive: false };
+    el.addEventListener("wheel", turn, o);
+    return () => el.removeEventListener("wheel", turn);
+  };
 
   const save = () => invoke("panel_set", { kind, delay }).catch((e) => tell(`Couldn't save that: ${e}`, 4000));
 
@@ -240,11 +357,11 @@
     }
   }
 
-  async function copy(id: number) {
+  async function copy({ id, slip }: Capture) {
     try {
-      await io().copyCapture(id);
+      await (slip !== null ? invoke("library_copy_info", { id, what: "text" }) : io().copyCapture(id));
       copied = id;
-      tell("Copied");
+      tell(slip !== null ? "Text copied" : "Copied");
     } catch (e) {
       tell(`Couldn't copy it: ${e}`, 4000);
     }
@@ -253,7 +370,7 @@
   async function pin(id: number) {
     try {
       await io().pinCapture(id);
-      await invoke("panel_close", { back: false });
+      tell("Pinned on top");
     } catch (e) {
       tell(`Couldn't pin it: ${e}`, 4000);
     }
@@ -271,7 +388,7 @@
       failed: (p) => tell(`Couldn't drag it out: ${p}`, 4000),
       ended: (taken) => {
         dragging = false;
-        if (taken) invoke("panel_close", { back: false });
+        if (taken) invoke("panel_close", { back: true });
       },
     });
   }
@@ -288,17 +405,17 @@
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    // From the kinds, the capture button, or before anything has the keyboard.
     const t = e.target as HTMLElement;
+    // The pile has the arrow keys while the pointer is over it, or once it's been clicked.
+    if (overPile || pileEl?.contains(t)) return void browse.key(e);
+    // From the kinds, the capture button, or before anything has the keyboard.
     const petal = !!petals?.contains(t);
     if (!petal && t !== shutter && t.closest("button")) return;
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (step) {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (by) {
       e.preventDefault();
-      const i = (KINDS.indexOf(chosen) + step + KINDS.length) % KINDS.length;
       over = null;
-      choose(KINDS[i].id);
-      petals?.querySelectorAll("button")[i].focus();
+      petals?.querySelectorAll("button")[step(by)].focus();
       keyed = true;
     } else if (e.key === "Enter" && t !== shutter) {
       e.preventDefault();
@@ -315,94 +432,114 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: a click beside the panel, on its shadow, closes it; so does Esc -->
 <div class="room" onpointerdown={(e) => e.target === e.currentTarget && invoke("panel_close", { back: true })}>
-  <div class={["panel", { ready }]} role="dialog" aria-label="GrabThat" tabindex="-1" style:zoom={ZOOM} bind:this={panel}>
+  <div class={["panel", { ready }]} role="dialog" aria-label="GrabThat" tabindex="-1" bind:this={panel}>
     <div class="head">
-      <span class="glyph"><Glyph size={19} /></span>
-      <Wordmark width={96} />
+      <span class="glyph"><Glyph size={21} /></span>
+      <Wordmark width={84} />
     </div>
 
-    <div class={["duo", { out: near || keyed }]}>
-      <div class="hub">
-        <svg class="path" width="2" height="2" aria-hidden="true"><circle r="66" pathLength="1" stroke-dasharray="1 1" /></svg>
-      </div>
-      <!-- The kinds open from their own side of the orbit only: going to the capture button
-           leaves them as dots. -->
-      <div
-        role="presentation"
-        onpointerenter={arrive}
-        onpointermove={arrive}
-        onpointerleave={depart}
-        onfocusin={(e) => (keyed = (e.target as HTMLElement).matches(":focus-visible"))}
-        onfocusout={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) keyed = false;
-        }}
-      >
-        <div class="reach"></div>
-        <div class="hub kinds" role="radiogroup" aria-label="What to capture" bind:this={petals}>
-          {#each KINDS as k, i (k.id)}
-            <button
-              class={["petal", { sel: k.id === kind }]}
-              style:--i={i}
-              style:--rest="{(i - 2) * 26}deg"
-              style:--open="{(i - 2) * 38}deg"
-              role="radio"
-              aria-checked={k.id === kind}
-              aria-label={k.label}
-              tabindex={k.id === kind ? 0 : -1}
-              onclick={() => choose(k.id)}
-              onpointerenter={() => (over = k.id)}
-              onpointerleave={() => (over = null)}
-            >
-              {@render icon(k.d, 17)}
-            </button>
-          {/each}
+    <!-- svelte-ignore a11y_no_static_element_interactions: the pointer only opens and closes the kinds here; they're buttons of their own -->
+    <div class={["duo", { out: near || keyed }]} onpointermove={track} onpointerleave={depart} onpointerdown={press}>
+      <div class="dial" {@attach onDial}>
+        <div class="hub">
+          <svg class="path" width="2" height="2" aria-hidden="true"><circle r="74" pathLength="1" stroke-dasharray="1 1" /></svg>
+          <div
+            class="kinds"
+            role="radiogroup"
+            aria-label="What to capture"
+            tabindex="-1"
+            bind:this={petals}
+            onfocusin={(e) => (keyed = (e.target as HTMLElement).matches(":focus-visible"))}
+            onfocusout={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) keyed = false;
+            }}
+          >
+            {#each KINDS as k, i (k.id)}
+              <button
+                class={["petal", { sel: k.id === kind }]}
+                style:--i={i}
+                style:--rest="{(i - 2) * DOT_STEP}deg"
+                style:--open="{(i - 2) * 31}deg"
+                role="radio"
+                aria-checked={k.id === kind}
+                aria-label={k.label}
+                title={k.label}
+                tabindex={k.id === kind ? 0 : -1}
+                onclick={() => choose(k.id)}
+                onpointerenter={() => (over = k.id)}
+                onpointerleave={() => (over = null)}
+              >
+                {@render icon(k.d, 18)}
+              </button>
+            {/each}
+          </div>
+          <div class="grab">
+            <MoonButton bind:el={shutter} d={chosen.d} delay={waits(kind) ? delay : 0} size={{ ring: 84, disc: 68, icon: 28 }} label="Grab: {chosen.label}" onclick={capture} />
+          </div>
         </div>
-      </div>
-      <div class="hub front">
-        <button class="shutter" bind:this={shutter} aria-label="Capture: {chosen.label}" onclick={capture}>
-          <span class="disc">
-            {#key kind}<span class="pop">{@render icon(chosen.d, 26)}</span>{/key}
-          </span>
+
+        <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-label="Include the mouse pointer" title="Pointer" onclick={togglePointer}>
+          {@render icon(ICONS.pointer, 16)}
+        </button>
+        <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" title="Delay" onclick={cycleDelay}>
+          {#key delay}<span class="pop">{#if delay}{delay}s{:else}{@render icon(ICONS.clock, 16)}{/if}</span>{/key}
         </button>
       </div>
 
-      <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-label="Mouse pointer in captures" title="Mouse pointer" onclick={togglePointer}>
-        {@render icon(ICONS.pointer, 15)}
-      </button>
-      <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" title="Delay" onclick={cycleDelay}>
-        {#key delay}<span class="pop">{#if delay}{delay}s{:else}{@render icon(ICONS.clock, 15)}{/if}</span>{/key}
-      </button>
-
-      <div class={["pile", { fan: overPile }]} role="group" aria-label="Newest captures" onpointerenter={() => (overPile = true)} onpointermove={() => (overPile = true)} onpointerleave={() => (overPile = false)}>
-        {#each captures.map((c) => ({ c, z: pile.indexOf(c.id) })) as { c, z } (c.id)}
-          <div class={["leaf", `z${z}`, { fly: c.id === fresh && z === 0 }]}>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions: the arrow keys browse it (onKey) -->
+      <div
+        class={["pile", { home: landing === "no", landing: landing === "land", fan: overPile, quiet: browse.quiet || landing !== "no", gliding: browse.gliding }]}
+        role="group"
+        aria-label="Recent captures. Use the arrow keys to browse."
+        tabindex={captures.length ? 0 : -1}
+        bind:this={pileEl}
+        {@attach browse.attach}
+        onpointerenter={() => (overPile = true)}
+        onpointermove={(e) => ((overPile = true), browse.stir(e.clientX, e.clientY))}
+        onpointerleave={() => (overPile = false)}
+      >
+        {#each captures as c, i (c.id)}
+          <div class={["leaf", { front: i === browse.at, fly: i === 0 && landing === "land", back: i > 0 }]} style={poseStyle(i - pos, MENU_POSES)} style:--i={i} inert={i < browse.at || i > browse.at + 3}>
             <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Copy does the same by button -->
-            <div class={["pic", { dragging: dragging && z === 0 }]} onpointerdown={(e) => z === 0 && drag(e, c.id)}>
-              {#key c.thumb_rev}<img src="{convertFileSrc(c.thumb)}?v={c.thumb_rev}" alt={nameOf(c)} draggable="false" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />{/key}
-              {#if z === 0}
+            <div class={["pic", { dragging: dragging && i === browse.at }]} onpointerdown={(e) => i === browse.at && drag(e, c.id)}>
+              {#if c.slip !== null}<Slip text={c.slip} />{:else}{#key `${c.thumb_rev}${starts[c.id] ?? ""}`}
+                <PilePicture src={starts[c.id] ?? `${convertFileSrc(c.thumb)}?v=${c.thumb_rev}`} w={c.edited ? null : c.width} h={c.edited ? null : c.height} perPoint={c.scale} cardW={CARD_W} cardH={CARD_H} seed={c.id} alt={nameOf(c)} />
+              {/key}{/if}
+              {#if i === browse.at}
                 <div class="acts">
-                  <button class={{ ok: copied === c.id }} aria-label="Copy" title="Copy" onclick={() => copy(c.id)}>{@render icon(copied === c.id ? ICONS.check : ICONS.copy, 15)}</button>
-                  <button aria-label="Edit" title="Edit" onclick={() => leave("library_edit", { id: c.id })}>{@render icon(ICONS.edit, 15)}</button>
-                  <button aria-label="Pin" title="Pin on screen" onclick={() => pin(c.id)}>{@render icon(ICONS.pin, 15)}</button>
+                  <button class={{ ok: copied === c.id }} aria-label={c.slip !== null ? "Copy Text" : "Copy"} title={c.slip !== null ? "Copy Text" : "Copy"} onclick={() => copy(c)}>{@render icon(copied === c.id ? ICONS.check : ICONS.copy, 15)}</button>
+                  {#if c.slip === null}
+                    <button aria-label="Edit" title="Edit" onclick={() => leave("library_edit", { id: c.id })}>{@render icon(ICONS.edit, 15)}</button>
+                    <button aria-label="Pin" title="Pin" onclick={() => pin(c.id)}>{@render icon(ICONS.pin, 15)}</button>
+                  {/if}
                 </div>
               {/if}
             </div>
-            {#if z === 1 || z === 2}
-              <button class="behind" aria-label="Bring {nameOf(c)} forward" title="Bring forward" onclick={() => ((front = c.id), (fresh = null))}></button>
+            {#if i > browse.at}
+              <button class="behind" aria-label="Bring {nameOf(c)} forward" title="Bring forward" tabindex="-1" onclick={() => browse.go(i)}></button>
             {/if}
           </div>
         {:else}
           <div class="none">Your captures<br />land here</div>
         {/each}
+        {#if captures.length}
+          <div class={["leaf", "back", "end", { front: atEnd }]} style={poseStyle(captures.length - pos, MENU_POSES)} style:--i={captures.length} inert={captures.length > Math.round(browse.pos) + 3}>
+            <button class="pic" aria-label="Open Library" onclick={() => (atEnd ? leave("open_library") : browse.go(captures.length))}>
+              {@render icon(ICONS.library, 26)}
+              <span class="go">Open Library</span>
+            </button>
+          </div>
+        {/if}
+        <span class="spot" aria-hidden="true"></span>
+        {#if landing === "land"}<span class="snip" aria-hidden="true"></span>{/if}
       </div>
     </div>
 
     <div class="caption">
-      <span class="what" aria-live="polite">
-        {#if say}<b>{say}</b>{:else}<b>{shown.label}</b><span class="keys">{keys(shortcutText(shown.id))}</span>{/if}
-      </span>
-      {#if say.length < 24}<span class="small">{settingsText}</span>{/if}
+      <b class="what" aria-live="polite">{say || shown.label}</b>
+      {#if say.length < 24}<span class="small">{settingsLine(shown.id, pointer, delay)}</span>{/if}
     </div>
+    <div class="rule"></div>
 
     <div class="foot">
       <button onclick={() => leave("open_library")}>{@render icon(ICONS.library, 15)}Library<span class="small">{total}</span></button>
@@ -414,7 +551,7 @@
           <path stroke-width="3" d="M19 12h2.6M16.9 16.9l1.9 1.9M12 19v2.6M7.1 16.9l-1.9 1.9M5 12H2.4M7.1 7.1 5.2 5.2M12 5V2.4M16.9 7.1l1.9-1.9" />
         </svg>
       </button>
-      <button aria-label="Quit GrabThat" title="Quit GrabThat" onclick={() => leave("quit_app")}>{@render icon(ICONS.power, 16)}</button>
+      <button class="quit" aria-label="Quit GrabThat" title="Quit GrabThat" onclick={() => leave("quit_app")}>{@render icon(ICONS.power, 16)}</button>
     </div>
   </div>
 </div>
@@ -431,7 +568,7 @@
     position: fixed;
     inset: 0;
     box-sizing: border-box;
-    padding: 6px 32px 48px;
+    padding: 6px 48px 66px;
   }
   .panel {
     --panel: light-dark(#fbfbfd, #2a2a2d);
@@ -443,16 +580,18 @@
     --moon: light-dark(#b5daff, #255a94);
     --dot: light-dark(#a3a3aa, #636368);
     --muted: light-dark(#55555a, #c0c0c6);
+    --behind: light-dark(#e3e4e9, #3b3b40);
+    --rim: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.3));
     box-sizing: border-box;
     position: relative;
-    height: 244px;
-    padding: 12px 14px 8px;
-    border-radius: 18px;
+    height: 317px;
+    padding: 14px;
+    border-radius: 20px;
     opacity: 0;
     background: var(--panel);
     box-shadow:
       0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.22)),
-      0 10px 28px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.5));
+      0 18px 44px light-dark(rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.45));
     color: var(--text);
     font: 13px/18px -apple-system, BlinkMacSystemFont, sans-serif;
     display: flex;
@@ -489,7 +628,7 @@
     stroke-linejoin: round;
   }
   .small {
-    font-size: 11.5px;
+    font-size: 11px;
     line-height: 14px;
     color: var(--muted);
     white-space: nowrap;
@@ -510,11 +649,7 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    height: 22px;
-    /* Over the orbit's corner, which reaches up beside it. */
-    position: relative;
-    z-index: 8;
-    align-self: center;
+    height: 24px;
   }
   .glyph {
     display: flex;
@@ -523,38 +658,34 @@
 
   .duo {
     position: relative;
-    height: 166px;
-    margin-top: -18px;
+    height: 176px;
+    margin-top: 12px;
+  }
+  .dial {
+    position: absolute;
+    z-index: 5;
+    left: 0;
+    top: 0;
+    width: 182px;
+    height: 176px;
   }
 
-  /* The orbit: 66 px around the capture button. */
+  /* The orbit: 74 around the capture button. */
   .hub {
     position: absolute;
-    left: 66px;
-    top: 84px;
+    left: 76px;
+    top: 88px;
     width: 0;
     height: 0;
   }
-  .kinds {
-    z-index: 6;
+  .kinds:focus {
+    outline: none;
   }
-  .front {
-    z-index: 7;
-  }
-  /* Where the pointer opens the kinds: over the dots, then over all they open to. */
-  .reach {
+  .grab {
     position: absolute;
-    z-index: 5;
-    left: 98px;
-    top: 14px;
-    width: 50px;
-    height: 140px;
-  }
-  .out .reach {
-    left: 60px;
-    top: 0;
-    width: 104px;
-    height: 166px;
+    z-index: 7;
+    left: -42px;
+    top: -42px;
   }
   .path {
     position: absolute;
@@ -567,48 +698,6 @@
     fill: none;
     stroke: var(--muted);
     stroke-opacity: 0.3;
-    transition:
-      stroke 0.25s,
-      stroke-opacity 0.25s;
-  }
-  .out .path circle {
-    stroke: var(--tangerine);
-    stroke-opacity: 0.7;
-  }
-  .shutter {
-    position: absolute;
-    left: -38px;
-    top: -38px;
-    width: 76px;
-    height: 76px;
-    box-sizing: border-box;
-    border: 3px solid var(--tangerine);
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .disc {
-    flex: none;
-    width: 61px;
-    height: 61px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--tangerine);
-    color: var(--ink);
-    transition:
-      transform 0.28s cubic-bezier(0.3, 1.7, 0.5, 1),
-      background 0.2s;
-  }
-  .shutter:hover .disc {
-    transform: scale(1.07);
-    background: #f56a24;
-  }
-  .shutter:active .disc {
-    transform: scale(0.86);
-    transition-duration: 0.08s;
   }
 
   /* Each kind is a dot at rest, and opens to a button farther along the orbit. */
@@ -616,19 +705,20 @@
     --turn: var(--rest);
     --size: 0.2;
     position: absolute;
-    left: -18px;
-    top: -18px;
-    width: 36px;
-    height: 36px;
+    z-index: 6;
+    left: -20px;
+    top: -20px;
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     background: var(--dot);
     pointer-events: none;
-    transform: rotate(var(--turn)) translateX(66px) rotate(calc(-1 * var(--turn))) scale(var(--size));
+    transform: rotate(var(--turn)) translateX(74px) rotate(calc(-1 * var(--turn))) scale(var(--size));
     transition:
-      transform 0.36s cubic-bezier(0.3, 1.5, 0.5, 1),
+      transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1),
       background 0.15s;
   }
   .petal .ic {
@@ -637,10 +727,11 @@
   }
   .petal.sel {
     background: var(--azure);
+    box-shadow: 0 0 0 12px var(--azure);
   }
   .out .petal {
     --turn: var(--open);
-    --size: 1;
+    --size: 0.86;
     pointer-events: auto;
     background: var(--petal);
     box-shadow:
@@ -652,12 +743,12 @@
     opacity: 1;
   }
   .out .petal:hover {
-    --size: 1.16;
+    --size: 0.98;
     background: var(--lift);
     transition-delay: 0s;
   }
   .out .petal:active {
-    --size: 0.94;
+    --size: 0.82;
     transition-delay: 0s;
   }
   .out .petal.sel {
@@ -667,16 +758,16 @@
   .moon {
     position: absolute;
     z-index: 7;
-    left: 0;
-    width: 30px;
-    height: 30px;
+    left: 2px;
+    width: 34px;
+    height: 34px;
     border-radius: 50%;
     background: var(--petal);
     box-shadow: 0 0 0 4px var(--panel); /* a break in the orbit's line */
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     transition:
@@ -684,10 +775,10 @@
       transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1);
   }
   .moon.top {
-    top: 27px;
+    top: 23px;
   }
   .moon.low {
-    top: 111px;
+    top: 119px;
   }
   .moon.on {
     background: var(--moon);
@@ -703,80 +794,153 @@
     transform: scale(0.92);
   }
 
-  /* The pile leans to the right, and fans out under the pointer. */
+  /* At rest the pile is in the middle of its space. For a landing it moves aside, to where its
+     front card is this box, and the dashed spot shows under it. */
   .pile {
     position: absolute;
-    left: 158px;
-    top: 34px;
-    width: 140px;
-    height: 98px;
+    left: 205px;
+    top: 35px;
+    width: 174px;
+    height: 108px;
     transition:
-      transform 0.36s cubic-bezier(0.3, 1.2, 0.4, 1),
-      opacity 0.25s;
+      transform 0.35s cubic-bezier(0.3, 1.2, 0.4, 1),
+      opacity 0.25s,
+      translate 0.28s cubic-bezier(0.3, 0.8, 0.3, 1),
+      scale 0.28s cubic-bezier(0.3, 0.8, 0.3, 1);
+  }
+  .pile:focus {
+    outline: none;
+  }
+  .pile.home {
+    translate: -17px 7px;
+    scale: 1.07;
+    transition-duration: 0.35s, 0.25s, 0.6s, 0.6s;
+    transition-timing-function: cubic-bezier(0.3, 1.2, 0.4, 1), ease, cubic-bezier(0.35, 1.25, 0.45, 1), cubic-bezier(0.35, 1.25, 0.45, 1);
   }
   .out .pile {
-    transform: translateX(18px) scale(0.94);
+    transform: translateX(20px) scale(0.94);
     opacity: 0.4;
   }
   .leaf {
     position: absolute;
     inset: 0;
     transition:
-      transform 0.42s cubic-bezier(0.3, 1.3, 0.4, 1),
-      opacity 0.3s;
+      transform 0.5s cubic-bezier(0.3, 1.4, 0.45, 1),
+      opacity 0.25s;
   }
-  .z0 {
-    z-index: 4;
+  .gliding .leaf {
+    transition: none;
+    will-change: transform, opacity;
   }
-  .z1 {
-    z-index: 3;
-    transform: translate(29px, 3px) rotate(4deg) scale(0.95);
+  .landing .back {
+    transition-delay: calc(0.45s + var(--i) * 0.05s);
   }
-  .z2 {
-    z-index: 2;
-    transform: translate(54px, 9px) rotate(8deg) scale(0.9);
+  .leaf.fly {
+    animation: land 0.95s both;
   }
-  .z3 {
-    z-index: 1;
-    opacity: 0;
-    pointer-events: none;
-    transform: translate(60px, 11px) rotate(9deg) scale(0.85);
-  }
-  .fan .z1 {
-    transform: translate(40px, 3px) rotate(4deg) scale(0.96);
-  }
-  .fan .z2 {
-    transform: translate(74px, 9px) rotate(8deg) scale(0.92);
-  }
-  .fly {
-    animation: fly 0.55s cubic-bezier(0.25, 1.2, 0.4, 1) both;
-  }
-  @keyframes fly {
-    from {
-      transform: translateX(-150px) scale(0.2);
+  @keyframes land {
+    0%,
+    34% {
       opacity: 0;
+      transform: translate(-25px, 35px) scale(0.5);
+      animation-timing-function: cubic-bezier(0.2, 1.5, 0.4, 1);
+    }
+    38% {
+      opacity: 1;
+    }
+    58% {
+      opacity: 1;
+      transform: translate(-25px, 35px);
+      animation-timing-function: cubic-bezier(0.3, 1.7, 0.5, 1);
+    }
+  }
+  .spot,
+  .snip {
+    position: absolute;
+    left: -25px;
+    top: 35px;
+    width: 174px;
+    height: 108px;
+    box-sizing: border-box;
+    border-radius: 11px;
+    pointer-events: none;
+  }
+  .spot {
+    border: 2px dashed var(--muted);
+    opacity: 0.75;
+    transition: opacity 0.22s;
+  }
+  .home .spot {
+    opacity: 0;
+  }
+  .snip {
+    z-index: 5;
+    border: 2.5px dashed var(--tangerine);
+    background: rgba(236, 94, 23, 0.14);
+    transform-origin: 0 0;
+    animation: draw 0.95s both;
+  }
+  @keyframes draw {
+    0% {
+      opacity: 1;
+      transform: scale(0.06);
+      animation-timing-function: cubic-bezier(0.3, 0.8, 0.3, 1);
+    }
+    30% {
+      opacity: 1;
+      transform: none;
+    }
+    40% {
+      opacity: 1;
+      transform: scale(0.97);
+    }
+    62%,
+    100% {
+      opacity: 0;
+      transform: none;
     }
   }
   .pic {
     position: relative;
-    height: 100%;
-    border-radius: 10px;
-    overflow: hidden;
-    background: light-dark(#ececf0, #38383c);
-    box-shadow:
-      0 0 0 1px light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14)),
-      0 3px 10px rgba(0, 0, 0, 0.16);
-    transition: opacity 0.15s;
-  }
-  .pic.dragging {
-    opacity: 0.55;
-  }
-  .pic img {
     display: block;
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    object-position: top;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--behind);
+    box-shadow:
+      0 0 0 1px var(--rim),
+      0 5px 14px rgba(0, 0, 0, 0.26);
+    transition: opacity 0.15s;
+  }
+  .front .pic {
+    box-shadow:
+      0 0 0 1px var(--rim),
+      0 12px 22px light-dark(rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0.38));
+  }
+  .pile:focus:not(.fan) .front .pic {
+    box-shadow:
+      0 0 0 2px var(--azure),
+      0 12px 22px rgba(0, 0, 0, 0.38);
+  }
+  .end .pic {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    background: var(--petal);
+  }
+  .go {
+    padding: 4px 12px;
+    border-radius: 12px;
+    background: var(--moon);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+  }
+  .pic.dragging {
+    opacity: 0.55;
   }
   .acts {
     position: absolute;
@@ -809,19 +973,32 @@
   .acts button:nth-child(3) {
     transition-delay: 0.06s, 0.06s, 0s;
   }
-  .fan .pic:hover .acts,
+  /* After a moment, and never while it's being scrolled. */
+  .fan:not(.quiet) .pic:hover .acts,
   .acts:has(:focus-visible) {
     background: rgba(0, 0, 0, 0.5);
+    transition-delay: 0.16s;
   }
-  .fan .pic:hover .acts button,
+  .quiet .acts:not(:has(:focus-visible)) {
+    pointer-events: none;
+    transition: none;
+  }
+  .quiet .acts:not(:has(:focus-visible)) button {
+    transition: none;
+  }
+  .fan:not(.quiet) .pic:hover .acts button,
   .acts:has(:focus-visible) button {
     opacity: 1;
     transform: none;
+    transition-delay: 0.18s;
+  }
+  .fan:not(.quiet) .pic:hover .acts button:hover {
+    transition-delay: 0s;
   }
   .acts button:hover {
     background: #b5daff;
   }
-  .fan .pic:hover .acts button:active {
+  .fan:not(.quiet) .pic:hover .acts button:active {
     transform: scale(0.9);
   }
   .acts button.ok {
@@ -831,7 +1008,7 @@
   .behind {
     position: absolute;
     inset: 0;
-    border-radius: 10px;
+    border-radius: 12px;
   }
   .behind:hover {
     background: rgba(30, 140, 255, 0.16);
@@ -839,9 +1016,8 @@
   .none {
     box-sizing: border-box;
     height: 100%;
-    margin-left: 28px;
-    border: 1.5px dashed var(--dot);
-    border-radius: 10px;
+    border: 2px dashed var(--dot);
+    border-radius: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -857,32 +1033,28 @@
     justify-content: space-between;
     gap: 10px;
     height: 20px;
-    margin-top: 4px;
-  }
-  .what {
-    display: flex;
-    align-items: baseline;
-    gap: 7px;
-    min-width: 0;
+    margin-top: 12px;
     white-space: nowrap;
   }
-  .what b {
+  .what {
+    min-width: 0;
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .keys {
-    color: var(--muted);
-    letter-spacing: 0.05em;
+  .rule {
+    height: 1px;
+    margin-top: 12px;
+    background: var(--line);
   }
 
   .foot {
     display: flex;
     align-items: center;
-    margin: 2px -6px 0;
+    margin: 8px -8px -6px;
   }
   .foot button {
-    height: 28px;
+    height: 30px;
     padding: 0 8px;
     border-radius: 8px;
     display: flex;
@@ -892,6 +1064,9 @@
   }
   .foot button:hover {
     background: var(--hover);
+  }
+  .foot .quit {
+    color: var(--muted);
   }
   .foot .update {
     height: 24px;

@@ -1,6 +1,8 @@
 //! What a shortcut, the tray menu or the menu bar asks for: captures run on their own thread
 //! and report failures on the card.
 
+use std::sync::Arc;
+
 use tauri::AppHandle;
 
 use crate::shortcuts::Action;
@@ -10,31 +12,16 @@ use crate::scroll;
 
 /// Starts a timed capture on a background thread (the countdown sleeps between ticks).
 pub fn timed(app: &AppHandle, secs: u32, what: capture::Timed) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        panel::step_aside(&app);
-        if let Err(e) = capture::start_timed(&app, secs, what) {
-            log::error!("timed capture failed: {e}");
-            capture::report_error(&app, e);
-        }
-    });
-}
-
-/// Opens the overlay with its delay choices showing.
-pub fn timed_choice(app: &AppHandle) {
-    run_capture(app, capture::start_timed_choice);
+    run_capture(app, move |app| capture::start_timed(app, secs, what));
 }
 
 /// Runs a capture action off the main thread and reports failures to the user.
-fn run_capture(app: &AppHandle, f: fn(&AppHandle) -> Result<(), String>) {
-    let app = app.clone();
-    std::thread::spawn(move || {
-        panel::step_aside(&app);
-        if let Err(e) = f(&app) {
-            log::error!("capture failed: {e}");
-            capture::report_error(&app, e);
-        }
-    });
+fn run_capture(app: &AppHandle, f: impl Fn(&AppHandle) -> Result<(), String> + Send + Sync + 'static) {
+    let what = move |app: &AppHandle| {
+        panel::step_aside(app);
+        f(app)
+    };
+    capture::attempt(app, Arc::new(what));
 }
 
 /// Does what a menu item stands for.

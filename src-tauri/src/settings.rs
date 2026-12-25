@@ -118,12 +118,12 @@ pub struct Settings {
     pub capture_on_release: bool,
     /// The last exact size used for a region, in pixels (PRD IC-12), offered again next time.
     pub last_size: Option<(u32, u32)>,
-    /// The last delay typed in, in seconds (PRD IC-9), offered again next time.
-    pub last_delay: Option<u32>,
     /// What the menu bar panel's capture button takes: an `Action` id. None: a region.
     pub menu_kind: Option<String>,
     /// Its delay in seconds; 0 for none.
     pub menu_delay: u32,
+    /// The panel has been opened before: its dots have shown what they are.
+    pub menu_seen: bool,
 }
 
 /// Written beside the file, then swapped in, so a failed save can't lose the old one.

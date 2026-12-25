@@ -1,10 +1,13 @@
 //! macOS-specific glue: overlay window level, cursor location, Screen Recording permission.
 
-use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel};
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSEvent, NSPasteboard, NSWindow, NSWindowCollectionBehavior};
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
+use objc2_app_kit::{
+    NSAnimatablePropertyContainer, NSAnimationContext, NSApplication, NSAutoresizingMaskOptions, NSEvent, NSPasteboard, NSPasteboardItem, NSVisualEffectView,
+    NSWindow, NSWindowCollectionBehavior, NSWorkspace,
+};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString, NSURL};
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -72,6 +75,8 @@ pub fn make_overlay_window(ns_window: *mut std::ffi::c_void) {
     let window: &NSWindow = unsafe { &*(ns_window as *const NSWindow) };
     // NSScreenSaverWindowLevel (1000): above the menu bar (24) and pop-up menus (101).
     window.setLevel(1000);
+    // Gone at once, with no fade, when it hides.
+    window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::None);
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary
@@ -175,6 +180,104 @@ pub fn make_floating_panel(ns_window: *mut std::ffi::c_void) {
             | NSWindowCollectionBehavior::FullScreenAuxiliary
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
+}
+
+/// Makes a window invisible and lets clicks through it, while it stays open and keeps the
+/// keyboard; or undoes that. Main thread.
+pub fn ghost(ns_window: *mut std::ffi::c_void, on: bool) {
+    if let Some(window) = window_at(ns_window) {
+        window.setAlphaValue(if on { 0.0 } else { 1.0 });
+        window.setIgnoresMouseEvents(on);
+    }
+}
+
+/// Lets a floating panel draw itself above the capture overlay without being seen (fully
+/// transparent, WebKit might not draw it), or shows it, back at its own level. Main thread.
+pub fn unseen(ns_window: *mut std::ffi::c_void, on: bool) {
+    if let Some(window) = window_at(ns_window) {
+        // Never seen above the overlay: see-through before it goes up, and down before it shows.
+        if on {
+            window.setAlphaValue(0.01);
+            window.setLevel(1001);
+        } else {
+            window.setLevel(25);
+            window.setAlphaValue(1.0);
+        }
+    }
+}
+
+/// Keeps a window's glass (Tauri's blur effect, which fills the window) to one part of it:
+/// x, y, width and height from the top left. Main thread.
+pub fn place_glass(ns_window: *mut std::ffi::c_void, (x, y, w, h): (f64, f64, f64, f64)) {
+    let Some(window) = window_at(ns_window) else { return };
+    let Some(all) = window.contentView() else { return };
+    let y = if all.isFlipped() { y } else { all.bounds().size.height - y - h };
+    for view in all.subviews().iter() {
+        if view.downcast_ref::<NSVisualEffectView>().is_some() {
+            view.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
+            view.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)));
+        }
+    }
+}
+
+fn window_at<'a>(ns_window: *mut std::ffi::c_void) -> Option<&'a NSWindow> {
+    // SAFETY: Tauri hands us a valid NSWindow pointer that lives as long as the window, and the
+    // windows this is used for are only hidden, never closed.
+    (!ns_window.is_null()).then(|| unsafe { &*(ns_window as *const NSWindow) })
+}
+
+/// Where the pointer is, in points from a window's top left corner. Main thread.
+pub fn pointer_from_top_left(ns_window: *mut std::ffi::c_void) -> Option<(f64, f64)> {
+    let f = window_at(ns_window)?.frame();
+    let at = NSEvent::mouseLocation(); // from the bottom left, like the frame
+    Some((at.x - f.origin.x, f.origin.y + f.size.height - at.y))
+}
+
+pub fn window_number(ns_window: *mut std::ffi::c_void) -> u32 {
+    window_at(ns_window).map_or(0, |w| w.windowNumber().max(0) as u32)
+}
+
+/// Moves and fades a window over some seconds, from wherever it is.
+fn glide(window: &NSWindow, to: NSRect, alpha: f64, secs: f64) {
+    let on = window.animator();
+    NSAnimationContext::runAnimationGroup(&block2::RcBlock::new(move |c: std::ptr::NonNull<NSAnimationContext>| {
+        // SAFETY: AppKit passes the context that's in effect while this runs.
+        unsafe { c.as_ref() }.setDuration(secs);
+        on.setAlphaValue(alpha);
+        on.setFrame_display(to, true);
+    }));
+}
+
+fn still() -> bool {
+    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// The corner card comes up into the place it's been given; with `rising` false it's just
+/// there. The window itself moves, so its glass does too. Main thread.
+pub fn slide_in(ns_window: *mut std::ffi::c_void, rising: bool) {
+    let Some(window) = window_at(ns_window) else { return };
+    let to = window.frame();
+    // Ends one still leaving, which would otherwise go on moving it.
+    glide(window, to, 1.0, 0.0);
+    if rising && !still() {
+        let mut from = to;
+        from.origin.y -= 18.0; // up is more here
+        window.setFrame_display(from, false);
+        window.setAlphaValue(0.0);
+        glide(window, to, 1.0, 0.32);
+    } else {
+        window.setAlphaValue(1.0);
+    }
+}
+
+/// The corner card leaves to the right. Main thread.
+pub fn slide_out(ns_window: *mut std::ffi::c_void) {
+    let Some(window) = window_at(ns_window) else { return };
+    let mut to = window.frame();
+    if !still() {
+        to.origin.x += 24.0;
+    }
+    glide(window, to, 0.0, if still() { 0.0 } else { 0.25 });
 }
 
 /// A window on screen, for window capture (PRD IC-4). Bounds are global top-left-origin
@@ -353,6 +456,34 @@ pub fn copied_files() -> Vec<std::path::PathBuf> {
     files_on(&NSPasteboard::generalPasteboard())
 }
 
+/// Puts picture files on the clipboard: each one as a file, for apps that paste several, and
+/// as its picture.
+pub fn copy_pictures(paths: &[std::path::PathBuf]) -> Result<(), String> {
+    put_pictures(&NSPasteboard::generalPasteboard(), paths)
+}
+
+fn put_pictures(board: &NSPasteboard, paths: &[std::path::PathBuf]) -> Result<(), String> {
+    let mut items = Vec::new();
+    for path in paths {
+        let item = NSPasteboardItem::new();
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        let url = url.absoluteString().ok_or("the file has no address")?;
+        item.setString_forType(&url, &NSString::from_str("public.file-url"));
+        let kind = match path.extension().and_then(|e| e.to_str()) {
+            Some("png") => Some("public.png"),
+            Some("jpg" | "jpeg") => Some("public.jpeg"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            let bytes = std::fs::read(path).map_err(crate::util::err)?;
+            item.setData_forType(&NSData::with_bytes(&bytes), &NSString::from_str(kind));
+        }
+        items.push(ProtocolObject::from_retained(item));
+    }
+    board.clearContents();
+    if board.writeObjects(&NSArray::from_retained_slice(&items)) { Ok(()) } else { Err("the clipboard didn't take them".into()) }
+}
+
 fn files_on(board: &NSPasteboard) -> Vec<std::path::PathBuf> {
     let Some(items) = board.pasteboardItems() else { return Vec::new() };
     let kind = NSString::from_str("public.file-url");
@@ -447,6 +578,29 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn several_pictures_go_on_the_clipboard_together() {
+        let dir = std::env::temp_dir();
+        let files: Vec<_> = (0..3).map(|i| dir.join(format!("grab {i} {}.png", std::process::id()))).collect();
+        for (i, f) in files.iter().enumerate() {
+            image::RgbaImage::new(4 + i as u32, 4).save(f).unwrap();
+        }
+        // A clipboard of our own, so the user's is left alone.
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        put_pictures(&board, &files).unwrap();
+        assert_eq!(files_on(&board).len(), 3);
+        let widths: Vec<u32> = board
+            .pasteboardItems()
+            .unwrap()
+            .iter()
+            .map(|i| image::load_from_memory(&i.dataForType(&NSString::from_str("public.png")).unwrap().to_vec()).unwrap().width())
+            .collect();
+        assert_eq!(widths, [4, 5, 6]);
+        for f in files {
+            std::fs::remove_file(f).unwrap();
+        }
+    }
 
     #[test]
     fn reads_files_copied_in_finder() {

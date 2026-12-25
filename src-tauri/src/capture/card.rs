@@ -1,23 +1,182 @@
-//! The after-capture card in the screen's corner: placing it, pausing its countdown while
-//! the pointer is over it, its preview, and its Save action.
+//! The after-capture card in the screen's corner (PRD IC-7, IC-25; Card.svelte;
+//! docs/MENU-AND-CARD-SPEC.md): placing it, the captures on it, and holding its countdown while
+//! the pointer is over it or another capture is being taken.
+//!
+//! Captures taken while the card is up join it as a pile: a burst. The page draws the pile and
+//! runs the countdown; which capture starts a new one is decided here, where captures arrive.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use image::RgbaImage;
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 
 use super::*;
 use crate::util::fit;
 
-const CARD_MARGIN: f64 = 16.0;
+/// The card, and the room its window leaves around it: above for the pile that stands out of
+/// it, and all round for its shadow. The page has the same numbers.
+const CARD: (f64, f64) = (344.0, 176.0);
+const LEFT: f64 = 24.0;
+const ABOVE: f64 = 64.0;
+/// Also how far the card is from the edges of the screen.
+const MARGIN: f64 = 16.0;
+pub const CARD_WINDOW: (f64, f64) = (LEFT + CARD.0 + MARGIN, ABOVE + CARD.1 + MARGIN);
+/// Where the card is in its window: x, y, width and height.
+pub const CARD_AT: (f64, f64, f64, f64) = (LEFT, ABOVE, CARD.0, CARD.1);
+/// The part of the pile above the card, from the window's top left.
+const PILE_AT: (f64, f64, f64, f64) = (LEFT + 14.0, 0.0, 220.0, ABOVE);
 
-/// Tells the user a capture went wrong, on the corner card.
+/// The captures on the card, oldest first.
+#[derive(Default)]
+pub struct Burst {
+    items: Vec<Last>,
+    /// The card is up and the next capture joins it.
+    open: bool,
+    /// What the card shows now; bumped each time something comes up on it.
+    shown: u64,
+}
+
+impl Burst {
+    /// Adds a capture, or starts over with it. True if it joined others.
+    fn add(&mut self, c: Last) -> bool {
+        let joins = self.open && !self.items.is_empty();
+        if !joins {
+            self.items.clear();
+        }
+        // One in the library is read back from its file when needed, so a long burst doesn't
+        // hold every screen in memory. Any other exists only here.
+        let kept = if c.path.is_some() && c.id < SESSION_ID_BASE { Last { image: Arc::default(), ..c } } else { c };
+        self.items.retain(|i| i.id != kept.id);
+        self.items.push(kept);
+        self.open = true;
+        joins
+    }
+
+    /// One was edited, saved or pinned: it leaves the pile. The last one stays while the card
+    /// says so, but the next capture starts afresh.
+    fn dealt_with(&mut self, id: u64) {
+        if self.items.len() > 1 {
+            self.items.retain(|i| i.id != id);
+        } else {
+            self.open = false;
+        }
+    }
+
+    fn end(&mut self) {
+        self.items.clear();
+        self.open = false;
+    }
+}
+
+#[derive(Clone, Serialize)]
+struct Show {
+    #[serde(flatten)]
+    done: CaptureDone,
+    /// It joins the captures already on the card.
+    joins: bool,
+    shown: u64,
+}
+
+/// Something that takes a capture, and can be run again if it fails.
+pub type Attempt = Arc<dyn Fn(&AppHandle) -> Result<(), String> + Send + Sync>;
+
+/// What the card's Try Again does, and whether GrabThat's own window was hidden for the capture.
+pub struct Again {
+    what: Attempt,
+    hide: bool,
+}
+
+/// Runs a capture off the main thread. If it fails, the card says so and can run it again.
+pub fn attempt(app: &AppHandle, what: Attempt) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = what(&app) {
+            report_failed(&app, e, what);
+        }
+    });
+}
+
+/// Tells the user nothing was captured, and offers to try again.
+pub(super) fn report_failed(app: &AppHandle, e: String, what: Attempt) {
+    log::error!("capture failed: {e}");
+    let hide = bring_back(app);
+    *app.state::<CaptureState>().again.lock().unwrap() = Some(Again { what, hide });
+    report(app, "failed", e);
+}
+
+/// The card's Try Again. The card leaves the screen first, so it isn't in the capture.
+pub fn try_again(app: &AppHandle, shown: u64) {
+    let state = app.state::<CaptureState>();
+    if state.burst.lock().unwrap().shown != shown {
+        return; // something newer is on the card
+    }
+    let Some(Again { what, hide }) = state.again.lock().unwrap().take() else { return };
+    dismiss_card(app, shown);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(350));
+        if hide {
+            hide_for_capture(&app);
+        }
+        attempt(&app, what);
+    });
+}
+
+/// Tells the user that something other than a capture went wrong, on the corner card.
 pub fn report_error(app: &AppHandle, e: String) {
-    let display = display_under_cursor();
-    let done = CaptureDone { width: 0, height: 0, app: String::new(), total_ms: 0, kind: "error", text: None, lines: 0, problem: Some(e) };
-    if let Ok((d, _)) = display {
+    report(app, "error", e);
+}
+
+fn report(app: &AppHandle, kind: &'static str, e: String) {
+    let done =
+        CaptureDone { width: 0, height: 0, app: String::new(), total_ms: 0, kind, text: None, lines: 0, marks: vec![], id: 0, scale: 1.0, problem: Some(e) };
+    if let Ok((d, _)) = display_under_cursor() {
         show_card(app, &d, &done);
     }
+}
+
+/// `GRABTHAT_FAKE_CAPTURES=3` puts that many made-up captures on the card, one and a half
+/// seconds apart, without looking at the screen or touching the clipboard. Dev builds only.
+#[cfg(debug_assertions)]
+pub fn fake_captures(app: &AppHandle) {
+    let Some(n) = std::env::var("GRABTHAT_FAKE_CAPTURES").ok().and_then(|n| n.parse::<u8>().ok()) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(3));
+        for i in 0..n {
+            let Ok((d, _)) = display_under_cursor() else { return };
+            let (w, h) = [(1440, 900), (390, 844), (1200, 5400), (1400, 64)][i as usize % 4];
+            let image = Arc::new(RgbaImage::from_fn(w, h, |_, y| {
+                if y / 24 % 3 == 0 { image::Rgba([255, 255, 255, 255]) } else { image::Rgba([40 + i * 60, 110, 200 - i * 50, 255]) }
+            }));
+            let state = app.state::<CaptureState>();
+            let id = state.next_id();
+            let rect = (0.0, 0.0, 0.0, 0.0);
+            state.remember(Last { id, image, path: None, rect, app_name: "Test".into(), scale: 2.0, taken: chrono::Local::now(), pointer: None });
+            let done =
+                CaptureDone { width: w, height: h, app: "Test".into(), total_ms: 0, kind: "region", text: None, lines: 0, marks: vec![], id, scale: 2.0, problem: None };
+            show_card(&app, &d, &done);
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+    });
+}
+
+/// The part of a display that the menu bar and the Dock leave free: x, y, width and height.
+pub(super) fn work_area(app: &AppHandle, display: &Display) -> (f64, f64, f64, f64) {
+    // From Tauri's monitor list, matched by origin.
+    for m in app.available_monitors().into_iter().flatten() {
+        let s = m.scale_factor();
+        let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
+        if (mx - display.x).abs() < 2.0 && (my - display.y).abs() < 2.0 {
+            let wa = m.work_area();
+            return (wa.position.x as f64 / s, wa.position.y as f64 / s, wa.size.width as f64 / s, wa.size.height as f64 / s);
+        }
+    }
+    (display.x, display.y, display.w, display.h)
 }
 
 /// Places the card at the bottom-right of the display's usable area and shows it without
@@ -25,76 +184,286 @@ pub fn report_error(app: &AppHandle, e: String) {
 pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone) {
     bring_back(app); // Grab Text, or a capture that failed
     let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
-    // Work area (excludes the Dock and menu bar) from Tauri's monitor list, matched by origin.
-    let (mut ax, mut ay, mut aw, mut ah) = (display.x, display.y, display.w, display.h);
-    if let Ok(monitors) = app.available_monitors() {
-        for m in monitors {
-            let s = m.scale_factor();
-            let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
-            if (mx - display.x).abs() < 2.0 && (my - display.y).abs() < 2.0 {
-                let wa = m.work_area();
-                (ax, ay) = (wa.position.x as f64 / s, wa.position.y as f64 / s);
-                (aw, ah) = (wa.size.width as f64 / s, wa.size.height as f64 / s);
+    let state = app.state::<CaptureState>();
+    let (joins, shown) = {
+        let last = state.last.lock().unwrap().clone().filter(|l| l.id == done.id && done.problem.is_none());
+        let mut burst = state.burst.lock().unwrap();
+        // Text, and a capture with a problem, have the card to themselves.
+        let joins = match last {
+            Some(c) => burst.add(c),
+            None => {
+                burst.end();
+                burst.items.extend(state.last.lock().unwrap().clone().filter(|l| l.id == done.id));
+                false
             }
-        }
+        };
+        burst.shown += 1;
+        (joins, burst.shown)
+    };
+    let (x, y, w, h) = work_area(app, display);
+    let at = (x + w - CARD_WINDOW.0, y + h - CARD_WINDOW.1);
+    let _ = card.emit("card:show", Show { done: done.clone(), joins, shown });
+    #[cfg(target_os = "macos")]
+    {
+        let on = card.clone();
+        let _ = app.run_on_main_thread(move || {
+            if on.set_position(LogicalPosition::new(at.0, at.1)).is_ok()
+                && let Ok(ns) = on.ns_window()
+            {
+                crate::macos::slide_in(ns, !joins);
+                crate::sck::leave_out(crate::macos::window_number(ns));
+            }
+            let _ = on.show();
+        });
+        // So the next capture's list of windows has the card in it, to leave out.
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(400));
+            crate::sck::prefetch();
+        });
     }
-    let x = ax + aw - CARD_W - CARD_MARGIN;
-    let y = ay + ah - CARD_H - CARD_MARGIN;
-    let _ = card.set_position(LogicalPosition::new(x, y));
-    let _ = card.emit("card:show", done.clone());
-    let _ = card.show();
-    watch_card_hover(app);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = card.set_position(LogicalPosition::new(at.0, at.1));
+        let _ = card.show();
+    }
+    watch_card(app, shown, !matches!(done.kind, "failed" | "error"));
 }
 
-/// Bumped each time the card is shown, so only the newest watcher keeps going.
-static CARD_SHOWN: AtomicU64 = AtomicU64::new(0);
+/// The newest watcher; older ones stop.
+static WATCHING: AtomicU64 = AtomicU64::new(0);
 
-/// Tells the card when the pointer is over it (`card:hover`), so hovering pauses its
-/// countdown. The card's own mouseenter/mouseleave only come while GrabThat is the active
-/// app, and after a capture another app usually is.
-fn watch_card_hover(app: &AppHandle) {
-    let shown = CARD_SHOWN.fetch_add(1, Ordering::Relaxed) + 1;
+/// Tells the card when the pointer is over it (`card:hover`), and when another capture is being
+/// taken (`card:busy`): both hold its countdown. The card's own mouse events only come while
+/// GrabThat is the active app, and after a capture another app usually is. Clicks beside the
+/// card, in the rest of its window, go to what's behind. `pile`: something stands out above it.
+fn watch_card(app: &AppHandle, shown: u64, pile: bool) {
+    WATCHING.store(shown, Ordering::Relaxed);
     let app = app.clone();
     std::thread::spawn(move || {
-        let mut last: Option<bool> = None;
-        while CARD_SHOWN.load(Ordering::Relaxed) == shown {
+        let (mut was_over, mut was_busy) = (None, None);
+        // `show` above may still be waiting for the main thread.
+        std::thread::sleep(Duration::from_millis(60));
+        while WATCHING.load(Ordering::Relaxed) == shown {
             let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
             if !card.is_visible().unwrap_or(false) {
                 return;
             }
-            let over = match (app.cursor_position(), card.outer_position(), card.outer_size()) {
-                (Ok(c), Ok(p), Ok(s)) => {
-                    c.x >= p.x as f64 && c.x < (p.x + s.width as i32) as f64 && c.y >= p.y as f64 && c.y < (p.y + s.height as i32) as f64
-                }
-                _ => false,
-            };
-            if last != Some(over) {
+            let over = pointer_in(&app, &card).is_some_and(|p| inside(CARD_AT, p) || (pile && inside(PILE_AT, p)));
+            #[cfg(target_os = "macos")]
+            let held = crate::macos::left_button_down();
+            #[cfg(not(target_os = "macos"))]
+            let held = false;
+            if was_over != Some(over) && !(held && was_over == Some(true)) {
+                let _ = card.set_ignore_cursor_events(!over);
                 let _ = card.emit("card:hover", over);
-                last = Some(over);
+                was_over = Some(over);
             }
-            std::thread::sleep(Duration::from_millis(80));
+            let busy = capturing(&app);
+            if was_busy != Some(busy) {
+                let _ = card.emit("card:busy", busy);
+                was_busy = Some(busy);
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
     });
 }
 
-pub fn hide_card(app: &AppHandle) {
-    if let Some(card) = app.get_webview_window(CARD_LABEL) {
-        let _ = card.hide();
+/// The pointer, in points from the window's top left.
+fn pointer_in(app: &AppHandle, w: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    let (c, p, s) = (app.cursor_position().ok()?, w.outer_position().ok()?, w.scale_factor().ok()?);
+    Some(((c.x - p.x as f64) / s, (c.y - p.y as f64) / s))
+}
+
+fn inside((x, y, w, h): (f64, f64, f64, f64), (px, py): (f64, f64)) -> bool {
+    px >= x && px < x + w && py >= y && py < y + h
+}
+
+/// A selection, a countdown or a scrolling capture is under way.
+fn capturing(app: &AppHandle) -> bool {
+    let counting = app.get_webview_window(COUNTDOWN_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false));
+    #[cfg(target_os = "macos")]
+    let scrolling = app.state::<CaptureState>().scroll.lock().unwrap().is_some();
+    #[cfg(not(target_os = "macos"))]
+    let scrolling = false;
+    let folding = app.state::<CaptureState>().folding.lock().unwrap().is_some();
+    counting || folding || scrolling || in_progress(app, None)
+}
+
+/// Closes the card, unless something newer than `shown` is on it: its countdown may run out
+/// just as a capture arrives.
+pub fn dismiss_card(app: &AppHandle, shown: u64) {
+    {
+        let state = app.state::<CaptureState>();
+        let mut burst = state.burst.lock().unwrap();
+        if burst.shown != shown {
+            return;
+        }
+        burst.end();
+    }
+    card_keys(app, false);
+    let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
+    #[cfg(target_os = "macos")]
+    {
+        crate::sck::leave_out(0);
+        let app = app.clone();
+        let _ = card.ns_window().map(|ns| {
+            let ns = ns as usize;
+            let _ = card.run_on_main_thread(move || crate::macos::slide_out(ns as *mut _));
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(270));
+                let on = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    // Unless a new capture brought it back while it was leaving.
+                    if on.state::<CaptureState>().burst.lock().unwrap().shown == shown {
+                        let _ = card.hide();
+                    }
+                });
+            });
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = card.hide();
+}
+
+/// The next capture starts a new pile, though this one is still on screen.
+pub fn end_burst(app: &AppHandle) {
+    app.state::<CaptureState>().burst.lock().unwrap().open = false;
+}
+
+pub fn dealt_with(app: &AppHandle, id: u64) {
+    app.state::<CaptureState>().burst.lock().unwrap().dealt_with(id);
+}
+
+/// A capture on the card, with its picture.
+pub fn on_card(app: &AppHandle, id: u64) -> Result<Last, String> {
+    let state = app.state::<CaptureState>();
+    let mut c = state.burst.lock().unwrap().items.iter().find(|i| i.id == id).cloned().ok_or("that capture isn't on the card any more")?;
+    if c.image.width() == 0 {
+        let loaded = state.recent.lock().unwrap().iter().find(|r| r.id == id).map(|r| r.image.clone());
+        c.image = match (loaded, &c.path) {
+            (Some(image), _) => image,
+            (None, Some(path)) => Arc::new(image::open(path).map_err(crate::util::err)?.to_rgba8()),
+            (None, None) => return Err("its picture is gone".into()),
+        };
+    }
+    Ok(c)
+}
+
+const ARROWS: [(Code, &str); 4] =
+    [(Code::ArrowUp, "ArrowUp"), (Code::ArrowDown, "ArrowDown"), (Code::ArrowLeft, "ArrowLeft"), (Code::ArrowRight, "ArrowRight")];
+
+/// Takes the arrow keys while the pointer is over a pile on the card, and gives them back. The
+/// card never has the keyboard itself, so nothing typed into another app can end up in it.
+pub fn card_keys(app: &AppHandle, on: bool) {
+    for (code, name) in ARROWS {
+        let key = Shortcut::new(None, code);
+        let keys = app.global_shortcut();
+        if on == keys.is_registered(key) {
+            continue;
+        }
+        if let Err(e) = if on { keys.register(key) } else { keys.unregister(key) } {
+            log::warn!("{name} for the card: {e}");
+        }
     }
 }
 
-/// A small PNG of the last capture for the card's preview.
+/// Passes on an arrow key pressed while the card has them.
+pub fn card_key(app: &AppHandle, pressed: &Shortcut) -> bool {
+    let Some((_, name)) = ARROWS.iter().find(|(code, _)| *pressed == Shortcut::new(None, *code)) else { return false };
+    let _ = app.emit_to(CARD_LABEL, "card:key", name);
+    true
+}
+
+/// A small PNG of the last capture, for the welcome's practice capture.
 pub fn last_thumbnail(app: &AppHandle) -> Result<Vec<u8>, String> {
     let last = app.state::<CaptureState>().last.lock().unwrap().clone().ok_or("no capture yet")?;
     let img = last.finished();
-    // 2× the card's 112×66 preview box, keeping aspect ratio.
     let (tw, th) = fit(img.width(), img.height(), 224, 132);
-    let thumb = image::imageops::thumbnail(img.as_ref(), tw, th);
-    encode_png_fast(&thumb)
+    encode_png_fast(&image::imageops::thumbnail(img.as_ref(), tw, th))
 }
 
-/// "Save": asks where, then writes a PNG there.
-pub fn save_last_as(app: &AppHandle) -> Result<Option<String>, String> {
-    let last = app.state::<CaptureState>().last.lock().unwrap().clone().ok_or("no capture yet")?;
-    crate::settings::save_dialog(app, "Save Capture", &last.finished(), last.scale, &last.app_name, last.taken)
+/// A capture for a pile's card, at twice the size it's drawn (pile.ts): of a very tall or very
+/// wide one only the start, which is all that shows, so it's still sharp.
+pub fn pile_picture(img: &RgbaImage) -> Result<Vec<u8>, String> {
+    let (w, h) = start_of(img.width(), img.height());
+    let start = image::imageops::crop_imm(img, 0, 0, w, h);
+    let (tw, th) = fit(w, h, 440, 440);
+    let small = if (tw, th) == (w, h) { start.to_image() } else { image::imageops::thumbnail(&*start, tw, th) };
+    encode_png_fast(&small)
+}
+
+/// How much of a capture a card can show. Its page puts a tall one's top at 55% of the card's
+/// width, and a wide one's left end at 28% of its height, so this is a little more than fits.
+fn start_of(w: u32, h: u32) -> (u32, u32) {
+    let ratio = w as f64 / h as f64;
+    if ratio < 0.25 {
+        (w, h.min((w as f64 * 1.3).ceil() as u32))
+    } else if ratio > 6.0 {
+        (w.min((h as f64 * 7.0).ceil() as u32), h)
+    } else {
+        (w, h)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn capture(id: u64, saved: bool) -> Last {
+        Last {
+            id,
+            image: Arc::new(RgbaImage::new(4, 4)),
+            path: saved.then(|| PathBuf::from("x.png")),
+            rect: (0.0, 0.0, 0.0, 0.0),
+            app_name: String::new(),
+            scale: 2.0,
+            taken: chrono::Local::now(),
+            pointer: None,
+        }
+    }
+
+    fn ids(b: &Burst) -> Vec<u64> {
+        b.items.iter().map(|i| i.id).collect()
+    }
+
+    #[test]
+    fn captures_join_until_the_card_is_done() {
+        let mut b = Burst::default();
+        assert!(!b.add(capture(1, true)));
+        assert!(b.add(capture(2, true)));
+        assert!(b.add(capture(3, true)));
+        b.dealt_with(2);
+        assert_eq!(ids(&b), [1, 3]);
+        assert!(b.add(capture(4, true)));
+        b.open = false; // Copy all
+        assert!(!b.add(capture(5, true)));
+        assert_eq!(ids(&b), [5]);
+        b.dealt_with(5); // the last one: still there to act on, but the next starts over
+        assert_eq!(ids(&b), [5]);
+        assert!(!b.add(capture(6, true)));
+        b.end();
+        assert!(!b.add(capture(7, true)));
+        assert_eq!(ids(&b), [7]);
+    }
+
+    #[test]
+    fn only_a_capture_with_no_file_keeps_its_picture() {
+        let mut b = Burst::default();
+        b.add(capture(1, true));
+        b.add(capture(SESSION_ID_BASE + 1, false));
+        assert_eq!(b.items.iter().map(|i| i.image.width()).collect::<Vec<_>>(), [0, 4]);
+    }
+
+    #[test]
+    fn long_captures_give_enough_of_their_start() {
+        // The card's proportions in the menu and in the corner.
+        for (cw, ch) in [(174.0, 108.0), (168.0, 104.0)] {
+            let (w, h) = start_of(1200, 5400);
+            assert!(w == 1200 && h as f64 * (0.55 * cw / w as f64) >= ch);
+            let (w, h) = start_of(1400, 64);
+            assert!(h == 64 && w as f64 * (0.28 * ch / h as f64) >= cw);
+        }
+        assert_eq!(start_of(1440, 900), (1440, 900));
+        assert_eq!(start_of(100, 500), (100, 130));
+    }
 }

@@ -109,8 +109,6 @@ impl CaptureItems {
                 &PredefinedMenuItem::separator(app)?,
                 &after("timed-window-5", "Window in 5 Seconds", "window")?,
                 &after("timed-screen-5", "Full Screen in 5 Seconds", "screen")?,
-                &PredefinedMenuItem::separator(app)?,
-                &after("timed-choose", "Choose a Delay…", "timed")?,
             ],
         )?;
         if icons {

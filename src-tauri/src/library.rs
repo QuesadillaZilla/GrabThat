@@ -26,7 +26,9 @@ use crate::util::err;
 
 pub const THUMB_W: u32 = 480;
 pub const THUMB_H: u32 = 300;
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
+/// How much of a grabbed text its slip can show, in characters.
+pub const SLIP: usize = 400;
 /// Images the library lists. Other formats are converted to PNG when imported.
 const LISTED: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 /// Formats `sips` converts on import (iPhone photos, GIFs, TIFFs, BMPs).
@@ -99,6 +101,8 @@ pub struct Item {
     /// 0 waiting for text recognition, 1 done, 2 failed.
     pub ocr: i64,
     pub tags: Vec<String>,
+    /// The start of the text, if this is grabbed text. It's shown as a slip and has no picture.
+    pub slip: Option<String>,
     /// For searches: the matching text, with the match between \u{1} and \u{2}.
     pub snippet: Option<String>,
     /// For searches: the window title, with any match marked the same way.
@@ -139,6 +143,8 @@ pub struct Query {
     pub text: Option<String>,
     pub app: Option<String>,
     pub tag: Option<String>,
+    /// "image" or "text" (from Grab Text): only those.
+    pub kind: Option<String>,
     pub favourites: bool,
     /// Unix ms; only captures taken at or after this.
     pub since: Option<i64>,
@@ -154,6 +160,8 @@ pub struct Query {
 pub struct Facets {
     pub total: i64,
     pub favourites: i64,
+    /// How many are grabbed text; the rest are images.
+    pub texts: i64,
     pub apps: Vec<(String, i64)>,
     /// Every tag in use with how many captures have it, A–Z.
     pub tags: Vec<(String, i64)>,
@@ -239,6 +247,18 @@ impl Library {
         Ok(id)
     }
 
+    /// Adds grabbed text whose file is on disk. Returns its id.
+    pub fn add_text(&self, path: &Path, from: &Source, taken: chrono::DateTime<chrono::Local>, text: &str) -> Result<i64, String> {
+        let id = self.add(path, from, taken, 0, 0, 1.0)?;
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE captures SET kind = 'text', text = ?2, ocr = 1 WHERE id = ?1", params![id, text])
+            .inspect_err(|_| {
+                let _ = conn.execute("DELETE FROM captures WHERE id = ?1", [id]);
+            })
+            .map_err(err)?;
+        Ok(id)
+    }
+
     /// Makes a fresh capture's thumbnail and reads its text, in the background.
     pub fn saved(&self, id: i64, image: Arc<RgbaImage>) {
         let _ = self.jobs.send(Job { id, image: Some(image) });
@@ -293,6 +313,10 @@ impl Library {
             filters.push("instr(char(10) || lower(c.tags) || char(10), char(10) || lower(?) || char(10)) > 0".into());
             args.push(t.clone().into());
         }
+        if let Some(k) = &q.kind {
+            filters.push("c.kind = ?".into());
+            args.push(k.clone().into());
+        }
         if q.favourites {
             filters.push("c.favourite = 1".into());
         }
@@ -325,11 +349,11 @@ impl Library {
 
     pub fn facets(&self) -> Result<Facets, String> {
         let conn = self.conn.lock().unwrap();
-        let (total, favourites, pending) = conn
+        let (total, favourites, pending, texts) = conn
             .query_row(
-                "SELECT count(*), coalesce(sum(favourite), 0), coalesce(sum(ocr = 0), 0) FROM captures",
+                "SELECT count(*), coalesce(sum(favourite), 0), coalesce(sum(ocr = 0), 0), coalesce(sum(kind = 'text'), 0) FROM captures",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(err)?;
         let mut stmt = conn
@@ -353,7 +377,7 @@ impl Library {
             .map_err(err)?;
         let mut stmt = conn.prepare("SELECT tags FROM captures WHERE tags != ''").map_err(err)?;
         let all: Vec<String> = stmt.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-        Ok(Facets { total, favourites, apps, tags: count_tags(&all), days, pending })
+        Ok(Facets { total, favourites, texts, apps, tags: count_tags(&all), days, pending })
     }
 
     /// Adds and removes tags on captures. A tag already used elsewhere keeps its spelling.
@@ -571,9 +595,10 @@ impl Library {
             modified: r.get(12)?,
             title: r.get(13)?,
             site: r.get(14)?,
-            snippet: r.get(15)?,
-            title_hit: r.get(16)?,
-            site_hit: r.get(17)?,
+            slip: r.get(15)?,
+            snippet: r.get(16)?,
+            title_hit: r.get(17)?,
+            site_hit: r.get(18)?,
         })
     }
 }
@@ -611,7 +636,7 @@ fn put_row(conn: &Connection, row: &[(String, Value)]) -> Result<(), String> {
 /// Saves a capture's annotations (?2) and, if they changed, when (?3).
 const SET_DOC: &str = "UPDATE captures SET modified = CASE WHEN doc IS ?2 THEN modified ELSE ?3 END, doc = ?2 WHERE id = ?1";
 
-const COLUMNS: &str = "c.id, c.path, c.name, c.app, c.taken, c.width, c.height, c.scale, c.favourite, c.ocr, c.tags, c.doc IS NOT NULL, coalesce(c.modified, c.taken), c.title, c.site";
+const COLUMNS: &str = "c.id, c.path, c.name, c.app, c.taken, c.width, c.height, c.scale, c.favourite, c.ocr, c.tags, c.doc IS NOT NULL, coalesce(c.modified, c.taken), c.title, c.site, CASE WHEN c.kind = 'text' THEN substr(c.text, 1, 400) END"; // SLIP
 
 /// Tags are stored one per line in `captures.tags` (so search sees them as words).
 fn split_tags(s: &str) -> Vec<String> {
@@ -769,6 +794,16 @@ fn migrate_to(conn: &Connection, to: i64) -> Result<(), String> {
             ",
         )?;
     }
+    if version < 8 && to >= 8 {
+        // v8: whether it's an image or grabbed text.
+        step(
+            conn,
+            "
+            ALTER TABLE captures ADD COLUMN kind TEXT NOT NULL DEFAULT 'image';
+            PRAGMA user_version = 8;
+            ",
+        )?;
+    }
     Ok(())
 }
 
@@ -858,6 +893,9 @@ fn stem(path: &Path) -> String {
 fn process(app: &AppHandle, job: &Job) -> Result<(), String> {
     let lib = get(app)?;
     let item = lib.get(job.id)?;
+    if item.slip.is_some() {
+        return Ok(()); // nothing to picture or read
+    }
     let image = match &job.image {
         Some(img) => img.clone(),
         None => Arc::new(image::open(&item.path).map_err(err)?.to_rgba8()),
@@ -940,22 +978,22 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
     if recovered > 0 {
         log::info!("library: recovered {recovered} interrupted captures");
     }
-    let known: Vec<(Lost, String, i64)> = {
+    let known: Vec<(Lost, String, i64, bool)> = {
         let conn = lib.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, taken, width, height, path, ocr FROM captures").map_err(err)?;
+        let mut stmt = conn.prepare("SELECT id, taken, width, height, path, ocr, kind = 'text' FROM captures").map_err(err)?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((Lost { id: r.get(0)?, taken: r.get(1)?, width: r.get(2)?, height: r.get(3)? }, r.get(4)?, r.get(5)?))
+                Ok((Lost { id: r.get(0)?, taken: r.get(1)?, width: r.get(2)?, height: r.get(3)? }, r.get(4)?, r.get(5)?, r.get(6)?))
             })
             .map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let mut changed = false;
     let mut queue = Vec::new();
-    let known_paths: std::collections::HashSet<String> = known.iter().map(|(_, p, _)| p.clone()).collect();
+    let known_paths: std::collections::HashSet<String> = known.iter().map(|(_, p, ..)| p.clone()).collect();
     let total = known.len();
     let mut lost = Vec::new();
-    for (row, path, ocr) in known {
+    for (row, path, ocr, text) in known {
         if !Path::new(&path).exists() {
             lost.push(row);
         } else if is_dead_placeholder(Path::new(&path)) {
@@ -965,7 +1003,7 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
             let _ = std::fs::remove_file(&path);
             lib.forget(row.id);
             changed = true;
-        } else if ocr == 0 || !lib.thumb_path(row.id).exists() {
+        } else if !text && (ocr == 0 || !lib.thumb_path(row.id).exists()) {
             queue.push(row.id);
         }
     }
@@ -1414,8 +1452,28 @@ mod tests {
     }
 
     #[test]
+    fn grabbed_text_is_a_kind_of_its_own() {
+        let (lib, dir) = scratch("kinds");
+        let (from, now) = (Source::new("Mail", ""), chrono::Local::now());
+        let image = lib.add(&dir.join("a.png"), &from, now, 1, 1, 1.0).unwrap();
+        let long = format!("Order 4471 {}", "é".repeat(SLIP));
+        let text = lib.add_text(&dir.join("b.txt"), &from, now, &long).unwrap();
+        let of = |kind: &str| lib.list(&Query { kind: Some(kind.into()), ..Default::default() }).unwrap().iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!((of("image"), of("text")), (vec![image], vec![text]));
+        let item = lib.get(text).unwrap();
+        assert_eq!((item.ocr, item.slip.unwrap().chars().count()), (1, SLIP), "read already, and only its start is listed");
+        assert_eq!(lib.get(image).unwrap().slip, None);
+        assert_eq!(lib.info(text).unwrap().text, long);
+        let f = lib.facets().unwrap();
+        assert_eq!((f.total, f.texts, f.pending), (2, 1, 1));
+        let found = lib.list(&Query { text: Some("4471".into()), ..Default::default() }).unwrap();
+        assert_eq!(found[0].id, text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_library_from_an_older_version_still_works() {
-        for version in [4, 5, 6] {
+        for version in [4, 5, 6, 7] {
             upgrades_from(version);
         }
     }

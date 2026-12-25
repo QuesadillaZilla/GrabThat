@@ -1,6 +1,7 @@
 //! Commands for a capture in progress: the overlay, timed and scrolling captures, the
 //! after-capture card, dragging captures out, and pins.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use tauri::ipc::Response;
@@ -43,8 +44,18 @@ pub fn overlay_ready(app: AppHandle, state: State<'_, CaptureState>) -> Result<(
 }
 
 #[tauri::command]
-pub fn finish_region(app: AppHandle, x: f64, y: f64, width: f64, height: f64, mode: Option<capture::Mode>, delay: Option<u32>) -> Result<(), String> {
-    capture::finish_region(&app, x, y, width, height, mode, delay)
+#[allow(clippy::too_many_arguments)]
+pub fn finish_region(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    mode: Option<capture::Mode>,
+    delay: Option<u32>,
+    fold: Option<bool>,
+) -> Result<(), String> {
+    capture::finish_region(&app, x, y, width, height, mode, delay, fold.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -71,28 +82,31 @@ pub fn cancel_region(app: AppHandle) {
 /// way first, and comes back when the capture ends (capture::bring_back).
 #[tauri::command]
 pub fn capture_in_app(app: AppHandle, kind: String) {
-    std::thread::spawn(move || {
-        capture::hide_for_capture(&app);
-        let f: fn(&AppHandle) -> Result<(), String> = match kind.as_str() {
-            "capture" => capture::start_capture_screen,
-            "window" => capture::start_window_capture,
-            "full" => capture::capture_fullscreen,
-            "text" => capture::start_text_capture,
-            "repeat" => capture::repeat_last_region,
+    let what = move |app: &AppHandle| {
+        capture::hide_for_capture(app);
+        match kind.as_str() {
+            "capture" => capture::start_capture_screen(app),
+            "window" => capture::start_window_capture(app),
+            "full" => capture::capture_fullscreen(app),
+            "text" => capture::start_text_capture(app),
+            "repeat" => capture::repeat_last_region(app),
             #[cfg(target_os = "macos")]
-            "scroll" => scroll::start_or_finish,
-            _ => capture::start_region_capture,
-        };
-        if let Err(e) = f(&app) {
-            log::error!("capture failed: {e}");
-            capture::report_error(&app, e);
+            "scroll" => scroll::start_or_finish(app),
+            _ => capture::start_region_capture(app),
         }
-    });
+    };
+    capture::attempt(&app, Arc::new(what));
 }
 
 #[tauri::command]
 pub fn cancel_timed(app: AppHandle) {
     capture::cancel_timed(&app);
+}
+
+/// The countdown's window or its frame has drawn itself; both take over from the capture screen.
+#[tauri::command]
+pub fn countdown_drawn(state: State<'_, CaptureState>) {
+    state.countdown_drawn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The scrolling capture panel's buttons; see `scroll::control`.
@@ -109,10 +123,51 @@ pub async fn last_thumbnail(app: AppHandle) -> Result<Response, String> {
     capture::last_thumbnail(&app).map(Response::new)
 }
 
-/// Writes the card's capture to a file to drag. Returns its path, for `drag_begin`.
+/// A small picture of a capture on the card.
 #[tauri::command]
-pub async fn card_drag(app: AppHandle) -> Result<String, String> {
-    dragout::prepare_last(&app, &app.state::<capture::CaptureState>())
+pub async fn card_picture(app: AppHandle, id: u64) -> Result<Response, String> {
+    capture::pile_picture(&capture::on_card(&app, id)?.finished()).map(Response::new)
+}
+
+/// A small picture of what the last Grab Text read.
+#[tauri::command]
+pub async fn card_grabbed(app: AppHandle) -> Result<Response, String> {
+    capture::grabbed_picture(&app).map(Response::new)
+}
+
+/// Writes captures on the card to files to drag. Returns their paths, for `drag_begin`.
+#[tauri::command]
+pub async fn card_drag(app: AppHandle, ids: Vec<u64>) -> Result<Vec<String>, String> {
+    dragout::prepare_from_card(&app, &ids)
+}
+
+/// "Copy all": every capture on the card at once. The next capture starts a new pile.
+#[tauri::command]
+pub async fn card_copy_all(app: AppHandle, ids: Vec<u64>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    dragout::copy_files(dragout::prepare_from_card(&app, &ids)?)?;
+    #[cfg(not(target_os = "macos"))]
+    return Err("copying several pictures is only on the Mac".into());
+    capture::end_burst(&app);
+    Ok(())
+}
+
+/// The arrow keys go to the card while the pointer is over its pile.
+#[tauri::command]
+pub fn card_keys(app: AppHandle, on: bool) {
+    capture::card_keys(&app, on);
+}
+
+/// Closes the card, unless something newer than `shown` has come up on it meanwhile.
+#[tauri::command]
+pub fn card_dismiss(app: AppHandle, shown: u64) {
+    capture::dismiss_card(&app, shown);
+}
+
+/// Try Again on a failed capture.
+#[tauri::command]
+pub fn card_try_again(app: AppHandle, shown: u64) {
+    capture::try_again(&app, shown);
 }
 
 /// Starts dragging prepared files. False if the mouse button was already let go.
@@ -133,33 +188,27 @@ pub async fn share_files(window: tauri::WebviewWindow, files: Vec<String>, at: [
     }
 }
 
-/// The corner card's buttons. The card goes once the action has worked, so a failure can be
-/// said on it. Save leaves it to the card, which stays if the dialog is cancelled (`None`).
+/// The corner card's buttons, on one of its captures. The card takes it off the pile, or
+/// closes, once the action has worked, so a failure can be said on it. Save gives the file's
+/// path, or `None` if its dialog was cancelled.
 #[tauri::command]
-pub async fn card_action(app: AppHandle, action: String) -> Result<Option<String>, String> {
-    match action.as_str() {
-        "edit" => {
-            editor::open(&app)?;
-            capture::hide_card(&app);
-            Ok(None)
+pub async fn card_action(app: AppHandle, action: String, id: u64) -> Result<Option<String>, String> {
+    let done = match action.as_str() {
+        "edit" => editor::open_from_card(&app, id).map(|_| None),
+        "save" => {
+            let c = capture::on_card(&app, id)?;
+            let saved = crate::settings::save_dialog(&app, "Save Capture", &c.finished(), c.scale, &c.app_name, c.taken)?;
+            if saved.is_none() {
+                return Ok(None);
+            }
+            Ok(saved)
         }
-        "save" => capture::save_last_as(&app),
-        "pin" => {
-            capture::pin_last(&app)?;
-            capture::hide_card(&app);
-            Ok(None)
-        }
-        "copy_image" => {
-            capture::copy_grabbed_image(&app)?;
-            capture::hide_card(&app);
-            Ok(None)
-        }
-        "dismiss" => {
-            capture::hide_card(&app);
-            Ok(None)
-        }
+        "pin" => capture::pin_from_card(&app, id).map(|_| None),
+        "copy_image" => return capture::copy_grabbed_image(&app).map(|_| None),
         other => Err(format!("unknown card action {other}")),
-    }
+    }?;
+    capture::dealt_with(&app, id);
+    Ok(done)
 }
 
 #[tauri::command]

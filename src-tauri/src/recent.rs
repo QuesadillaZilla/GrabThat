@@ -1,5 +1,5 @@
 //! Recent Captures in the menu bar icon's menu (PRD SH-1): the newest captures with small
-//! pictures of them. Choosing one opens it in the editor.
+//! pictures of them. Choosing one opens it in the editor, so grabbed text isn't here.
 
 use std::sync::mpsc::channel;
 use std::time::Duration;
@@ -56,7 +56,7 @@ pub fn watch(app: &AppHandle, menu: Submenu<Wry>) {
 type Shown = Vec<(i64, String, i64)>;
 
 fn fill(app: &AppHandle, menu: &Submenu<Wry>, shown: &mut Option<Shown>) -> Result<(), String> {
-    let items: Vec<Item> = library::get(app)?.list(&Query { limit: Some(SHOWN), ..Default::default() })?;
+    let items: Vec<Item> = library::get(app)?.list(&Query { limit: Some(SHOWN), kind: Some("image".into()), ..Default::default() })?;
     let now: Shown = items.iter().filter(|i| !i.missing).map(|i| (i.id, title(i), i.thumb_rev)).collect();
     if shown.as_ref() == Some(&now) {
         return Ok(());

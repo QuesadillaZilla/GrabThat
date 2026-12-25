@@ -22,8 +22,6 @@ struct OverlayStart {
     delay: Option<u32>,
     /// Show the bar with every kind of capture: not when the kind was already chosen in a menu.
     bar: bool,
-    /// Open its delay choices straight away.
-    choose_delay: bool,
     /// Where the pointer was (x, y, w, h in points on this display), and whether it's to show.
     pointer: Option<(f64, f64, f64, f64)>,
     show_pointer: bool,
@@ -32,7 +30,6 @@ struct OverlayStart {
     /// Copies and exports are halved to 1x, so an exact size needs twice the pixels.
     one_x: bool,
     last_size: Option<(u32, u32)>,
-    last_delay: Option<u32>,
 }
 
 /// What the overlay's bar does when it opens.
@@ -41,8 +38,6 @@ pub(super) enum Bar {
     /// A menu already said what to capture.
     Hidden,
     Shown,
-    /// Shown, with its delay choices open.
-    Delay,
 }
 
 /// The capture screen, for the shortcut and the Capture button: ready for a region, with the
@@ -71,6 +66,16 @@ pub fn start_window_capture(app: &AppHandle) -> Result<(), String> {
 pub fn start_scroll_capture(app: &AppHandle) -> Result<(), String> {
     start_region(app, Mode::Scroll)
 }
+
+/// Tries a failed capture again: its kind and delay are known, what to capture is chosen anew.
+fn again(mode: Mode, delay: Option<u32>) -> Attempt {
+    Arc::new(move |app| match (mode, delay) {
+        (Mode::Screen, Some(secs)) => start_timed(app, secs, Timed::Screen),
+        (Mode::Screen, None) => capture_fullscreen(app),
+        _ => start_region_with(app, mode, delay, Bar::Hidden),
+    })
+}
+
 /// The windows the overlay can highlight, for the capture in progress.
 pub fn overlay_windows(app: &AppHandle) -> Vec<OverlayWindow> {
     app.state::<CaptureState>().frozen.lock().unwrap().as_ref().map(|f| f.windows.clone()).unwrap_or_default()
@@ -83,7 +88,8 @@ fn start_region(app: &AppHandle, mode: Mode) -> Result<(), String> {
 pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>, bar: Bar) -> Result<(), String> {
     let started = Instant::now();
     ensure_permission()?;
-    if app.state::<CaptureState>().frozen.lock().unwrap().is_some() {
+    let state = app.state::<CaptureState>();
+    if state.frozen.lock().unwrap().is_some() || state.folding.lock().unwrap().is_some() {
         return Ok(()); // a selection is already on screen
     }
     let (app_name, app_pid) = front_app();
@@ -103,13 +109,11 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
         mode,
         delay,
         bar: bar != Bar::Hidden,
-        choose_delay: bar == Bar::Delay,
         pointer: pointer.as_ref().map(|p| (p.rect.0 - display.x, p.rect.1 - display.y, p.rect.2, p.rect.3)),
         show_pointer: settings.show_pointer,
         adjust: !settings.capture_on_release,
         one_x: settings.export.one_x,
         last_size: settings.last_size,
-        last_delay: settings.last_delay,
     };
     *app.state::<CaptureState>().frozen.lock().unwrap() =
         Some(Frozen { mode, windows, image, display, app_name, app_pid, started, pointer });
@@ -196,8 +200,9 @@ pub fn overlay_pointer(app: &AppHandle) -> Result<Vec<u8>, String> {
 
 /// Crops the frozen display to the selection (given in overlay CSS pixels) and delivers it.
 /// With a delay the selection only marks the area, which is captured live after a countdown.
+/// `fold`: the overlay stays for the start of that, to fold its controls into the countdown.
 #[allow(clippy::too_many_arguments)]
-pub fn finish_region(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, mode: Option<Mode>, delay: Option<u32>) -> Result<(), String> {
+pub fn finish_region(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, mode: Option<Mode>, delay: Option<u32>, fold: bool) -> Result<(), String> {
     let frozen = app
         .state::<CaptureState>()
         .frozen
@@ -205,14 +210,18 @@ pub fn finish_region(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, mode: Opti
         .unwrap()
         .take()
         .ok_or("no capture in progress")?;
-    hide_overlay(app);
-    restore_focus(frozen.app_pid);
+    let mode = mode.unwrap_or(frozen.mode);
+    if fold && delay.is_some() && mode != Mode::Text && mode != Mode::Scroll {
+        *app.state::<CaptureState>().folding.lock().unwrap() = Some(frozen.app_pid);
+    } else {
+        hide_overlay(app);
+        restore_focus(frozen.app_pid);
+    }
 
     let (px, py, pw, ph) = crop_px(&frozen.image, frozen.display.w, (x, y, w, h));
     let d = frozen.display;
     let scale = frozen.image.width() as f64 / d.w;
     let rect = (d.x + x, d.y + y, w, h);
-    let mode = mode.unwrap_or(frozen.mode);
     if mode != Mode::Text && mode != Mode::Scroll {
         *app.state::<CaptureState>().last_region.lock().unwrap() = Some((d.id, rect.0, rect.1, w, h));
     }
@@ -225,8 +234,7 @@ pub fn finish_region(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, mode: Opti
         let from = Source::in_rect(&frozen.windows, &d, rect, &frozen.app_name);
         let pointer = frozen.pointer.filter(|_| super::pointer::show(&app)).and_then(|p| p.on(rect, scale, (0.0, 0.0)));
         if let Err(e) = finish_crop(&app, cropped, mode, d, rect, frozen.started, from, pointer, delay) {
-            log::error!("capture failed: {e}");
-            report_error(&app, e);
+            report_failed(&app, e, again(mode, delay));
         }
     });
     Ok(())
@@ -245,7 +253,7 @@ fn finish_crop(
     delay: Option<u32>,
 ) -> Result<(), String> {
     if mode == Mode::Text {
-        return grab_text(app, cropped, started, d, from.app);
+        return grab_text(app, cropped, started, d, from);
     }
     #[cfg(target_os = "macos")]
     if mode == Mode::Scroll {
@@ -253,7 +261,9 @@ fn finish_crop(
     }
     if let Some(secs) = delay {
         // Timed: the selection only marks the area. Count down, then capture it live.
-        let done = countdown(app, &d, secs.clamp(1, MAX_DELAY), Timed::Region, Some(rect))?;
+        let done = countdown(app, &d, secs.clamp(1, MAX_DELAY), Timed::Region, rect);
+        end_fold(app); // in case it stopped before the countdown took over
+        let done = done?;
         return if done { capture_rect(app, d.id, rect, Instant::now(), &from.app) } else { Ok(()) };
     }
     deliver(app, cropped, started, "region", d, rect, from, pointer)
@@ -296,9 +306,11 @@ fn capture_rect(
     let pointer = pointer.and_then(|p| p.on((x, y, w, h), image.width() as f64 / display.w, (0.0, 0.0)));
     deliver(app, cropped, started, "region", display, (x, y, w, h), from, pointer)
 }
-/// Reads the text in a region and copies it. The image itself isn't saved or added to the
-/// recent captures, but the card can still copy it if the text isn't what was wanted.
-fn grab_text(app: &AppHandle, img: RgbaImage, started: Instant, display: Display, app_name: String) -> Result<(), String> {
+
+/// Reads the text in a region, copies it and keeps it in the library, if there was any. The
+/// picture is never saved: it's only held until the next Grab Text, for the card's scan and in
+/// case it's wanted instead of the text.
+fn grab_text(app: &AppHandle, img: RgbaImage, started: Instant, display: Display, from: Source) -> Result<(), String> {
     let t = Instant::now();
     let lines = crate::ocr::recognize(&img)?;
     log::info!("recognised {} lines in {} ms", lines.len(), t.elapsed().as_millis());
@@ -310,20 +322,33 @@ fn grab_text(app: &AppHandle, img: RgbaImage, started: Instant, display: Display
     log::info!("grab text: {} chars on clipboard after {total_ms} ms", text.len());
 
     let (w, h) = (img.width(), img.height());
+    let kept = if text.is_empty() { Ok(()) } else { super::deliver::keep_text(app, &from, &text) };
+    if let Err(e) = &kept {
+        log::error!("grabbed text not kept: {e}");
+    }
     *app.state::<CaptureState>().grabbed.lock().unwrap() = Some(Arc::new(img));
-    let preview: String = text.chars().take(400).collect();
+    let preview: String = text.chars().take(crate::library::SLIP).collect();
     let done = CaptureDone {
         width: w,
         height: h,
-        app: app_name,
+        app: from.app,
         total_ms,
         kind: "text",
         text: Some(preview),
         lines: lines.len(),
-        problem: None,
+        marks: lines.iter().map(|l| [l.x / w as f64, l.y / h as f64, l.w / w as f64, l.h / h as f64]).collect(),
+        id: 0,
+        scale: display.scale,
+        problem: kept.err().map(|e| format!("Not in your Library: {e}")),
     };
     show_card(app, &display, &done);
     Ok(())
+}
+
+/// The region behind the last Grab Text, small, for the card to scan.
+pub fn grabbed_picture(app: &AppHandle) -> Result<Vec<u8>, String> {
+    let img = app.state::<CaptureState>().grabbed.lock().unwrap().clone().ok_or("nothing grabbed")?;
+    pile_picture(&img)
 }
 
 /// The card's "Copy image instead" after Grab Text.
@@ -344,11 +369,10 @@ pub fn finish_screen(app: &AppHandle, delay: Option<u32>) -> Result<(), String> 
         let app = app.clone();
         std::thread::spawn(move || {
             let rect = (d.x, d.y, d.w, d.h);
-            let result = countdown(&app, &d, secs.clamp(1, MAX_DELAY), Timed::Screen, Some(rect))
+            let result = countdown(&app, &d, secs.clamp(1, MAX_DELAY), Timed::Screen, rect)
                 .and_then(|done| if done { capture_rect(&app, d.id, rect, Instant::now(), &frozen.app_name) } else { Ok(()) });
             if let Err(e) = result {
-                log::error!("timed capture failed: {e}");
-                report_error(&app, e);
+                report_failed(&app, e, again(Mode::Screen, delay));
             }
         });
         return Ok(());
@@ -361,8 +385,7 @@ pub fn finish_screen(app: &AppHandle, delay: Option<u32>) -> Result<(), String> 
         let scale = frozen.image.width() as f64 / d.w;
         let pointer = frozen.pointer.filter(|_| super::pointer::show(&app)).and_then(|p| p.on(rect, scale, (0.0, 0.0)));
         if let Err(e) = deliver(&app, frozen.image, frozen.started, "fullscreen", d, rect, from, pointer) {
-            log::error!("full-screen capture failed: {e}");
-            report_error(&app, e);
+            report_failed(&app, e, again(Mode::Screen, delay));
         }
     });
     Ok(())
@@ -382,11 +405,11 @@ pub fn finish_window(app: &AppHandle, id: u32, delay: Option<u32>) -> Result<(),
     std::thread::spawn(move || {
         if let Some(secs) = delay {
             // Timed: count down first, then capture the window as it is then.
-            match countdown(&app, &d, secs.clamp(1, MAX_DELAY), Timed::Window, Some(rect)) {
+            match countdown(&app, &d, secs.clamp(1, MAX_DELAY), Timed::Window, rect) {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(e) => {
-                    report_error(&app, e);
+                    report_failed(&app, e, again(Mode::Window, delay));
                     return;
                 }
             }
@@ -418,8 +441,7 @@ pub fn finish_window(app: &AppHandle, id: u32, delay: Option<u32>) -> Result<(),
         }
         let started = if delay.is_some() { Instant::now() } else { frozen.started };
         if let Err(e) = deliver(&app, img, started, "window", d, rect, from, pointer) {
-            log::error!("window capture failed: {e}");
-            report_error(&app, e);
+            report_failed(&app, e, again(Mode::Window, delay));
         }
     });
     Ok(())
@@ -462,7 +484,7 @@ pub fn cancel_region(app: &AppHandle) {
     }
 }
 
-fn hide_overlay(app: &AppHandle) {
+pub(super) fn hide_overlay(app: &AppHandle) {
     if let Some(o) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = o.hide();
         // It can let go of the frozen screen now.

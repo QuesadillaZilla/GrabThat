@@ -1,227 +1,340 @@
+<script module lang="ts">
+  export type Action = "edit" | "save" | "pin" | "copy_image" | "again" | "dismiss";
+  export type Done = {
+    id: number;
+    width: number;
+    height: number;
+    scale: number;
+    app: string;
+    kind: string;
+    text: string | null;
+    lines: number;
+    /** Where those lines are in the picture: x, y, width, height, as fractions of its size. */
+    marks: [number, number, number, number][];
+    problem: string | null;
+    /** It joins the captures already on the card. */
+    joins: boolean;
+    /** What the card shows, counted up: closing it names this, so it can't close a newer one. */
+    shown: number;
+  };
+</script>
+
 <script lang="ts">
-  // After-capture card (PRD IC-7, §9.1): the capture is already on the clipboard.
-  // Fades after 5 s; hovering pauses the countdown, and leaving carries it on.
+  // The after-capture card (PRD IC-7, IC-25; its window: src-tauri/src/capture/card.rs; the
+  // numbers: docs/MENU-AND-CARD-SPEC.md). Captures taken while it's up land on a pile, newest in
+  // front, to scroll through; Edit, Save and Pin act on the front one and take it off. Every
+  // capture is already in the Library, so nothing here can lose one. The card goes by itself, and
+  // waits while the pointer is on it. Text and failures have CardNote.svelte instead,
+  // which shares the styles marked :global here.
   import { invoke } from "@tauri-apps/api/core";
-  import Glyph from "./Glyph.svelte";
   import { onMount } from "svelte";
+  import { pngUrl } from "./blobUrl";
+  import { Browse } from "./browse.svelte";
+  import CardNote from "./CardNote.svelte";
+  import CloseX from "./CloseX.svelte";
   import { dragOut } from "./dragOut";
   import { onEvent } from "./events";
-  import { pngUrl } from "./blobUrl";
-  import CloseX from "./CloseX.svelte";
+  import { CARD_POSES, poseStyle } from "./pile";
+  import PilePicture from "./PilePicture.svelte";
 
-  type Done = { width: number; height: number; app: string; kind: string; text: string | null; lines: number; problem: string | null };
+  type Item = { id: number; w: number; h: number; scale: number; app: string; src: string | null; gone: boolean };
 
-  const LIFETIME = 5000;
-  /** How long "Saved" shows before the card goes. */
+  const ONE = 5000;
+  const MANY = 8000;
+  /** How long it stays after the last capture was saved or all were copied, or edited or pinned. */
   const SAVED_FOR = 2500;
+  const LEFT_FOR = 900;
+  /** The landing, and the shorter one for captures less than a second apart. */
+  const LAND = 1170;
+  const LAND_QUICK = 460;
+  const QUICK = 1000;
+  /** Copied text says when its scan is over (1.9 s); this is in case it never does. */
+  const SCAN_MOST = 4000;
+  const SAY = 1100;
+  const life = (n: number) => (n > 1 ? MANY : ONE);
 
-  let info = $state<Done | null>(null);
+  /** Newest first. One taken off stays, marked, until it has dropped away. */
+  let items = $state<Item[]>([]);
+  /** Anything but a plain capture. */
+  let note = $state.raw<Done | null>(null);
   let thumb = $state<string | null>(null);
-  let hovering = $state(false);
-  /** The picture is being dragged out: the card stays until that's over. */
-  let dragging = $state(false);
-  /** What went wrong dragging the picture out, or with one of the buttons; shown in the hint. */
-  let dragProblem = $state<string | null>(null);
-  /** An action is under way, such as the Save dialog: the card waits for it. */
-  let busy = $state(false);
-  /** The name of the file just saved, shown for a moment. */
   let savedAs = $state<string | null>(null);
-  let run = 0; // which capture the card is showing
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** What's left of the countdown, and when it last started running: hovering pauses it, and
-      leaving carries on from there rather than starting again (the bar pauses with it). */
-  let left = LIFETIME;
-  let since = 0;
+  let shown = 0;
+  let landed = 0; // when the last capture arrived
+  let run = $state(0);
+  let landing = $state<"no" | "full" | "quick">("no");
+  /** How many Copy all copied; the pile has squared up. */
+  let done = $state(0);
+  /** What just happened, instead of the count. */
+  let said = $state("");
+  let problem = $state<string | null>(null);
 
-  /** The countdown bar: a new object restarts it, so it always matches the time left. */
-  let bar = $state.raw({ ms: LIFETIME });
+  let hovering = $state(false);
+  /** Another capture is being taken: the card waits to see if it joins. */
+  let capturing = $state(false);
+  let dragging = $state(false);
+  /** A button is at work, such as Save's window. */
+  let busy = $state(false);
+  let landTimer: ReturnType<typeof setTimeout> | undefined;
+  let sayTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** Starts the countdown over. */
-  function restart(ms = LIFETIME) {
-    left = ms;
-    bar = { ms };
-    arm();
+  const live = $derived(items.filter((i) => !i.gone));
+  const browse: Browse = new Browse(() => (done ? 0 : live.length - 1));
+  const front = $derived(live[Math.min(browse.at, live.length - 1)]);
+  const title = $derived(
+    said || (done ? `All ${done} copied` : live.length < 2 ? "Grabbed" : browse.at ? `${browse.at + 1} of ${live.length}` : `${live.length} grabbed`),
+  );
+
+  /** The countdown: how long it was and what's left. A new object starts it over. */
+  let clock = $state.raw({ ms: ONE, left: ONE });
+  const held = $derived(hovering || capturing || dragging || busy || landing !== "no" || (!!note?.problem && !savedAs));
+  $effect(() => {
+    const c = clock;
+    if (held) return;
+    const since = Date.now();
+    const timer = setTimeout(dismiss, c.left);
+    return () => {
+      clearTimeout(timer);
+      c.left = Math.max(0, c.left - (Date.now() - since));
+    };
+  });
+  const restart = (ms: number) => (clock = { ms, left: ms });
+
+  // The arrow keys, only while the pointer is over a pile.
+  const keys = $derived(hovering && live.length > 1 && !done && !note);
+  $effect(() => {
+    if (!keys) return;
+    invoke("card_keys", { on: true }).catch((e) => console.error("no arrow keys", e));
+    return () => void invoke("card_keys", { on: false }).catch(() => {});
+  });
+
+  function dismiss() {
+    invoke("card_dismiss", { shown }).catch((e) => console.error("the card didn't close", e));
   }
 
-  function arm() {
-    clearTimeout(timer);
-    timer = undefined;
-    // A problem stays until it's dismissed.
-    if (hovering || dragging || busy || (info?.problem && !savedAs)) return;
-    since = Date.now();
-    timer = setTimeout(() => act("dismiss"), left);
-  }
-
-  /** The pointer came onto the card or left it: hovering holds the countdown. Told both by the
-   *  page's own mouse events and by the app (`card:hover`), which sees the pointer even while
-   *  another app is active and the page gets no mouse events at all. */
-  function setHover(on: boolean) {
-    if (on === hovering) return;
-    hovering = on;
-    if (on) pause();
-    else arm();
-  }
-
-  function pause() {
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    timer = undefined;
-    left = Math.max(0, left - (Date.now() - since));
+  function forget(list: Item[]) {
+    for (const i of list) if (i.src) URL.revokeObjectURL(i.src);
   }
 
   async function show(d: Done) {
-    info = d;
-    dragProblem = null;
-    // The card is reused, and a hidden window gets no mouseleave: after a click on one of its
-    // buttons it still thought the pointer was over it, so the next card never faded.
-    hovering = false;
-    dragging = false;
-    busy = false;
-    savedAs = null;
-    // Not the last capture's picture while this one's loads.
+    shown = d.shown;
+    // The card is reused, and a hidden window gets no mouseleave.
+    if (!d.joins) hovering = false;
+    busy = dragging = false;
+    savedAs = problem = null;
+    clearTimeout(sayTimer);
+    said = "";
+    done = 0;
+    browse.reset();
+    clearTimeout(landTimer);
     if (thumb) URL.revokeObjectURL(thumb);
     thumb = null;
-    const mine = ++run;
-    restart(); // also stops the last capture's countdown, which would close this one early
-    if (d.kind === "text" || d.kind === "error") return; // Grab Text shows the text, not a thumbnail
+    if (!d.id || d.problem) {
+      note = d;
+      run++;
+      // Copied text is scanned off its picture first; the countdown starts after.
+      landing = d.text && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "full" : "no";
+      if (landing !== "no") landTimer = setTimeout(() => (landing = "no"), SCAN_MOST);
+      forget(items);
+      items = [];
+      restart(ONE);
+      const scan = landing !== "no";
+      const src = d.id ? await picture(d.id) : scan ? await picture(null) : null;
+      if (shown === d.shown) {
+        thumb = src;
+        if (scan && !src) landing = "no"; // just the slip, then
+      } else if (src) URL.revokeObjectURL(src);
+      return;
+    }
+    note = null;
+    const now = Date.now();
+    const soon = d.joins && now - landed < QUICK;
+    landed = now;
+    const item: Item = { id: d.id, w: d.width, h: d.height, scale: d.scale, app: d.app, src: null, gone: false };
+    if (!d.joins) forget(items);
+    items = [item, ...(d.joins ? items.filter((i) => !i.gone) : [])];
+    run++;
+    landing = matchMedia("(prefers-reduced-motion: reduce)").matches ? "no" : soon ? "quick" : "full";
+    landTimer = setTimeout(() => (landing = "no"), soon ? LAND_QUICK : LAND);
+    restart(life(live.length));
+    const src = await picture(d.id);
+    const mine = items.find((i) => i.id === d.id);
+    if (mine) mine.src = src;
+    else if (src) URL.revokeObjectURL(src);
+  }
+
+  /** A capture on the card, or with null what Grab Text read. */
+  const picture = (id: number | null) =>
+    (id === null ? invoke<ArrayBuffer>("card_grabbed") : invoke<ArrayBuffer>("card_picture", { id })).then(pngUrl, (e) => {
+      console.error("no picture for the card", e);
+      return null;
+    });
+
+  const SAID: Partial<Record<Action, string>> = { edit: "Opening", save: "Saved", pin: "Pinned" };
+  const DID: Record<Action, string> = { edit: "open the editor", save: "save it", pin: "pin it", copy_image: "copy the image", again: "try again", dismiss: "close the card" };
+
+  async function act(action: Action) {
+    if (action === "dismiss") return dismiss();
+    if (busy) return;
+    if (action === "again") {
+      busy = true; // until the card has gone
+      return void invoke("card_try_again", { shown }).catch((e) => ((busy = false), failed(`Couldn't try again: ${e}`)));
+    }
+    browse.rest();
+    const id = note ? note.id : front?.id;
+    if (id === undefined) return;
+    const mine = shown;
+    problem = null;
+    busy = true;
     try {
-      const buf = await invoke<ArrayBuffer>("last_thumbnail");
-      if (run !== mine) return; // a newer capture took over meanwhile
-      if (thumb) URL.revokeObjectURL(thumb);
-      thumb = pngUrl(buf);
+      const saved = await invoke<string | null>("card_action", { action, id });
+      // Something newer may have come up meanwhile. This one has still left the pile.
+      if (shown === mine) busy = false;
+      if (action === "save" && !saved) return; // cancelled: it's still here, and the countdown carries on
+      if (note) {
+        if (shown !== mine) return;
+        if (!saved) return dismiss();
+        savedAs = saved.split(/[\\/]/).pop() ?? saved;
+        return void restart(SAVED_FOR);
+      }
+      took(id, SAID[action]!, action === "save" ? SAVED_FOR : LEFT_FOR);
     } catch (e) {
-      console.error("thumbnail failed", e);
+      console.error("card action failed", action, e);
+      if (shown !== mine) return;
+      busy = false;
+      failed(`Couldn't ${DID[action]}: ${e}`);
     }
   }
 
-  /** Drag the picture into another app or a folder. Once it's taken, the card is done. */
-  function onDrag(e: PointerEvent) {
+  function failed(what: string) {
+    problem = what;
+    restart(life(live.length));
+  }
+
+  /** A capture was edited, saved or pinned: it drops off the pile, or the card says so and goes. */
+  function took(id: number, what: string, stay: number) {
+    const item = live.find((i) => i.id === id);
+    if (!item) return;
+    clearTimeout(sayTimer);
+    said = what;
+    if (live.length < 2) return void restart(stay);
+    const at = Math.min(browse.at, live.length - 2);
+    item.gone = true;
+    browse.go(at);
+    sayTimer = setTimeout(() => (said = ""), SAY);
+    restart(life(live.length));
+    setTimeout(() => {
+      forget(items.filter((i) => i === item || i.id === id));
+      items = items.filter((i) => i.id !== id);
+    }, 500);
+  }
+
+  async function copyAll() {
+    if (busy || done || live.length < 2) return;
+    browse.rest();
+    const mine = shown;
+    problem = null;
+    busy = true;
+    try {
+      const ids = live.map((i) => i.id).reverse(); // in the order they were taken
+      await invoke("card_copy_all", { ids });
+      if (shown !== mine) return;
+      browse.go(0);
+      clearTimeout(sayTimer);
+      said = "";
+      done = ids.length;
+      restart(SAVED_FOR);
+    } catch (e) {
+      if (shown === mine) failed(`Couldn't copy them: ${e}`);
+    } finally {
+      if (shown === mine) busy = false;
+    }
+  }
+
+  /** Drag the front picture into another app or a folder, or the whole pile: from the squared-up
+   *  one after Copy all, or from that button. */
+  function drag(e: PointerEvent, all = !!done) {
     if (e.button !== 0) return;
-    const of = info;
-    pause();
+    const mine = shown;
+    const ids = note ? [note.id] : all ? live.map((i) => i.id).reverse() : front ? [front.id] : [];
+    if (!ids.length) return;
+    problem = null;
     dragging = true;
-    dragProblem = null;
     dragOut(e, {
-      prepare: async () => [await invoke<string>("card_drag")],
-      failed: (p) => (dragProblem = `Couldn't drag it out: ${p}`),
+      lazy: all && !done, // the button is mostly clicked
+      prepare: () => invoke<string[]>("card_drag", { ids }),
+      failed: (p) => shown === mine && failed(`Couldn't drag it out: ${p}`),
       ended: (taken) => {
+        if (shown !== mine) return;
         dragging = false;
-        // A newer capture may have taken over the card meanwhile.
-        if (taken && info === of) return void act("dismiss");
-        // The web view doesn't see the mouse during a drag, so where it was is out of date.
-        hovering = false;
-        arm();
+        if (taken && (note || ids.length === live.length)) dismiss();
       },
     });
   }
 
-  const DID = { edit: "open the editor", save: "save it", pin: "pin it", copy_image: "copy the image", dismiss: "close the card" };
-
-  async function act(action: keyof typeof DID) {
-    if (busy && action !== "dismiss") return;
-    pause();
-    dragProblem = null;
-    savedAs = null;
-    const mine = run;
-    busy = true;
-    try {
-      const saved = await invoke<string | null>("card_action", { action });
-      if (run !== mine) return; // a newer capture took over the card meanwhile
-      busy = false;
-      if (action !== "save") return;
-      // Saved: say so before going. Cancelled: it's still here to edit, save or pin.
-      if (saved) savedAs = saved.split(/[\\/]/).pop() ?? saved;
-      restart(saved ? SAVED_FOR : LIFETIME);
-    } catch (e) {
-      console.error("card action failed", action, e);
-      if (run !== mine) return;
-      // The card is still up: say so, and let the countdown carry on.
-      busy = false;
-      dragProblem = `Couldn't ${DID[action]}: ${e}`;
-      restart();
-    }
-  }
-
   onMount(() => {
-    const un = onEvent<Done>("card:show", show);
-    const unHover = onEvent<boolean>("card:hover", setHover);
+    const off = [
+      onEvent<Done>("card:show", show),
+      // Told by the page's own mouse events and by the app, which sees the pointer even while
+      // another app is active and the page gets no mouse events at all.
+      onEvent<boolean>("card:hover", (on) => (hovering = on)),
+      onEvent<boolean>("card:busy", (on) => (capturing = on)),
+      onEvent<string>("card:key", (key) => keys && browse.nudge(key === "ArrowDown" || key === "ArrowRight" ? 1 : -1)),
+    ];
     return () => {
-      un();
-      unHover();
-      clearTimeout(timer);
+      off.forEach((f) => f());
+      clearTimeout(landTimer);
+      clearTimeout(sayTimer);
     };
   });
 </script>
 
-<div
-  class="card"
-  role="status"
-  aria-label={info?.problem ? "Capture problem" : info?.kind === "text" ? "Text copied" : "Capture copied"}
-  onmouseenter={() => setHover(true)}
-  onmouseleave={() => setHover(false)}
->
-  <div class="top">
-    {#if info?.kind === "error"}
-      <!-- No picture: nothing was captured. -->
-    {:else if info?.kind === "text"}
-      <div class="thumb snippet">{info.text || "—"}</div>
-    {:else}
-    <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Save does the same by button -->
-      <div class={["thumb", "grab", { dragging }]} title="Drag into another app or a folder" onpointerdown={onDrag}>
-        {#if thumb}<img src={thumb} alt="Capture preview" draggable="false" />{/if}
-      </div>
-    {/if}
-    <div class="text">
-      <span class="title">
-        {#if info?.problem && !savedAs}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FF9F0A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.01" /></svg>
-        {:else if savedAs || info?.kind === "text" || info?.kind === "error"}
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
-        {:else}
-          <span class="mark"><Glyph size={15} /></span>
-        {/if}
-        {savedAs ? "Saved" : info?.kind === "error" ? "Capture failed" : info?.problem ? "Grabbed, with a problem" : info?.kind === "text" ? (info.text ? "Text copied" : "No text found") : "Grabbed"}
-      </span>
-      {#if savedAs}
-        <span class="meta file" title={savedAs}>{savedAs}</span>
-      {:else if info?.problem}
-        <span class="problem">{dragProblem ?? info.problem}</span>
-      {:else if info?.kind === "text" && dragProblem}
-        <span class="problem">{dragProblem}</span>
-      {:else if info?.kind === "text"}
-        <span class="meta">{info.lines} {info.lines === 1 ? "line" : "lines"}{info.app ? ` · ${info.app}` : ""}</span>
-      {:else if info}
-        <span class="meta">{info.width} × {info.height} px{info.app ? ` · ${info.app}` : ""}</span>
-        <span class={["hint", { problem: dragProblem }]}>{dragProblem ?? "Drag picture to any app"}</span>
-      {/if}
-    </div>
-    <button class="close" aria-label="Dismiss" onclick={() => act("dismiss")}>
-      <CloseX />
-    </button>
-  </div>
-  {#if info?.kind === "error"}
-  <div class="actions"><button onclick={() => act("dismiss")}>OK</button></div>
-  {:else if info?.kind === "text"}
-  <div class="actions">
-    <button disabled={busy} onclick={() => act("copy_image")}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 16l5-5 4 4 3-3 6 6" /></svg>Copy image instead
-    </button>
-  </div>
+{#snippet icon(d: string)}
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
+{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions: hovering only holds the countdown -->
+<div class="card" onmouseenter={() => (hovering = true)} onmouseleave={() => (hovering = false)}>
+  {#if note}
+    {#key run}<CardNote info={note} scanning={landing !== "no"} scanned={() => (landing = "no")} {thumb} {savedAs} {problem} {dragging} {busy} {act} {drag} />{/key}
   {:else}
-  <div class="actions">
-    <button class="primary" disabled={busy} onclick={() => act("edit")}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l4-1 11-11-3-3L5 16z" /></svg>Edit
-    </button>
-    <button disabled={busy} onclick={() => act("save")}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg>Save
-    </button>
-    <button disabled={busy} onclick={() => act("pin")}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7" /></svg>Pin
-    </button>
-  </div>
+    <div class={["shot", landing, { filed: done, gliding: browse.gliding }]} {@attach browse.attach} onwheel={() => (landing = "no")}>
+      <span class="spot" aria-hidden="true"></span>
+      {#each items as c, i (c.id)}
+        <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Save does the same by button -->
+        <div
+          class={["pic", { fly: i === 0 && landing !== "no", back: i > 0, dragging: dragging && (done || c === front) }]}
+          style={done
+            ? `transform:translate(${3 * live.indexOf(c)}px,${-5 * live.indexOf(c)}px) rotate(-3deg);opacity:${live.indexOf(c) < 4 ? 1 : 0};z-index:${Math.max(0, 4 - live.indexOf(c))}`
+            : poseStyle(c.gone ? -1 : live.indexOf(c) - browse.pos, CARD_POSES)}
+          title={done ? `Drag all ${done} into another app or a folder` : "Drag into another app or a folder"}
+          onpointerdown={(e) => drag(e)}
+        >
+          {#if c.src}<PilePicture src={c.src} w={c.w} h={c.h} perPoint={c.scale} cardW={168} cardH={104} seed={c.id} alt="Capture preview" />{/if}
+        </div>
+      {/each}
+      {#if landing === "full"}{#key run}<span class="snip" aria-hidden="true"></span>{/key}{/if}
+    </div>
+
+    <div class="words" role="status">
+      <b>{title}</b>
+      {#if problem}<span class="problem">{problem}</span>
+      {:else if front}<span>{front.w} × {front.h} px</span><span>{front.app}</span>{/if}
+    </div>
+    {#if live.length > 1 && !done && !problem}
+      <button class="all" disabled={busy} title="Click to copy them, or drag them all into another app or a folder" onclick={copyAll} onpointerdown={(e) => drag(e, true)}>
+        {@render icon("M9 9h11v11H9zM5 15H4V4h11v1")}Copy all {live.length}
+      </button>
+    {/if}
+    <button class="close" aria-label="Dismiss" title="Dismiss" onclick={dismiss}><CloseX /></button>
+    <div class="actions">
+      <button class="primary" disabled={busy} onclick={() => act("edit")}>{@render icon("M4 20l4-1 11-11-3-3L5 16z")}Edit</button>
+      <button disabled={busy} onclick={() => act("save")}>{@render icon("M12 4v11M7 10l5 5 5-5M5 20h14")}Save</button>
+      <button disabled={busy} onclick={() => act("pin")}>{@render icon("M9 4h6l-1 6 3 3H7l3-3zM12 13v7")}Pin</button>
+    </div>
   {/if}
-  {#key bar}
-    <div class="bar" hidden={!!info?.problem && !savedAs} aria-hidden="true"><div class={["fill", { paused: hovering || dragging || busy }]} style:animation-duration="{bar.ms}ms"></div></div>
+  {#key clock}
+    <div class="bar" hidden={!!note?.problem && !savedAs} aria-hidden="true"><div class={["fill", { paused: held }]} style:animation-duration="{clock.ms}ms"></div></div>
   {/key}
 </div>
 
@@ -232,171 +345,272 @@
     background: transparent;
     overflow: hidden;
   }
+  /* The sizes and the room around it match capture/card.rs. */
   .card {
+    --muted: light-dark(#515154, #c7c7cc);
+    --rim: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.28));
     position: fixed;
-    inset: 0;
-    box-sizing: border-box;
-    padding: 10px;
+    left: 24px;
+    top: 64px;
+    width: 344px;
+    height: 176px;
     border-radius: 16px;
-    /* The window behind is macOS's own blur (the popover material, in lib.rs, which follows
-       light and dark), so what's on screen behind the card shows through, frosted. */
-    background: light-dark(rgba(248, 248, 250, 0.72), rgba(40, 40, 42, 0.45));
-    /* A crisp edge on a light screen: a faint dark outline with a rim of white light inside
-       it, like the edge of a pane of glass. */
-    border: 0.5px solid light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.14));
-    box-shadow: inset 0 0 0 1px light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.04));
+    /* Behind it is macOS's own blur (place_glass in macos.rs), so what's on screen shows
+       through, frosted. */
+    background: light-dark(rgba(248, 248, 250, 0.88), rgba(40, 40, 42, 0.84));
+    box-shadow:
+      0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.14)),
+      inset 0 0 0 1px light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.04)),
+      0 6px 14px rgba(0, 0, 0, 0.18);
     color: light-dark(#1d1d1f, #f2f2f7);
-    font: 13px/1.3 -apple-system, BlinkMacSystemFont, sans-serif;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+    font: 13px/18px -apple-system, BlinkMacSystemFont, sans-serif;
     cursor: default;
     user-select: none;
     -webkit-user-select: none;
   }
-  .top {
-    display: flex;
-    gap: 10px;
-    align-items: flex-start;
-  }
-  .thumb {
-    width: 112px;
-    height: 66px;
-    flex-shrink: 0;
-    border-radius: 8px;
-    background: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
-    box-shadow: 0 0 0 1px light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.12));
-    overflow: hidden;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .snippet {
-    display: block;
-    box-sizing: border-box;
-    padding: 5px 7px;
-    font-size: 9.5px;
-    line-height: 1.25;
-    color: light-dark(#3a3a3c, #d1d1d6);
-    white-space: pre-wrap;
-    tab-size: 2;
-    word-break: break-word;
-    text-align: left;
-  }
-  .thumb img {
-    max-width: 100%;
-    max-height: 100%;
-  }
-  .text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding-top: 2px;
-  }
-  .title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-weight: 600;
-  }
-  /* GrabThat's mark in tangerine: this is the grab. */
-  .mark {
-    display: flex;
-    color: var(--tangerine);
-  }
   :global(html[data-solid]) .card {
     background: light-dark(rgb(246, 246, 248), rgb(40, 40, 42));
   }
-  .meta {
-    color: var(--text-4);
-    font-size: 12px;
-    font-variant-numeric: tabular-nums;
+
+  /* Where the front picture lies while one lands; at rest the pile is a little lower and to the
+     left, with no dashes. */
+  .shot {
+    position: absolute;
+    left: 36px;
+    top: -28px;
+    width: 168px;
+    height: 104px;
+    translate: -8px 11px;
+    transition: translate 0.55s cubic-bezier(0.35, 1.25, 0.45, 1);
+  }
+  .shot.full,
+  .shot.quick {
+    translate: 0 0;
+    transition: translate 0.2s cubic-bezier(0.3, 0.8, 0.3, 1);
+  }
+  .spot,
+  .snip {
+    position: absolute;
+    left: -22px;
+    top: 38px;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    border-radius: 12px;
+    pointer-events: none;
+  }
+  .spot {
+    border: 1.5px dashed var(--muted);
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .full .spot,
+  .quick .spot {
+    opacity: 0.8;
+    transition-duration: 0.18s;
+  }
+  .snip {
+    z-index: 7;
+    border: 2px dashed var(--tangerine);
+    background: rgba(236, 94, 23, 0.16);
+    transform-origin: 0 0;
+    opacity: 0;
+    animation: draw 0.95s 0.22s;
+  }
+  @keyframes draw {
+    0% {
+      opacity: 1;
+      transform: scale(0.06);
+      animation-timing-function: cubic-bezier(0.3, 0.8, 0.3, 1);
+    }
+    30% {
+      opacity: 1;
+      transform: none;
+    }
+    40% {
+      opacity: 1;
+      transform: scale(0.97);
+    }
+    62%,
+    100% {
+      opacity: 0;
+      transform: none;
+    }
+  }
+  .pic {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 12px;
+    background: light-dark(#e3e4e9, #3b3b40);
+    box-shadow:
+      0 0 0 1px var(--rim),
+      0 8px 18px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.34));
+    cursor: grab;
+    transition:
+      transform 0.45s cubic-bezier(0.3, 1.3, 0.4, 1),
+      opacity 0.25s,
+      filter 0.15s;
+  }
+  .pic.dragging {
+    cursor: grabbing;
+    filter: opacity(0.55);
+  }
+  .gliding .pic {
+    transition: none;
+    will-change: transform, opacity;
+  }
+  .filed .pic {
+    transition-duration: 0.5s;
+  }
+  .full .back {
+    transition-delay: 0.72s;
+  }
+  .quick .back {
+    transition-delay: 0.1s;
+  }
+  .full .fly {
+    animation: land 0.95s 0.22s both;
+  }
+  .quick .fly {
+    animation: drop 0.44s both;
+  }
+  @keyframes land {
+    0%,
+    34% {
+      opacity: 0;
+      transform: translate(-22px, 38px) scale(0.5);
+      animation-timing-function: cubic-bezier(0.2, 1.5, 0.4, 1);
+    }
+    38% {
+      opacity: 1;
+    }
+    58% {
+      opacity: 1;
+      transform: translate(-22px, 38px);
+      animation-timing-function: cubic-bezier(0.3, 1.7, 0.5, 1);
+    }
+  }
+  @keyframes drop {
+    0% {
+      opacity: 0;
+      transform: translate(-22px, 38px) scale(0.5);
+      animation-timing-function: cubic-bezier(0.2, 1.5, 0.4, 1);
+    }
+    20% {
+      opacity: 1;
+    }
+    40% {
+      transform: translate(-22px, 38px);
+      animation-timing-function: cubic-bezier(0.3, 1.7, 0.5, 1);
+    }
+  }
+
+  .card :global(.words) {
+    position: absolute;
+    left: 224px;
+    top: 14px;
+    width: 108px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     white-space: nowrap;
+  }
+  .card :global(.words b) {
+    max-width: 84px; /* beside the close button */
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .card :global(.words span) {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .grab {
-    cursor: grab;
-    transition: opacity 0.15s;
-  }
-  .grab:hover {
-    box-shadow: 0 0 0 1.5px var(--azure);
-  }
-  .grab.dragging {
-    cursor: grabbing;
-    opacity: 0.55;
-  }
-  .hint {
-    color: var(--text-4);
-    font-size: 11.5px;
-  }
-  .meta.file {
+  .card :global(.words .problem) {
+    color: light-dark(#8f4a00, #ffd8a0);
+    font-size: 11px;
+    line-height: 14px;
     white-space: normal;
     overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
   }
-  .problem {
-    color: light-dark(#a35400, #ffd8a0);
-    font-size: 11.5px;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-  }
-  button {
+  .card :global(button) {
     font: inherit;
     color: inherit;
     border: 0;
+    margin: 0;
+    padding: 0;
     cursor: default;
   }
-  .close {
+  .card :global(button:focus-visible) {
+    outline: 2px solid var(--azure);
+    outline-offset: 2px;
+  }
+  .card :global(:is(.close, .all, .actions button)) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.11));
+    transition: background 0.12s;
+  }
+  .card :global(:is(.close, .all, .actions button):hover) {
+    background: light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.18));
+  }
+  .card :global(.close) {
+    position: absolute;
+    right: 10px;
+    top: 10px;
     width: 24px;
     height: 24px;
     border-radius: 12px;
-    background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
-    color: var(--text-4);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
+    color: var(--muted);
   }
-  .actions {
+  .all {
+    position: absolute;
+    right: 12px;
+    top: 78px;
+    width: 108px;
+    height: 28px;
+    border-radius: 14px;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .card :global(.actions) {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: 122px;
     display: flex;
     gap: 6px;
   }
-  .actions button {
+  .card :global(.actions button) {
     flex: 1;
     height: 32px;
-    border-radius: 999px;
-    background: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
+    border-radius: 16px;
   }
-  .actions button:hover {
-    background: light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16));
-  }
-  .actions .primary {
-    background: var(--soft);
-    color: var(--text);
+  .card :global(.actions .primary) {
+    background: light-dark(rgba(30, 140, 255, 0.34), rgba(30, 140, 255, 0.46));
     font-weight: 600;
   }
-  .actions .primary:hover {
-    background: var(--soft-hover);
+  .card :global(.actions .primary:hover) {
+    background: light-dark(rgba(30, 140, 255, 0.44), rgba(30, 140, 255, 0.58));
   }
   .bar {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 9px;
     height: 3px;
     border-radius: 2px;
-    background: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.1));
+    background: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12));
     overflow: hidden;
   }
   .fill {
@@ -409,16 +623,15 @@
     animation-play-state: paused;
   }
   @keyframes countdown {
-    from {
-      transform: scaleX(1);
-    }
     to {
       transform: scaleX(0);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .fill {
-      animation: none;
+    .shot,
+    .pic,
+    .spot {
+      transition: none;
     }
   }
 </style>

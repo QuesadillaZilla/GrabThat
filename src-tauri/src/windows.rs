@@ -143,7 +143,7 @@ pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
     // After-capture card: transparent so it can be a rounded glass panel. The blur of what's
     // behind it is macOS's (popover material, light or dark with the app), since a web page
     // can only blur its own content.
-    floating_panel(app, CARD_LABEL, (capture::CARD_W, capture::CARD_H), |b| {
+    let card = floating_panel(app, CARD_LABEL, capture::CARD_WINDOW, |b| {
         b.effects(
             tauri::window::EffectsBuilder::new()
                 .effect(tauri::window::Effect::Popover)
@@ -152,6 +152,13 @@ pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
                 .build(),
         )
     })?;
+    // Only the card itself is glass; its window is bigger, for the pile that stands out of it.
+    #[cfg(target_os = "macos")]
+    {
+        let ns = card.ns_window()? as usize;
+        app.run_on_main_thread(move || macos::place_glass(ns as *mut _, capture::CARD_AT))?;
+    }
+    let _ = card;
 
     // The panel under the menu bar icon.
     floating_panel(app, panel::LABEL, panel::SIZE, |b| b.accept_first_mouse(true))?;

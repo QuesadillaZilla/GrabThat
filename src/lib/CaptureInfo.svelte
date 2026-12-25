@@ -25,6 +25,8 @@
     missing: boolean;
     ocr: number;
     tags: string[];
+    /** Grabbed text: the start of it. It has no picture. */
+    slip: string | null;
   };
 
   let { id, close }: { id: number; close: () => void } = $props();
@@ -100,7 +102,7 @@
     </header>
     {#if info}
       <div class="scroll">
-        {#if !noPicture}
+        {#if !noPicture && info.slip === null}
           <div class="top">
             <img src="{convertFileSrc(info.thumb)}?v={info.thumb_rev}" alt="" draggable="false" onerror={() => (noPicture = true)} />
           </div>
@@ -134,7 +136,7 @@
           {/if}
           <dt>Size</dt>
           <dd>
-            <span class="value">{info.width} × {info.height} px{#if info.bytes !== null}, {fileSize(info.bytes)}{/if}</span>
+            <span class="value">{#if info.slip === null}{info.width} × {info.height} px{#if info.bytes !== null}, {/if}{/if}{#if info.bytes !== null}{fileSize(info.bytes)}{/if}</span>
             {#if points}<span class="faint">{points}</span>{/if}
           </dd>
           {#if info.tags.length}

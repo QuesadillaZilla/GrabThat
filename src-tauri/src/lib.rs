@@ -53,6 +53,10 @@ pub fn run() {
                         actions::pressed(app, action);
                         return;
                     }
+                    // The arrow keys, registered only while the pointer is over the card's pile.
+                    if capture::card_key(app, shortcut) {
+                        return;
+                    }
                     // Esc, registered only while a scrolling capture runs.
                     #[cfg(target_os = "macos")]
                     if shortcut == &scroll::cancel_key() {
@@ -77,6 +81,7 @@ pub fn run() {
             commands::capture::cancel_region,
             commands::capture::capture_in_app,
             commands::capture::cancel_timed,
+            commands::capture::countdown_drawn,
             commands::capture::scroll_control,
             commands::panel::panel_set,
             commands::panel::panel_capture,
@@ -161,6 +166,14 @@ pub fn run() {
             commands::settings::stamps_add,
             commands::settings::stamps_set,
             commands::capture::last_thumbnail,
+            commands::capture::card_picture,
+            commands::capture::card_grabbed,
+            commands::capture::card_copy_all,
+            commands::capture::card_keys,
+            commands::capture::card_dismiss,
+            commands::capture::card_try_again,
+            commands::library::library_start,
+            commands::panel::panel_seen,
             commands::capture::card_action,
             commands::capture::card_drag,
             commands::editor::capture_drag,
@@ -226,6 +239,8 @@ pub fn run() {
 
             tray::build(app)?;
             update::watch(app.handle());
+            #[cfg(debug_assertions)]
+            capture::fake_captures(app.handle());
 
             shortcuts::apply(app.handle());
             login::refresh(app.handle());
@@ -261,7 +276,7 @@ pub fn run() {
                     menu::closed(window.app_handle());
                     update_dock(window.app_handle(), Some(editor::EDITOR_LABEL));
                 }
-                tauri::WindowEvent::Focused(false) if window.label() == panel::LABEL => panel::left(window.app_handle()),
+                tauri::WindowEvent::Focused(false) if window.label() == panel::LABEL => panel::lost_keyboard(window.app_handle()),
                 #[cfg(target_os = "macos")]
                 tauri::WindowEvent::Focused(on) if window.label() == editor::EDITOR_LABEL => menu::set_front(window.app_handle(), *on),
                 _ => {}

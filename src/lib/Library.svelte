@@ -19,6 +19,7 @@
   import WindowButtons from "./WindowButtons.svelte";
   import TitleStrip from "./TitleStrip.svelte";
   import Glyph from "./Glyph.svelte";
+  import Slip from "./Slip.svelte";
   import SortToggle, { savedSort, type Sort } from "./SortToggle.svelte";
 
   // The library is a view of the editor window; it sits over the editor while shown.
@@ -49,6 +50,8 @@
     missing: boolean;
     ocr: number;
     tags: string[];
+    /** Grabbed text: the start of it. It has no picture. */
+    slip: string | null;
     snippet: string | null;
     /** The title with what matched a search marked, like `snippet`. */
     title_hit: string | null;
@@ -58,6 +61,8 @@
   type Facets = {
     total: number;
     favourites: number;
+    /** How many are grabbed text; the rest are images. */
+    texts: number;
     apps: [string, number][];
     tags: [string, number][];
     /** Captures per local day, "2026-12-21", newest first. */
@@ -68,13 +73,15 @@
   type Scope =
     | { kind: "all" }
     | { kind: "favourites" }
+    | { kind: "type"; type: "image" | "text" }
     | { kind: "app"; app: string }
     | { kind: "tag"; tag: string }
     | { kind: "period"; key: string };
+  const TYPES = { image: "Images", text: "Text" };
   type Node = { key: string; label: string; n: number; children: Node[] };
 
   let items = $state<Item[]>([]);
-  let facets = $state<Facets>({ total: 0, favourites: 0, apps: [], tags: [], days: [], pending: 0 });
+  let facets = $state<Facets>({ total: 0, favourites: 0, texts: 0, apps: [], tags: [], days: [], pending: 0 });
   let scope = $state<Scope>({ kind: "all" });
   let text = $state("");
   let sort = $state<Sort>(savedSort("grabthat.librarySort"));
@@ -82,7 +89,7 @@
   const when = (it: Item) => (sort === "modified" ? it.modified : it.taken);
   /** Timeline rows the user opened or closed; by default the newest year and month are open. */
   let expanded = $state<Record<string, boolean>>({});
-  let sections = $state({ timeline: true, apps: true, tags: true });
+  let sections = $state({ types: true, timeline: true, apps: true, tags: true });
   /** The tag popover, for these captures. */
   let tagging = $state<number[] | null>(null);
   let tagText = $state("");
@@ -120,11 +127,13 @@
       ? "All Captures"
       : scope.kind === "favourites"
         ? "Favorites"
-        : scope.kind === "app"
-          ? scope.app
-          : scope.kind === "tag"
-            ? scope.tag
-            : periodLabel(scope.key),
+        : scope.kind === "type"
+          ? TYPES[scope.type]
+          : scope.kind === "app"
+            ? scope.app
+            : scope.kind === "tag"
+              ? scope.tag
+              : periodLabel(scope.key),
   );
 
   /** Years → months → days, from the per-day counts. */
@@ -176,6 +185,7 @@
       text: text.trim() || null,
       app: scope.kind === "app" ? scope.app : null,
       tag: scope.kind === "tag" ? scope.tag : null,
+      kind: scope.kind === "type" ? scope.type : null,
       favourites: scope.kind === "favourites",
       since: period?.[0] ?? null,
       until: period?.[1] ?? null,
@@ -302,7 +312,7 @@
       page's own keys (onKey) do the same for the selection; these are for the item itself. */
   function itemKey(e: KeyboardEvent, it: Item) {
     if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "Enter") edit(it.id);
+    if (e.key === "Enter") open(it.id);
     else if (e.key === " ") looking = it.id;
     else return;
     e.preventDefault();
@@ -336,18 +346,31 @@
   }
 
   const edit = (id: number) => run(() => invoke("library_edit", { id }));
-  const copy = (id: number) => run(() => ws.copyCapture!(id), "Copied to the clipboard");
+  const isText = (id: number) => items.find((i) => i.id === id)?.slip != null;
+  /** Grabbed text copies as text; anything else as its finished image. */
+  const copy = (id: number) => (isText(id) ? run(() => invoke("library_copy_info", { id, what: "text" }), "Text copied") : run(() => ws.copyCapture!(id), "Copied to the clipboard"));
+  /** What a double-click or Return does: text is for reading, an image for editing. */
+  const open = (id: number) => (isText(id) ? void (looking = id) : edit(id));
   /** The file is the untouched capture: say so when this one has edits. */
   const ORIGINAL = "This file is the original, without your edits";
   const reveal = (id: number) => run(() => invoke("library_reveal", { id }), items.find((i) => i.id === id)?.edited ? ORIGINAL : undefined);
 
   // Quick Look shows the finished image. An edited capture's file still has everything that was
   // redacted, so it's never shown; the edited preview stands in while the full image is drawn.
-  let look = $state<{ id: number; src: string } | null>(null);
+  let look = $state<{ id: number; src: string; text?: string } | null>(null);
   const lookKey = $derived(lookItem && !hidden ? `${lookItem.id} ${lookItem.edited} ${lookItem.thumb_rev}` : null);
   $effect(() => {
     if (!lookKey) return void (look = null);
     const it = untrack(() => $state.snapshot(lookItem)!);
+    if (it.slip !== null) {
+      look = { id: it.id, src: "", text: it.slip }; // its start, until the rest is here
+      let gone = false;
+      invoke<{ text: string }>("library_info", { id: it.id }).then(
+        (i) => gone || (look = { id: it.id, src: "", text: i.text }),
+        (e) => say(String(e)),
+      );
+      return () => (gone = true);
+    }
     if (it.missing || !it.edited) {
       look = { id: it.id, src: it.missing ? thumbSrc(it) : convertFileSrc(it.path) };
       return;
@@ -700,11 +723,11 @@
     const sep = () => PredefinedMenuItem.new({ item: "Separator" });
     const menu = await Menu.new({
       items: [
-        { id: "edit", text: "Open in Editor", enabled: single, action: () => edit(it.id) },
+        ...(it.slip === null ? [{ id: "edit", text: "Open in Editor", enabled: single, action: () => edit(it.id) }] : []),
         { id: "look", text: "Quick Look", enabled: single, action: () => (looking = it.id) },
         { id: "info", text: "Get Info", enabled: single, action: () => (ws.info = it.id) },
         await sep(),
-        { id: "copy", text: "Copy Image", enabled: single, action: () => copy(it.id) },
+        { id: "copy", text: it.slip === null ? "Copy Image" : "Copy Text", enabled: single, action: () => copy(it.id) },
         ...(os === "mac" ? [{ id: "share", text: "Share…", action: () => share(ids) }] : []),
         { id: "reveal", text: "Show in Finder", action: () => reveal(it.id) },
         {
@@ -779,7 +802,7 @@
       e.preventDefault();
       moveSelection(-columns());
     } else if (e.key === "Enter" && one !== null) {
-      edit(one);
+      open(one);
     } else if (cmd(e) && !e.shiftKey && e.key.toLowerCase() === "i" && one !== null) {
       e.preventDefault();
       ws.info = one;
@@ -792,6 +815,8 @@
     } else if (cmd(e) && !e.shiftKey && e.key.toLowerCase() === "z" && toastUndo) {
       e.preventDefault();
       toastUndo();
+    } else if (cmd(e) && e.key.toLowerCase() === "c" && looking !== null && getSelection()?.toString()) {
+      return; // some words of a text, picked in Quick Look: the web view copies those
     } else if (cmd(e) && e.key.toLowerCase() === "c" && one !== null) {
       e.preventDefault();
       copy(one);
@@ -873,6 +898,8 @@
 {#snippet icon(name: string)}
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     {#if name === "all"}<rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+    {:else if name === "image"}<rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="9.7" r="1.6" /><path d="M4 17l5-4.5 3.5 3 3-2.5 5 4" />
+    {:else if name === "text"}<path d="M5 7V5h14v2M12 5v14M9 19h6" />
     {:else if name === "star"}<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
     {:else if name === "app"}<rect x="4" y="4" width="16" height="16" rx="4" />
     {:else if name === "year"}<rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="M7 14h2M11 14h2M15 14h2M7 17h2M11 17h2" />
@@ -931,6 +958,18 @@
       <button class={["nav", { on: scope.kind === "favourites" }]} onclick={() => (scope = { kind: "favourites" })}>
         {@render icon("star")}<span>Favorites</span><em>{facets.favourites}</em>
       </button>
+      {#if facets.total}
+        <button class="section" aria-expanded={sections.types} onclick={() => (sections.types = !sections.types)}>
+          {@render caret(sections.types)}Types
+        </button>
+        {#if sections.types}
+          {#each [["image", facets.total - facets.texts], ["text", facets.texts]] as const as [type, n] (type)}
+            <button class={["nav", { on: scope.kind === "type" && scope.type === type }]} onclick={() => (scope = { kind: "type", type })}>
+              {@render icon(type)}<span>{TYPES[type]}</span><em>{n}</em>
+            </button>
+          {/each}
+        {/if}
+      {/if}
       {#if timeline.length}
         <button class="section" aria-expanded={sections.timeline} onclick={() => (sections.timeline = !sections.timeline)}>
           {@render caret(sections.timeline)}Timeline
@@ -1017,6 +1056,8 @@
             {/if}
           {:else if scope.kind === "favourites"}
             <p>Star a capture to keep it here.</p>
+          {:else if scope.kind === "type" && facets.total}
+            <p>{scope.type === "text" ? "Text you copy with Grab Text is kept here." : "No images yet."}</p>
           {:else if scope.kind === "tag"}
             <p>No captures are tagged “{scope.tag}”.</p>
           {:else}
@@ -1045,11 +1086,13 @@
                 onclick={(e) => clickItem(e, it)}
                 onkeydown={(e) => itemKey(e, it)}
                 onpointerdown={(e) => onDrag(e, it)}
-                ondblclick={() => edit(it.id)}
+                ondblclick={() => open(it.id)}
                 oncontextmenu={(e) => contextMenu(e, it)}
               >
                 <div class="shot">
-                  {#if !missingThumb[it.id]}
+                  {#if it.slip !== null}
+                    <div class="slip"><Slip text={it.slip} dense /></div>
+                  {:else if !missingThumb[it.id]}
                     <img
                       src={thumbSrc(it)}
                       alt=""
@@ -1075,12 +1118,12 @@
                   <span class="when" title={sort === "modified" && it.modified !== it.taken ? "Edited" : "Captured"}>{timeLabel(when(it))}</span>
                 </div>
                 {#if it.title && !it.missing}
-                  <span class="meta title-line" title="{it.title}&#10;{it.width} × {it.height} px">{@render marked(it.title_hit ?? it.title)}</span>
+                  <span class="meta title-line" title="{it.title}{it.slip === null ? `\n${it.width} × ${it.height} px` : ''}">{@render marked(it.title_hit ?? it.title)}</span>
                 {/if}
                 {#if it.snippet && it.snippet.includes("\u0001")}
                   <p class="snippet">{@render marked(it.snippet)}</p>
                 {:else if !it.title || it.missing}
-                  <span class={["meta", { lost: it.missing }]} title={it.missing ? `Not found: ${it.path}. Put the file back to open it again; your edits and tags are kept.` : undefined}>{#if it.missing}Original file missing{:else}{it.width} × {it.height} px{it.ocr === 0 ? " · reading text…" : ""}{/if}</span>
+                  <span class={["meta", { lost: it.missing }]} title={it.missing ? `Not found: ${it.path}. Put the file back to open it again; your edits and tags are kept.` : undefined}>{#if it.missing}Original file missing{:else if it.slip !== null}Text{:else}{it.width} × {it.height} px{it.ocr === 0 ? " · reading text…" : ""}{/if}</span>
                 {/if}
                 {#if it.tags.length}
                   <div class="chips">
@@ -1103,7 +1146,9 @@
 
   {#if selItems.length}
     <div class="bar" role="toolbar" aria-label="Selection">
-      {#if one}
+      {#if one && one.slip !== null}
+        <button class="primary" onclick={() => copy(one.id)} title={keys("⌘C")}>{@render icon("copy")}<span class="lbl">Copy Text</span></button>
+      {:else if one}
         <button class="primary" onclick={() => edit(one.id)} title="Return">{@render icon("edit")}<span class="lbl">Open in Editor</span></button>
       {:else}
         <span class="count">{selItems.length} selected</span>
@@ -1111,7 +1156,9 @@
       {#if one}
         <button onclick={() => (looking = one.id)} title="Quick Look  Space" aria-label="Quick Look">{@render icon("look")}<span class="lbl">Quick Look</span></button>
         <button onclick={() => reveal(one.id)} title="Show in Finder" aria-label="Show in Finder">{@render icon("finder")}<span class="lbl">Show in Finder</span></button>
-        <button onclick={() => copy(one.id)} title={keys("Copy  ⌘C")} aria-label="Copy">{@render icon("copy")}<span class="lbl">Copy</span></button>
+        {#if one.slip === null}
+          <button onclick={() => copy(one.id)} title={keys("Copy  ⌘C")} aria-label="Copy">{@render icon("copy")}<span class="lbl">Copy</span></button>
+        {/if}
       {/if}
       {#if os === "mac"}
         <button bind:this={shareButton} onclick={() => share(selected)} title="Share" aria-label="Share">{@render icon("share")}<span class="lbl">Share</span></button>
@@ -1183,14 +1230,21 @@
         <button class="round" aria-label="Close" onclick={() => (looking = null)}>{@render icon("close")}</button>
         <div class="look-title">
           <b title={lookItem.title || undefined}>{lookItem.title || lookItem.app || "Capture"}</b>
-          <span>{lookItem.title && lookItem.app ? `${lookItem.app} · ` : ""}{lookItem.site ? `${lookItem.site} · ` : ""}{dayLabel(lookItem.taken)}, {new Date(lookItem.taken).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {lookItem.width} × {lookItem.height} px</span>
+          <span>{lookItem.title && lookItem.app ? `${lookItem.app} · ` : ""}{lookItem.site ? `${lookItem.site} · ` : ""}{dayLabel(lookItem.taken)}, {new Date(lookItem.taken).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}{lookItem.slip === null ? ` · ${lookItem.width} × ${lookItem.height} px` : ""}</span>
         </div>
-        <button class="pill" onclick={() => copy(lookItem.id)}>{@render icon("copy")}Copy</button>
-        <button class="pill primary" onclick={() => edit(lookItem.id)}>{@render icon("edit")}Open in Editor</button>
+        {#if lookItem.slip === null}
+          <button class="pill" onclick={() => copy(lookItem.id)}>{@render icon("copy")}Copy</button>
+          <button class="pill primary" onclick={() => edit(lookItem.id)}>{@render icon("edit")}Open in Editor</button>
+        {/if}
       </div>
       <div class="look-stage">
         <button class="round nav-l" aria-label="Previous" onclick={() => moveSelection(-1)}>{@render icon("left")}</button>
-        {#if look?.id === lookItem.id}<img src={look.src} alt="Capture by {lookItem.app || 'GrabThat'}" draggable="false" onpointerdown={(e) => onDrag(e, lookItem)} />{/if}
+        {#if look?.id === lookItem.id && look.text !== undefined}
+          <div class="reading">
+            <div class="page">{look.text}</div>
+            <button class="pill primary" onclick={() => copy(lookItem.id)}>{@render icon("copy")}Copy Text</button>
+          </div>
+        {:else if look?.id === lookItem.id}<img src={look.src} alt="Capture by {lookItem.app || 'GrabThat'}" draggable="false" onpointerdown={(e) => onDrag(e, lookItem)} />{/if}
         <button class="round nav-r" aria-label="Next" onclick={() => moveSelection(1)}>{@render icon("right")}</button>
       </div>
     </div>
@@ -1614,6 +1668,11 @@
     max-height: 100%;
     object-fit: contain;
   }
+  /* Grabbed text: the corner card's slip, but flat and filling the tile, to be read. */
+  .slip {
+    position: absolute;
+    inset: 0;
+  }
   .wait {
     width: 16px;
     height: 16px;
@@ -1644,6 +1703,10 @@
     left: 6px;
     width: 26px;
     height: 26px;
+  }
+  /* Off the first words of a text. */
+  .slip ~ .star {
+    inset: auto 6px 6px auto;
   }
   .tile-x {
     right: 6px;
@@ -2032,6 +2095,37 @@
     justify-content: center;
     gap: 16px;
     padding: 8px 20px 28px;
+  }
+  /* A grabbed text, with its button right under it. */
+  .reading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    width: min(680px, calc(100% - 100px));
+    max-height: 100%;
+  }
+  .reading .pill {
+    flex-shrink: 0;
+  }
+  /* The whole of it, to read or select from. */
+  .page {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 0;
+    overflow: auto;
+    padding: 26px 30px;
+    border-radius: 14px;
+    background: light-dark(#fff, #f4f1ea);
+    color: #26262a;
+    font: 13px/20px ui-monospace, Menlo, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    tab-size: 2;
+    cursor: text;
+    user-select: text;
+    -webkit-user-select: text;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5), 0 0 0 1px light-dark(rgba(0, 0, 0, 0.056), rgba(255, 255, 255, 0.08));
   }
   .look-stage img {
     max-width: calc(100% - 100px);

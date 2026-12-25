@@ -65,7 +65,7 @@ pub fn deliver(
     let saving = Saving::start();
     let (copied, copied_ms, saved, saved_ms) = std::thread::scope(|sc| {
         let save = sc.spawn(|| {
-            let saved = library_path(app).and_then(|p| save_now(&p, &img).map(|_| p));
+            let saved = library_path(app, "png").and_then(|p| save_now(&p, &img).map(|_| p));
             (saved, started.elapsed().as_millis())
         });
         let copied = copy_to_clipboard(app, &finished, display.scale);
@@ -115,7 +115,7 @@ pub fn deliver(
     });
 
     let problem = problem_with(&copied, &saved);
-    let done = CaptureDone { width: w, height: h, app: from.app, total_ms, kind, text: None, lines: 0, problem };
+    let done = CaptureDone { width: w, height: h, app: from.app, total_ms, kind, text: None, lines: 0, marks: vec![], id, scale: display.scale, problem };
     use crate::settings::AfterCapture;
     // Captured while working in GrabThat's own window: the new capture opens in its editor,
     // whatever happens after a capture otherwise. From any other app, the setting decides.
@@ -161,12 +161,32 @@ pub fn deliver(
     Ok(())
 }
 
+/// Keeps what Grab Text read in the library, as a text file: only the words, not the picture
+/// they were in.
+pub fn keep_text(app: &AppHandle, from: &Source, text: &str) -> Result<(), String> {
+    let lib = crate::library::get(app)?;
+    let saving = Saving::start();
+    let path = library_path(app, "txt")?;
+    let write = || -> Result<(), String> {
+        let mut f = std::fs::File::create(&path).map_err(err)?;
+        f.write_all(text.as_bytes()).map_err(err)?;
+        f.sync_all().map_err(err)
+    };
+    let id = write().and_then(|()| lib.add_text(&path, from, chrono::Local::now(), text)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&path);
+    })?;
+    drop(saving);
+    let _ = app.emit("library:changed", id);
+    crate::website::remember(app, id, from.window);
+    Ok(())
+}
+
 /// What to tell the user if the capture couldn't be copied, saved, or both.
 fn problem_with(copied: &Result<(), String>, saved: &Result<PathBuf, String>) -> Option<String> {
     match (copied, saved) {
         (Ok(()), Ok(_)) => None,
         (Err(e), Ok(_)) => Some(format!("It's in your Library, but couldn't be copied: {e}")),
-        (Ok(()), Err(e)) => Some(format!("It couldn't be saved to the library: {e}. Use Save to keep it.")),
+        (Ok(()), Err(e)) => Some(format!("Not in your Library: {e}. Use Save to keep it.")),
         (Err(c), Err(s)) => Some(format!("It couldn't be copied ({c}) or saved to the library ({s}). Use Save to keep it.")),
     }
 }
@@ -311,12 +331,12 @@ pub fn copy_to_clipboard(app: &AppHandle, img: &RgbaImage, scale: f64) -> Result
 /// Every capture is kept in the library folder, ~/Pictures/GrabThat (PRD LB-1). The name is
 /// reserved by creating the file at once, so two captures in the same second can't collide
 /// while the first is still being encoded.
-pub fn library_path(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn library_path(app: &AppHandle, ext: &str) -> Result<PathBuf, String> {
     let dir = app.path().picture_dir().map_err(err)?.join(crate::rename::PICTURES);
     std::fs::create_dir_all(&dir).map_err(err)?;
     let stamp = chrono::Local::now().format("%Y-%m-%d at %H.%M.%S");
     for n in 1..1000 {
-        let name = if n == 1 { format!("GrabThat {stamp}.png") } else { format!("GrabThat {stamp} ({n}).png") };
+        let name = if n == 1 { format!("GrabThat {stamp}.{ext}") } else { format!("GrabThat {stamp} ({n}).{ext}") };
         let path = dir.join(name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(_) => return Ok(path),

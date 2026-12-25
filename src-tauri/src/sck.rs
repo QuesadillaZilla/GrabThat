@@ -5,13 +5,14 @@
 
 use std::sync::mpsc::sync_channel;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use image::RgbaImage;
 use objc2::rc::Retained;
 use objc2::AllocAnyThread;
-use objc2_core_graphics::{CGDataProvider, CGImage, CGImageAlphaInfo};
+use objc2_core_graphics::{kCGColorSpaceSRGB, CGDataProvider, CGImage, CGImageAlphaInfo};
 use objc2_foundation::{NSArray, NSError, NSPoint, NSRect, NSSize};
 use objc2_screen_capture_kit::{
     SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
@@ -29,6 +30,14 @@ struct Cached(Retained<SCShareableContent>);
 // SAFETY: SCShareableContent is an immutable snapshot; Apple documents it as safe to use
 // from any thread.
 unsafe impl Send for Cached {}
+
+/// A window of GrabThat's to leave out of captures of the screen: the corner card, while it's
+/// up, so taking several captures in a row doesn't put it in the next one. 0 for none.
+static LEAVE_OUT: AtomicU32 = AtomicU32::new(0);
+
+pub fn leave_out(window_id: u32) {
+    LEAVE_OUT.store(window_id, Ordering::Relaxed);
+}
 
 static CONTENT: Mutex<Option<Cached>> = Mutex::new(None);
 
@@ -89,12 +98,20 @@ pub fn capture_display(display_id: u32, width_px: u32, height_px: u32) -> Result
 }
 
 fn capture_with(
-    content: Retained<SCShareableContent>,
+    mut content: Retained<SCShareableContent>,
     display_id: u32,
     width_px: u32,
     height_px: u32,
     t: Instant,
 ) -> Result<RgbaImage, String> {
+    let out = LEAVE_OUT.load(Ordering::Relaxed);
+    let find = |c: &SCShareableContent| unsafe { c.windows() }.iter().filter(|w| out != 0 && unsafe { w.windowID() } == out).collect::<Vec<_>>();
+    let mut left_out = find(&content);
+    if out != 0 && left_out.is_empty() {
+        // It came up after the list was made.
+        content = cached_content(true)?;
+        left_out = find(&content);
+    }
     let display = unsafe { content.displays() }
         .iter()
         .find(|d| unsafe { d.displayID() } == display_id)
@@ -105,9 +122,9 @@ fn capture_with(
         let filter = SCContentFilter::initWithDisplay_excludingWindows(
             SCContentFilter::alloc(),
             &display,
-            &NSArray::new(),
+            &NSArray::from_retained_slice(&left_out),
         );
-        let config = SCStreamConfiguration::new();
+        let config = config();
         config.setWidth(width_px as _);
         config.setHeight(height_px as _);
         config.setShowsCursor(false);
@@ -149,7 +166,7 @@ impl AreaGrabber {
                 &display,
                 &NSArray::from_retained_slice(&own),
             );
-            let config = SCStreamConfiguration::new();
+            let config = config();
             config.setSourceRect(NSRect::new(NSPoint::new(area.0, area.1), NSSize::new(area.2, area.3)));
             config.setWidth(width_px as _);
             config.setHeight(height_px as _);
@@ -160,6 +177,17 @@ impl AreaGrabber {
 
     pub fn grab(&self) -> Result<RgbaImage, String> {
         screenshot(&self.filter, &self.config, false, Instant::now()).map(|(img, _)| img)
+    }
+}
+
+/// What every screenshot starts from. In sRGB, as everything that shows or saves the pictures
+/// takes them to be: left alone they come in the display's own colors, a little washed out, and
+/// the frozen screen didn't match the live one.
+fn config() -> Retained<SCStreamConfiguration> {
+    unsafe {
+        let config = SCStreamConfiguration::new();
+        config.setColorSpaceName(kCGColorSpaceSRGB);
+        config
     }
 }
 
@@ -208,7 +236,7 @@ pub fn capture_window(window_id: u32, shadow: bool) -> Result<RgbaImage, String>
         (rect.size.width * scale, rect.size.height * scale)
     };
     let shoot = |w: f64, h: f64| unsafe {
-        let config = SCStreamConfiguration::new();
+        let config = config();
         config.setWidth(w.round() as _);
         config.setHeight(h.round() as _);
         config.setShowsCursor(false);

@@ -62,9 +62,6 @@ export const SIZES: (Size & { name: string })[] = [
   { w: 1200, h: 630, name: "Link preview" },
 ];
 
-/** The longest delay, in seconds; timed.rs keeps to the same. */
-export const MAX_DELAY = 60;
-
 /** A typed number that can be used: whole, and at least 1. */
 export const whole = (n: number | null | undefined) => Number.isInteger(n) && n! >= 1;
 export const fits = (s: Size, max: Size) => s.w <= max.w && s.h <= max.h;

@@ -2,8 +2,9 @@
   // The capture screen's bar (PRD IC-15): the capture button, with the pointer, delay and exact
   // size on its left and every kind of capture on its right, in the menu panel's round buttons.
   // Orange only ever means "capture"; what's chosen or on is blue. A label above says what's
-  // chosen and what to do, and names a button under the mouse. Size (PRD IC-12) and delay (IC-9)
-  // open a pill of choices in its place. The bar slides away during a drag, so it's never in the
+  // chosen and what to do, and names a button under the mouse. The delay (IC-9)
+  // steps through its choices as in the menu panel; exact size (IC-12) opens a pill of them in the
+  // label's place. The bar slides away during a drag, so it's never in the
   // way of what's being captured. After one, `at` puts the capture button and settings on the
   // selection, to take it once it's right. When a menu already said what to capture, only the label shows.
   // Keys: Overlay.svelte.
@@ -12,9 +13,11 @@
   import { cubicOut } from "svelte/easing";
   import { prefersReducedMotion } from "svelte/motion";
   import { MODES, type Mode } from "./captureModes";
-  import { MAX_DELAY, SIZES, fits, whole, type Size } from "./selection";
+  import { nextDelay } from "./menuPanel";
+  import MoonButton from "./MoonButton.svelte";
+  import { SIZES, fits, whole, type Size } from "./selection";
 
-  type Menu = "size" | "delay" | null;
+  type Menu = "size" | null;
   let {
     bare,
     mode,
@@ -28,6 +31,8 @@
     away,
     sizable,
     timable,
+    folding,
+    counting,
     max,
     last,
     size = $bindable(),
@@ -58,10 +63,14 @@
     /** The mode takes an exact size; it takes a delay and the pointer. */
     sizable: boolean;
     timable: boolean;
+    /** A countdown is starting: the controls fold into the capture button, which counts it.
+     *  timed.rs waits for this before the countdown's own window takes over. */
+    folding: boolean;
+    counting: { left: number; total: number; at: number } | null;
     /** The largest size this screen can give. */
     max: Size;
     /** What was typed last time, offered again. */
-    last: { size: Size | null; delay: number | null };
+    last: { size: Size | null };
     size: Size | null;
     delay: number | null;
     pointer: boolean;
@@ -92,15 +101,12 @@
   /** Counts presses of the capture button with nothing to take; each shakes the label. */
   let shakes = $state(0);
 
-  const DELAYS = [3, 5, 10];
   let width = $state<number | null>(null);
   let height = $state<number | null>(null);
-  let secs = $state<number | null>(null);
   let first = $state<HTMLInputElement>();
 
   const typed = $derived(whole(width) && whole(height) ? { w: width!, h: height! } : null);
   const sizeOk = $derived(!!typed && fits(typed, max));
-  const delayOk = $derived(whole(secs) && secs! <= MAX_DELAY);
   const text = (s: Size) => `${s.w} × ${s.h}`;
   const same = (a: Size | null, b: Size | null) => a?.w === b?.w && a?.h === b?.h;
 
@@ -110,15 +116,19 @@
     css: (t: number, u: number) => `opacity: ${t}; transform: translateX(-50%) translateY(${u * 14}px) scale(${0.9 + 0.1 * t})`,
   });
 
-  // Each time a pill opens it offers what's set, or what was typed last time, ready to change.
+  // Each time the pill opens it offers what's set, or what was typed last time, ready to change.
   $effect(() => {
     if (open === "size") ({ w: width, h: height } = size ?? now ?? last.size ?? { w: 1280, h: 720 });
-    if (open === "delay") secs = delay ?? last.delay ?? 15;
     if (open) tick().then(() => first?.select());
   });
 
-  export function toggle(what: "size" | "delay") {
-    if (what === "size" ? sizable : timable) open = open === what ? null : what;
+  export function toggleSize() {
+    if (sizable) open = open ? null : "size";
+  }
+  export function cycleDelay() {
+    if (!timable) return;
+    open = null;
+    delay = nextDelay(delay ?? 0) || null;
   }
   export function togglePointer() {
     if (!timable) return;
@@ -130,21 +140,12 @@
     open = null;
     if (s && keep) {
       last.size = s;
-      invoke("settings_last_used", { size: [s.w, s.h], delay: null }).catch((e) => console.error("size not remembered", e));
-    }
-  }
-  function setDelay(s: number | null, keep = false) {
-    delay = s;
-    open = null;
-    if (s && keep) {
-      last.delay = s;
-      invoke("settings_last_used", { size: null, delay: s }).catch((e) => console.error("delay not remembered", e));
+      invoke("settings_last_used", { size: [s.w, s.h] }).catch((e) => console.error("size not remembered", e));
     }
   }
   function use(e: SubmitEvent) {
     e.preventDefault();
-    if (open === "size" && sizeOk) setSize(typed, true);
-    if (open === "delay" && delayOk) setDelay(secs, true);
+    if (sizeOk) setSize(typed, true);
   }
 
   const chosen = $derived(MODES.find((m) => m.id === mode)!);
@@ -184,11 +185,10 @@
     onpointerleave={() => (tip = null)}>{@render icon(ICONS.pointer, 16)}</button
   >
   <button
-    class={["round", { on: timable && delay, open: open === "delay", na: !timable }]}
-    aria-expanded={open === "delay"}
+    class={["round", { on: timable && delay, na: !timable }]}
     aria-disabled={!timable}
     aria-label="Delay: {delay ? `${delay} seconds` : 'off'}"
-    onclick={() => toggle("delay")}
+    onclick={cycleDelay}
     onpointerenter={() => (tip = "delay")}
     onpointerleave={() => (tip = null)}
   >
@@ -201,27 +201,22 @@
     aria-expanded={open === "size"}
     aria-disabled={!sizable}
     aria-label="Exact size: {size ? text(size) : 'any'}"
-    onclick={() => toggle("size")}
+    onclick={toggleSize}
     onpointerenter={() => (tip = "size")}
     onpointerleave={() => (tip = null)}>{@render icon(ICONS.size, 16)}</button
   >
 {/snippet}
 {#snippet shutter()}
   <div class="hub">
-    <button
-      class="shutter"
-      aria-label="Capture: {chosen.label}"
-      onclick={press}
-      onpointerenter={() => ((tip = "capture"), (aiming = true))}
-      onpointerleave={() => ((tip = null), (aiming = false))}
-    >
-      <span class="disc">{#key mode}<span class="pop">{@render icon(chosen.d, 26)}</span>{/key}</span>
-    </button>
+    <!-- svelte-ignore a11y_no_static_element_interactions: only names it in the label -->
+    <div class="shutter" onpointerenter={() => ((tip = "capture"), (aiming = true))} onpointerleave={() => ((tip = null), (aiming = false))}>
+      <MoonButton d={chosen.d} delay={timable ? (delay ?? 0) : 0} {counting} size={{ ring: 76, disc: 61, icon: 26 }} label="Capture: {chosen.label}" onclick={press} />
+    </div>
   </div>
 {/snippet}
 
 {#key placed}
-<div class={["dock", at?.place, { away, on: at }]} style={at ? `left:${at.x}px;top:${at.y}px;--aside:${aside}px` : ""}>
+<div class={["dock", at?.place, { away, folding, on: at }]} style={at ? `left:${at.x}px;top:${at.y}px;--aside:${aside}px` : ""}>
   {#if !open}
     {#key shakes}
       <div class={["label", { shake: shakes }]} role="status" bind:offsetWidth={wide}>
@@ -240,30 +235,17 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="hit" onmousedown={(e) => e.stopPropagation()} onpointerenter={() => (over = true)} onpointermove={() => (over = true)} onpointerleave={() => (over = false)}>
       {#if open}
-        {#key open}
-          <form class="pill" aria-label={open === "size" ? "Exact size" : "Delay"} novalidate bind:offsetWidth={wide} onsubmit={use} in:rise={{ duration: 200 }} out:rise={{ duration: 110 }}>
-            {#if open === "size"}
-              <button type="button" class={{ on: !size }} onclick={() => setSize(null)}>Any</button>
-              {#each SIZES as s (text(s))}
-                <button type="button" class={{ on: same(size, s) }} disabled={!fits(s, max)} title={fits(s, max) ? s.name : "Bigger than this screen"} onclick={() => setSize(s)}>{text(s)}</button>
-              {/each}
-              <span class="split"></span>
-              <input bind:this={first} type="number" min="1" max={max.w} bind:value={width} class={{ bad: !whole(width) || width! > max.w }} aria-label="Width in pixels" />
-              <span class="by">×</span>
-              <input type="number" min="1" max={max.h} bind:value={height} class={{ bad: !whole(height) || height! > max.h }} aria-label="Height in pixels" />
-              <button class="use" disabled={!sizeOk} title={sizeOk ? "" : `From 1 × 1 to ${text(max)} on this screen`}>Use</button>
-            {:else}
-              <button type="button" class={{ on: !delay }} onclick={() => setDelay(null)}>Off</button>
-              {#each DELAYS as d (d)}
-                <button type="button" class={{ on: delay === d }} onclick={() => setDelay(d)}>{d} s</button>
-              {/each}
-              <span class="split"></span>
-              <input bind:this={first} type="number" min="1" max={MAX_DELAY} bind:value={secs} class={{ bad: !delayOk }} aria-label="Delay in seconds" />
-              <span class="by">s</span>
-              <button class="use" disabled={!delayOk} title={delayOk ? "" : `From 1 to ${MAX_DELAY} seconds`}>Use</button>
-            {/if}
-          </form>
-        {/key}
+        <form class="pill" aria-label="Exact size" novalidate bind:offsetWidth={wide} onsubmit={use} in:rise={{ duration: 200 }} out:rise={{ duration: 110 }}>
+          <button type="button" class={{ on: !size }} onclick={() => setSize(null)}>Any</button>
+          {#each SIZES as s (text(s))}
+            <button type="button" class={{ on: same(size, s) }} disabled={!fits(s, max)} title={fits(s, max) ? s.name : "Bigger than this screen"} onclick={() => setSize(s)}>{text(s)}</button>
+          {/each}
+          <span class="split"></span>
+          <input bind:this={first} type="number" min="1" max={max.w} bind:value={width} class={{ bad: !whole(width) || width! > max.w }} aria-label="Width in pixels" />
+          <span class="by">×</span>
+          <input type="number" min="1" max={max.h} bind:value={height} class={{ bad: !whole(height) || height! > max.h }} aria-label="Height in pixels" />
+          <button class="use" disabled={!sizeOk} title={sizeOk ? "" : `From 1 × 1 to ${text(max)} on this screen`}>Use</button>
+        </form>
       {/if}
       <div class="bar" role="toolbar" aria-label="Capture">
         {@render waits()}
@@ -298,6 +280,7 @@
     --petal: light-dark(#e6e6ea, #434347);
     --lift: light-dark(#d2d2d9, #5c5c62);
     --moon: light-dark(#b5daff, #255a94);
+    --fold: 0.27s cubic-bezier(0.4, 0, 0.2, 1);
     --muted: light-dark(#55555a, #c0c0c6);
     --shade: 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.22)), 0 10px 28px rgba(0, 0, 0, 0.32);
     position: absolute;
@@ -371,7 +354,32 @@
   .away .hit {
     pointer-events: none;
   }
+  /* The bar closes up behind the capture button until only that is left. */
+  .folding .hit {
+    pointer-events: none;
+  }
+  .folding .label {
+    opacity: 0;
+  }
+  .folding .bar {
+    gap: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+  .folding .bar .round {
+    width: 0;
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  .folding .hub {
+    margin: 0;
+  }
+  .folding .hub::before {
+    left: 8px;
+    right: 8px;
+  }
   .label {
+    transition: opacity 0.15s;
     position: absolute;
     bottom: calc(100% + 24px);
     display: flex;
@@ -422,6 +430,10 @@
     border-radius: 24px;
     background: var(--panel);
     box-shadow: var(--shade);
+    transition:
+      gap var(--fold),
+      padding var(--fold),
+      box-shadow var(--fold);
   }
   button {
     font: inherit;
@@ -459,6 +471,8 @@
     font-weight: 600;
     background: var(--petal);
     transition:
+      width var(--fold),
+      opacity 0.16s,
       background 0.18s,
       transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1);
   }
@@ -502,6 +516,7 @@
     justify-content: center;
     background: var(--panel);
     box-shadow: var(--shade);
+    transition: margin var(--fold);
   }
   /* Hides the disc's edge and shadow where it crosses the bar. */
   .hub::before {
@@ -512,42 +527,16 @@
     top: 21px;
     bottom: 21px;
     background: var(--panel);
+    transition:
+      left var(--fold),
+      right var(--fold);
   }
   .shutter {
     position: relative;
-    width: 76px;
-    height: 76px;
-    box-sizing: border-box;
-    border: 3px solid var(--tangerine);
     border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .disc {
-    flex: none;
-    width: 61px;
-    height: 61px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--tangerine);
-    color: var(--ink);
-    transition:
-      transform 0.28s cubic-bezier(0.3, 1.7, 0.5, 1),
-      background 0.2s;
-  }
-  .shutter:hover .disc {
-    transform: scale(1.07);
-    background: #f56a24;
-  }
-  .shutter:active .disc {
-    transform: scale(0.86);
-    transition-duration: 0.08s;
   }
 
-  /* The choices for size and delay, where the label is. */
+  /* The choices for size, where the label is. */
   .pill {
     position: absolute;
     bottom: calc(100% + 24px);
@@ -618,14 +607,16 @@
     font-weight: 600;
   }
   @media (prefers-reduced-motion: reduce) {
+    .dock {
+      --fold: 0.01s;
+    }
     .dock,
     .pop,
     .label.shake {
       animation: none;
     }
     .dock,
-    .round,
-    .disc {
+    .round {
       transition-duration: 0.01s;
     }
   }

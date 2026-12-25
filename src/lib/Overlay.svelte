@@ -33,7 +33,6 @@
     delay: number | null;
     /** Show the bar: not when a menu already said what to capture. */
     bar: boolean;
-    chooseDelay: boolean;
     /** Where the pointer was: x, y, width and height in points. */
     pointer: [number, number, number, number] | null;
     showPointer: boolean;
@@ -41,7 +40,6 @@
     adjust: boolean;
     oneX: boolean;
     lastSize: [number, number] | null;
-    lastDelay: number | null;
   };
   // "text" for Grab Text: the selection's text is copied instead of the image.
   let mode = $state<Mode>("image");
@@ -52,10 +50,10 @@
   /** The mouse pointer shows in captures, and its picture as it was when the screen froze. */
   let showPointer = $state(false);
   let pointer = $state<(Rect & { src: string }) | null>(null);
-  let last = $state<{ size: Size | null; delay: number | null }>({ size: null, delay: null });
+  let last = $state<{ size: Size | null }>({ size: null });
   /** Copies and exports are halved to 1x. */
   let oneX = $state(false);
-  let menu = $state<"size" | "delay" | null>(null);
+  let menu = $state<"size" | null>(null);
   let bar = $state<CaptureBar>();
   let showBar = $state(true);
   /** The mouse is on the bar, or on its capture button. */
@@ -113,6 +111,11 @@
     held = grip = null;
   }
 
+  /** A countdown is starting on the selection: the controls fold into the capture button, and it
+      counts, until the countdown's own window is over it and this one hides (timed.rs). */
+  let folding = $state(false);
+  let counting = $state.raw<{ left: number; total: number; at: number } | null>(null);
+
   // Set once a finish or cancel is sent, so a double-click or a held key sends only one.
   let busy = false;
   let sentAt = 0;
@@ -122,6 +125,8 @@
 
   async function load(at: [number, number, number, number] | null) {
     const mine = ++loads;
+    folding = false;
+    counting = null;
     reset();
     busy = false;
     ready = false;
@@ -248,7 +253,17 @@
   }
 
   async function finish(r: Rect) {
-    await send("finish_region", { x: r.x, y: r.y, width: r.w, height: r.h, mode: timable ? "image" : mode, delay: timable ? delay : null });
+    const args = { x: r.x, y: r.y, width: r.w, height: r.h, mode: timable ? "image" : mode, delay: timable ? delay : null };
+    if (!held || !args.delay) return send("finish_region", args);
+    busy = folding = true;
+    sentAt = performance.now();
+    menu = null;
+    try {
+      await invoke("finish_region", { ...args, fold: true });
+    } catch (e) {
+      console.error("finish_region failed", e);
+      busy = folding = false;
+    }
   }
 
   /** The mouse is down on a box of an exact size; letting go captures it. */
@@ -329,6 +344,11 @@
   }
 
   function onKeyDown(e: KeyboardEvent) {
+    if (folding) {
+      e.preventDefault();
+      if (e.key === "Escape") invoke("cancel_timed").catch((e) => console.error("cancel timed capture failed", e));
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       if (menu) menu = null;
@@ -344,7 +364,8 @@
         e.preventDefault();
         showBar = true;
         if (key === "P") bar?.togglePointer();
-        else bar?.toggle(key === "Z" ? "size" : "delay");
+        else if (key === "D") bar?.cycleDelay();
+        else bar?.toggleSize();
         return;
       }
     }
@@ -466,21 +487,26 @@
       showPointer = p?.showPointer ?? false;
       oneX = p?.oneX ?? false;
       adjust = p?.adjust ?? true;
-      last = { size: p?.lastSize ? { w: p.lastSize[0], h: p.lastSize[1] } : null, delay: p?.lastDelay ?? null };
-      menu = p?.chooseDelay ? "delay" : null;
+      last = { size: p?.lastSize ? { w: p.lastSize[0], h: p.lastSize[1] } : null };
+      menu = null;
       load(p?.pointer ?? null);
     });
     // The overlay waits hidden between captures: don't hold a full-screen picture meanwhile.
     const unHidden = onEvent("overlay:hidden", () => {
-      ready = false;
+      ready = folding = false;
+      counting = null;
       menu = null;
       if (frozen) frozen.width = frozen.height = 0;
+    });
+    const unFold = onEvent<{ left: number; total: number; at: number }>("countdown:fold", (t) => {
+      if (folding) counting = t;
     });
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     return () => {
       un();
       unHidden();
+      unFold();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
@@ -489,7 +515,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class={["overlay", { moving: spaceHeld && dragging }]}
+  class={["overlay", { moving: spaceHeld && dragging, folding }]}
   onmousedown={onDown}
   onmousemove={onMove}
   onmouseup={onUp}
@@ -551,6 +577,8 @@
       away={pulling || !!grip}
       sizable={mode === "image"}
       {timable}
+      {folding}
+      {counting}
       max={{ w: Math.floor(window.innerWidth * perPoint), h: Math.floor(window.innerHeight * perPoint) }}
       {last}
       bind:size={() => size, setSize}
@@ -625,6 +653,38 @@
     box-shadow:
       0 0 0 1px rgba(0, 0, 0, 0.5),
       0 0 0 100000px rgba(0, 0, 0, 0.4);
+  }
+  /* As a countdown starts, the selection turns into the frame that stays around it, and the rest
+     stays as dark (Frame.svelte takes over from this: keep them alike). */
+  .folding {
+    cursor: default;
+  }
+  .sel.held {
+    outline-offset: 0;
+    transition:
+      outline 0.25s,
+      outline-offset 0.25s,
+      box-shadow 0.25s;
+  }
+  .folding .sel.held {
+    pointer-events: none;
+    outline: 2px solid var(--azure);
+    outline-offset: 2px;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0),
+      0 0 0 100000px rgba(0, 0, 0, 0.4);
+  }
+  .dims,
+  .grip::after,
+  .pointer {
+    transition:
+      opacity 0.15s,
+      transform 0.15s;
+  }
+  .folding .dims,
+  .folding .grip::after,
+  .folding .pointer {
+    opacity: 0;
   }
   /* Kept after the drag: drag it to move it, its edges and corners to resize it. */
   .sel.held {
@@ -737,7 +797,6 @@
     border-radius: 50%;
     background: #fff;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-    transition: transform 0.15s;
   }
   .n::after {
     top: 9px;

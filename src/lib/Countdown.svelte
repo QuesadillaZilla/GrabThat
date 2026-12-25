@@ -1,41 +1,33 @@
 <script lang="ts">
-  // Timed capture countdown (PRD IC-9): a ring that empties each second around the seconds
-  // left. Clicking it cancels. The capture starts when it reaches zero.
+  // The timed capture's countdown (PRD IC-9, IC-26): the capture button, on the spot it has on a
+  // selection (timed.rs places the window), as a moon that's full when it grabs. A click cancels.
+  // On a selection the capture screen's own button starts the count while its controls fold into
+  // it, and this takes over in the middle of that second: the two have to look the same.
   import { invoke } from "@tauri-apps/api/core";
-  import Glyph from "./Glyph.svelte";
   import { onMount } from "svelte";
+  import { sayDrawn } from "./drawn";
   import { onEvent } from "./events";
+  import MoonButton from "./MoonButton.svelte";
 
-  type Tick = { left: number; total: number; what: "region" | "window" | "screen" };
-  const WHAT = { region: "Region", window: "Window", screen: "Full screen" };
-  const R = 62;
-  const C = 2 * Math.PI * R;
-
-  let tick = $state<Tick | null>(null);
-  // Restarts the ring's one-second sweep on every tick.
-  let beat = $state(0);
-
-  onMount(() => {
-    return onEvent<Tick>("countdown:tick", (p) => {
+  type Tick = { left: number; total: number; what: "region" | "window" | "screen"; at: number };
+  let tick = $state.raw<Tick | null>(null);
+  onMount(() =>
+    onEvent<Tick | null>("countdown:tick", (p) => {
       tick = p;
-      beat++;
-    });
-  });
+      if (p && p.left === p.total) sayDrawn();
+    }),
+  );
+  function cancel() {
+    tick = null;
+    invoke("cancel_timed").catch((e) => console.error("cancel timed capture failed", e));
+  }
 </script>
 
 {#if tick}
-  <button class="countdown" onclick={() => invoke("cancel_timed").catch((e) => console.error("cancel timed capture failed", e))} title="Click to cancel" aria-label="Cancel the timed capture">
-    <svg viewBox="0 0 150 150" aria-hidden="true">
-      <circle cx="75" cy="75" r={R} class="track" />
-      {#key beat}
-        <circle cx="75" cy="75" r={R} class="sweep" style="--c:{C}" stroke-dasharray={C} />
-      {/key}
-    </svg>
-    <span class="mark"><Glyph size={18} /></span>
-    <span class="num">{tick.left}</span>
-    <span class="what">{WHAT[tick.what]}</span>
-    <span class="cancel">Click to cancel</span>
-  </button>
+  <div class="hub">
+    <MoonButton d="" counting={tick} size={{ ring: 76, disc: 61, icon: 26 }} label="Cancel the countdown" title="Click to cancel" onclick={cancel} />
+  </div>
+  <span class="label">Click to cancel</span>
 {/if}
 
 <style>
@@ -45,76 +37,39 @@
     overflow: hidden;
     background: transparent;
   }
-  .countdown {
-    /* 150 pt circle centred in the 200 pt window: 25 pt of room on every side for the shadow. */
+  .hub,
+  .label {
+    --panel: light-dark(#fbfbfd, #2a2a2d);
+    --shade: 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.22)), 0 10px 28px rgba(0, 0, 0, 0.32);
     position: fixed;
-    inset: 25px;
-    border: 0;
-    padding: 0;
+    background: var(--panel);
+    box-shadow: var(--shade);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* As on the capture screen (CaptureBar.svelte), in the middle of the 200 pt window. */
+  .hub {
+    inset: 56px;
     border-radius: 50%;
-    background: rgba(28, 28, 30, 0.82);
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
-    box-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.12),
-      0 6px 16px rgba(0, 0, 0, 0.35);
-    color: #fff;
-    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-    cursor: pointer;
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
   }
-  svg {
-    position: absolute;
-    inset: 0;
-    transform: rotate(-90deg);
+  .label {
+    left: 50%;
+    top: 154px;
+    translate: -50%;
+    padding: 0 11px;
+    border-radius: 12px;
+    font: 12px/24px -apple-system, BlinkMacSystemFont, sans-serif;
+    color: light-dark(#55555a, #c0c0c6);
+    white-space: nowrap;
+    box-shadow: 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.22)), 0 5px 14px rgba(0, 0, 0, 0.3);
+    animation: show 0.25s both;
   }
-  circle {
-    fill: none;
-    stroke-width: 5;
-  }
-  .track {
-    stroke: rgba(255, 255, 255, 0.12);
-  }
-  .sweep {
-    stroke: var(--tangerine);
-    stroke-linecap: round;
-    animation: sweep 1s linear forwards;
-  }
-  @keyframes sweep {
+  @keyframes show {
     from {
-      stroke-dashoffset: 0;
+      opacity: 0;
     }
-    to {
-      stroke-dashoffset: var(--c);
-    }
-  }
-  .mark {
-    position: relative;
-    display: flex;
-    margin-bottom: 4px;
-    color: rgba(255, 255, 255, 0.85);
-  }
-  .num {
-    position: relative;
-    font-size: 48px;
-    font-weight: 600;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-  .what {
-    margin-top: 6px;
-    font-size: 12px;
-    color: #d1d1d6;
-  }
-  .cancel {
-    margin-top: 2px;
-    font-size: 10px;
-    color: #8e8e93;
-  }
-  .countdown:hover .cancel {
-    color: #ff6961;
   }
 </style>

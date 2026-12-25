@@ -112,6 +112,12 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
     show(app)
 }
 
+/// Opens the editor on a capture from the corner card.
+pub fn open_from_card(app: &AppHandle, id: u64) -> Result<(), String> {
+    *app.state::<EditorState>().current.lock().unwrap() = Some(capture::on_card(app, id)?);
+    show(app)
+}
+
 /// Switches the editor to a capture.
 pub fn select_recent(app: &AppHandle, id: u64) -> Result<(), String> {
     let last = find(app, id)?;
@@ -151,6 +157,9 @@ fn find(app: &AppHandle, id: u64) -> Result<Last, String> {
 
 /// A library capture's untouched image.
 pub fn open_original(item: &crate::library::Item) -> Result<RgbaImage, String> {
+    if item.slip.is_some() {
+        return Err("This is text, without a picture.".into());
+    }
     if item.missing {
         return Err(format!("The original file is missing: {}. Put it back to open this capture; its edits are kept.", item.path));
     }
@@ -313,7 +322,7 @@ pub fn recent(app: &AppHandle, sort: Option<String>) -> Vec<RecentItem> {
         .collect();
     if let Some(lib) = app.try_state::<Library>() {
         let by_modified = sort.as_deref() == Some("modified");
-        let q = crate::library::Query { limit: Some(RECENT_MAX as i64), sort, ..Default::default() };
+        let q = crate::library::Query { limit: Some(RECENT_MAX as i64), sort, kind: Some("image".into()), ..Default::default() };
         for i in lib.list(&q).unwrap_or_default() {
             let when = if by_modified { i.modified } else { i.taken };
             let taken = chrono::DateTime::from_timestamp_millis(when).map(|t| t.with_timezone(&chrono::Local));
@@ -433,6 +442,10 @@ pub fn drag_original(app: &AppHandle, id: u64) -> Result<String, String> {
         return crate::dragout::prepare_capture(app, &c.image, c.scale, &c.app_name, c.taken);
     }
     let item = app.try_state::<Library>().ok_or("the library isn't available")?.get(id as i64)?;
+    if item.slip.is_some() {
+        let text = crate::library::get(app)?.info(id as i64)?.text;
+        return crate::dragout::prepare_text(app, &text, &item.app, local_time(item.taken));
+    }
     if item.edited {
         return Err("its edits are still being saved. Try again in a moment.".into());
     }

@@ -54,13 +54,10 @@ pub fn settings_adjust(state: State<'_, settings::SettingsState>, on: bool) -> R
     state.update(|d| d.capture_on_release = !on)
 }
 
-/// Remembers the exact size or delay typed into the overlay, to offer it again.
+/// Remembers the exact size typed into the overlay, to offer it again.
 #[tauri::command]
-pub fn settings_last_used(state: State<'_, settings::SettingsState>, size: Option<(u32, u32)>, delay: Option<u32>) -> Result<(), String> {
-    state.update(|d| {
-        d.last_size = size.or(d.last_size);
-        d.last_delay = delay.or(d.last_delay);
-    })
+pub fn settings_last_used(state: State<'_, settings::SettingsState>, size: (u32, u32)) -> Result<(), String> {
+    state.update(|d| d.last_size = Some(size))
 }
 
 /// Whether captures keep their web address, and whether macOS lets GrabThat read it.

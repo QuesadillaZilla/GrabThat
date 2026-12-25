@@ -4,7 +4,7 @@
 use tauri::menu::{Menu, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-use crate::actions::{open_from_menu, perform, timed, timed_choice};
+use crate::actions::{open_from_menu, perform, timed};
 use crate::commands::library::reveal_library_folder;
 use crate::shortcuts::{self, Action};
 use crate::{capture, editor, menu, panel, recent, update, windows};
@@ -66,7 +66,6 @@ pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             "timed-region-10" => timed(app, 10, capture::Timed::Region),
             "timed-window-5" => timed(app, 5, capture::Timed::Window),
             "timed-screen-5" => timed(app, 5, capture::Timed::Screen),
-            "timed-choose" => timed_choice(app),
             "about" => {
                 if let Err(e) = windows::show_about(app) {
                     log::error!("opening About failed: {e}");

@@ -12,7 +12,7 @@ use std::time::Duration;
 use image::{RgbaImage, imageops};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
-use crate::capture::{self, CaptureState};
+use crate::capture;
 use crate::settings;
 use crate::util::err;
 
@@ -57,15 +57,44 @@ pub fn prepare_edited(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &s
     prepare(app, img, scale, app_name, taken, EDITED)
 }
 
-/// The newest capture: the one on the corner card.
-pub fn prepare_last(app: &AppHandle, state: &CaptureState) -> Result<String, String> {
-    let last = state.last.lock().unwrap().clone().ok_or("no capture yet")?;
-    prepare_capture(app, &last.finished(), last.scale, &last.app_name, last.taken)
+/// Captures on the corner card, in the order given.
+pub fn prepare_from_card(app: &AppHandle, ids: &[u64]) -> Result<Vec<String>, String> {
+    let one = |id: &u64| {
+        let c = capture::on_card(app, *id)?;
+        prepare_capture(app, &c.finished(), c.scale, &c.app_name, c.taken)
+    };
+    ids.iter().map(one).collect()
+}
+
+/// Puts files made here on the clipboard, each as a file and as a picture: apps that take
+/// several files paste them all, and the rest get the first one's picture.
+#[cfg(target_os = "macos")]
+pub fn copy_files(files: Vec<String>) -> Result<(), String> {
+    crate::macos::copy_pictures(&checked(files)?)
 }
 
 /// A capture as it was taken.
 pub fn prepare_capture(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
     prepare(app, img, scale, app_name, taken, CAPTURE)
+}
+
+/// Grabbed text, as a text file. Under the pointer it's a small sheet with a line for each of its.
+pub fn prepare_text(app: &AppHandle, text: &str, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
+    let dir = new_folder(CAPTURE)?;
+    let stem = settings::file_stem(&settings::export(app).name_template, app_name, taken, 0, 0);
+    let path = dir.join(format!("{stem}.txt"));
+    std::fs::write(&path, text).map_err(err)?;
+    std::fs::write(dir.join(PREVIEW), capture::encode_png_fast(&sheet(text))?).map_err(err)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn sheet(text: &str) -> RgbaImage {
+    let long: Vec<u32> = text.lines().take(7).map(|l| (l.chars().count() as u32 * 4).min(136)).collect();
+    RgbaImage::from_fn(160, 100, |x, y| {
+        let edge = x == 0 || y == 0 || x == 159 || y == 99;
+        let ink = y >= 12 && (y - 12) % 11 < 4 && x >= 12 && long.get((y as usize - 12) / 11).is_some_and(|w| x < 12 + w);
+        image::Rgba(if edge { [190, 188, 182, 255] } else if ink { [120, 118, 114, 255] } else { [250, 248, 243, 255] })
+    })
 }
 
 /// Files dropped into one folder can't share a name: gives repeats a number, like Finder.
@@ -235,6 +264,15 @@ mod tests {
         assert_eq!(many.get_pixel(5, 5).0, [255, 0, 0, 255]);
         assert_eq!(many.get_pixel(53, 0).0[3], 0);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_dragged_text_shows_its_lines() {
+        let s = sheet("Order 4471\n\nTotal");
+        let ink = |x, y| s.get_pixel(x, y).0[0] < 150;
+        assert!(ink(13, 13) && !ink(60, 13), "as long as the line");
+        assert!(!ink(13, 24) && ink(13, 35), "a blank line stays blank");
+        assert!((0..100).all(|y| !ink(100, y)));
     }
 
     #[test]

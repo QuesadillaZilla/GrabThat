@@ -28,7 +28,7 @@ export function setGlass(on: boolean) {
   applyGlass(on);
   emit(GLASS_EVENT, on).catch(() => {});
 }
-const ALWAYS_DARK = ["countdown", "frame", "scroll", "pin"];
+const ALWAYS_DARK = ["frame", "scroll", "pin"];
 
 export function savedAppearance(): Appearance {
   const v = localStorage.getItem(KEY);

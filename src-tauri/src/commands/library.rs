@@ -166,6 +166,17 @@ pub async fn library_scale(app: AppHandle, id: u64) -> Result<f64, String> {
     editor::scale_of(&app, id)
 }
 
+/// The start of a very tall or very wide capture, larger than its thumbnail, for the menu's
+/// pile. Only for one without edits: the file doesn't have what they hide.
+#[tauri::command]
+pub async fn library_start(app: AppHandle, id: i64) -> Result<Response, String> {
+    let item = library::get(&app)?.get(id)?;
+    if item.edited {
+        return Err("this capture has edits".into());
+    }
+    capture::pile_picture(&editor::open_original(&item)?).map(Response::new)
+}
+
 /// A library capture's annotations, if it has any.
 #[tauri::command]
 pub fn library_doc(lib: State<'_, Library>, id: i64) -> Result<Option<serde_json::Value>, String> {

@@ -5,9 +5,9 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use super::*;
 use crate::util::err;
 
-/// "Pin": floats the last capture on screen exactly where it was taken.
-pub fn pin_last(app: &AppHandle) -> Result<(), String> {
-    let last = app.state::<CaptureState>().last.lock().unwrap().clone().ok_or("no capture yet")?;
+/// The card's "Pin": floats a capture on screen exactly where it was taken.
+pub fn pin_from_card(app: &AppHandle, id: u64) -> Result<(), String> {
+    let last = on_card(app, id)?;
     float(app, last.finished(), last.rect)
 }
 

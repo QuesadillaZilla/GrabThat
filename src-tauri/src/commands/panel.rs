@@ -15,6 +15,12 @@ pub fn panel_set(state: State<'_, SettingsState>, kind: String, delay: u32) -> R
     })
 }
 
+/// The panel's dots have opened by themselves, which they do once.
+#[tauri::command]
+pub fn panel_seen(state: State<'_, SettingsState>) -> Result<(), String> {
+    state.update(|d| d.menu_seen = true)
+}
+
 /// The capture button. Each capture closes the panel first (panel::step_aside).
 #[tauri::command]
 pub fn panel_capture(app: AppHandle, kind: String, delay: u32) -> Result<(), String> {
