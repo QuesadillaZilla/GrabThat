@@ -51,7 +51,7 @@ It lives in your menu bar, works offline, and needs no account.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
-  <img src="docs/images/update-light.png" alt="The menu bar panel with an update out: the gear has become a soft orange button that says Update to v0.3.1" width="70%">
+  <img src="docs/images/update-light.png" alt="The menu bar panel with an update out: the gear has become a soft orange button that says Update to, and the new version's number" width="70%">
 </picture>
 
 ## Features
