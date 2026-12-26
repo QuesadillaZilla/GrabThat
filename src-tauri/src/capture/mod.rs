@@ -7,11 +7,13 @@
 //! - `timed`: timed captures' countdown and frame
 //! - `deliver`: clipboard, library file and the capture:done event for every capture
 //! - `card`: the after-capture card and its actions
+//! - `idle`: letting go of pictures nobody has needed for a while
 //! - `pointer`: the mouse pointer, kept apart from the picture
 //! - `pin`: captures pinned on screen
 
 mod card;
 mod deliver;
+mod idle;
 mod pin;
 mod pointer;
 mod region;
@@ -21,6 +23,7 @@ mod timed;
 
 pub use card::*;
 pub use deliver::*;
+pub use idle::rest_later;
 pub use pin::*;
 pub use pointer::{Placed, Pointer};
 pub use region::*;
@@ -122,6 +125,21 @@ impl Last {
             None => self.image.clone(),
         }
     }
+
+    /// With its picture, read back from its file if that was let go of (see `idle`).
+    pub fn loaded(mut self) -> Result<Last, String> {
+        if self.image.width() == 0 {
+            let path = self.path.as_ref().ok_or("its picture is gone")?;
+            self.image = Arc::new(image::open(path).map_err(crate::util::err)?.to_rgba8());
+        }
+        Ok(self)
+    }
+
+    /// Whether its file has the same picture, so this one needn't stay in memory. Anything that
+    /// couldn't be saved, and opened projects, exist only here.
+    fn is_on_disk(&self) -> bool {
+        self.id < SESSION_ID_BASE && self.path.as_ref().is_some_and(|p| p.exists())
+    }
 }
 
 /// A selected region: its display's id and the rectangle (x, y, w, h) in global points.
@@ -141,6 +159,8 @@ pub struct CaptureState {
     pub last_region: Mutex<Option<LastRegion>>,
     /// Bumped to start or cancel a timed capture; a countdown stops when it changes.
     pub timer_gen: Mutex<u64>,
+    /// The timed capture that's counting down (its `timer_gen`), or 0.
+    pub counting: std::sync::atomic::AtomicU64,
     /// The capture screen is still up, folding its controls into the countdown: the app to give
     /// focus back to when it goes. See `timed::end_fold`.
     pub folding: Mutex<Option<Option<i32>>>,
@@ -159,8 +179,9 @@ pub struct CaptureState {
 
 /// Most captures kept in `recent`, whatever their size.
 const RECENT_MAX: usize = 40;
-/// How much of the saved captures' pixels to keep loaded: about four full screens.
-const LOADED_BYTES: usize = 100 << 20;
+/// How much of the saved captures' pixels to keep loaded: about one full screen, or several small
+/// captures. Reading a full screen back from its file takes well under a tenth of a second.
+const LOADED_BYTES: usize = 24 << 20;
 /// Ids at or above this belong to captures that aren't in the library.
 pub const SESSION_ID_BASE: u64 = 1 << 40;
 
@@ -252,7 +273,7 @@ mod loaded_tests {
     fn only_the_newest_saved_captures_stay_loaded() {
         let s = CaptureState::default();
         for id in 1..=6 {
-            s.keep(item(id, 40, true));
+            s.keep(item(id, 10, true));
         }
         assert_eq!(ids(&s), [6, 5]);
         // One bigger than the limit still stays while it's the newest.

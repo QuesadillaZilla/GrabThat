@@ -61,6 +61,8 @@
   let savedAs = $state<string | null>(null);
   let shown = 0;
   let landed = 0; // when the last capture arrived
+  /** The newest capture, which is the one on the clipboard. It may have left the pile since. */
+  let newest = $state(0);
   let run = $state(0);
   let landing = $state<"no" | "full" | "quick">("no");
   /** How many Copy all copied; the pile has squared up. */
@@ -70,6 +72,8 @@
   let problem = $state<string | null>(null);
 
   let hovering = $state(false);
+  /** The pointer is over the pile, not just the card. */
+  let onPile = $state(false);
   /** Another capture is being taken: the card waits to see if it joins. */
   let capturing = $state(false);
   let dragging = $state(false);
@@ -81,8 +85,9 @@
   const live = $derived(items.filter((i) => !i.gone));
   const browse: Browse = new Browse(() => (done ? 0 : live.length - 1));
   const front = $derived(live[Math.min(browse.at, live.length - 1)]);
+  const copied = $derived(front?.id === newest);
   const title = $derived(
-    said || (done ? `All ${done} copied` : live.length < 2 ? "Grabbed" : browse.at ? `${browse.at + 1} of ${live.length}` : `${live.length} grabbed`),
+    said || (done ? `All ${done} copied` : live.length < 2 ? (copied ? "Copied" : "Grabbed") : browse.at ? `${browse.at + 1} of ${live.length}` : `${live.length} grabbed`),
   );
 
   /** The countdown: how long it was and what's left. A new object starts it over. */
@@ -101,7 +106,7 @@
   const restart = (ms: number) => (clock = { ms, left: ms });
 
   // The arrow keys, only while the pointer is over a pile.
-  const keys = $derived(hovering && live.length > 1 && !done && !note);
+  const keys = $derived(onPile && live.length > 1 && !done && !note);
   $effect(() => {
     if (!keys) return;
     invoke("card_keys", { on: true }).catch((e) => console.error("no arrow keys", e));
@@ -119,7 +124,7 @@
   async function show(d: Done) {
     shown = d.shown;
     // The card is reused, and a hidden window gets no mouseleave.
-    if (!d.joins) hovering = false;
+    if (!d.joins) hovering = onPile = false;
     busy = dragging = false;
     savedAs = problem = null;
     clearTimeout(sayTimer);
@@ -150,6 +155,7 @@
     const now = Date.now();
     const soon = d.joins && now - landed < QUICK;
     landed = now;
+    newest = d.id;
     const item: Item = { id: d.id, w: d.width, h: d.height, scale: d.scale, app: d.app, src: null, gone: false };
     if (!d.joins) forget(items);
     items = [item, ...(d.joins ? items.filter((i) => !i.gone) : [])];
@@ -218,15 +224,29 @@
     clearTimeout(sayTimer);
     said = what;
     if (live.length < 2) return void restart(stay);
-    const at = Math.min(browse.at, live.length - 2);
+    sayTimer = setTimeout(() => (said = ""), SAY);
+    drop(item);
+  }
+
+  /** Takes one off the pile, which has others. What's in front stays there, unless it's this. */
+  function drop(item: Item) {
+    const at = live.indexOf(item) < browse.at ? browse.at - 1 : browse.at;
     item.gone = true;
     browse.go(at);
-    sayTimer = setTimeout(() => (said = ""), SAY);
     restart(life(live.length));
     setTimeout(() => {
-      forget(items.filter((i) => i === item || i.id === id));
-      items = items.filter((i) => i.id !== id);
+      forget(items.filter((i) => i.id === item.id));
+      items = items.filter((i) => i.id !== item.id);
     }, 500);
+  }
+
+  /** One was edited in the editor. What's here is from before that, so it goes. */
+  function edited(id: number) {
+    if (note) return void (note.id === id && dismiss());
+    const item = live.find((i) => i.id === id);
+    if (!item) return;
+    if (live.length < 2) dismiss();
+    else drop(item);
   }
 
   async function copyAll() {
@@ -254,7 +274,7 @@
   /** Drag the front picture into another app or a folder, or the whole pile: from the squared-up
    *  one after Copy all, or from that button. */
   function drag(e: PointerEvent, all = !!done) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.ctrlKey) return; // ⌃-click is a right-click, and never a drag
     const mine = shown;
     const ids = note ? [note.id] : all ? live.map((i) => i.id).reverse() : front ? [front.id] : [];
     if (!ids.length) return;
@@ -278,6 +298,8 @@
       // Told by the page's own mouse events and by the app, which sees the pointer even while
       // another app is active and the page gets no mouse events at all.
       onEvent<boolean>("card:hover", (on) => (hovering = on)),
+      onEvent<boolean>("card:pile", (on) => (onPile = on)),
+      onEvent<number>("card:edited", edited),
       onEvent<boolean>("card:busy", (on) => (capturing = on)),
       onEvent<string>("card:key", (key) => keys && browse.nudge(key === "ArrowDown" || key === "ArrowRight" ? 1 : -1)),
     ];
@@ -317,18 +339,23 @@
     </div>
 
     <div class="words" role="status">
-      <b>{title}</b>
-      {#if problem}<span class="problem">{problem}</span>
-      {:else if front}<span>{front.w} × {front.h} px</span><span>{front.app}</span>{/if}
+      <b>{#if !said && (done || (copied && live.length < 2))}{@render icon("M5 12.5l5 5L19.5 7")}{/if}{title}</b>
+      {#if problem}<span class="problem" title={problem}>{problem}</span>
+      {:else if done}<span>Ready to paste</span>
+      {:else if front}
+        {#if copied}<span>{live.length < 2 ? "Ready to paste" : "Latest is copied"}</span>{/if}
+        <span>{front.w} × {front.h} px</span>
+        {#if !copied}<span>{front.app}</span>{/if}
+      {/if}
     </div>
-    {#if live.length > 1 && !done && !problem}
-      <button class="all" disabled={busy} title="Click to copy them, or drag them all into another app or a folder" onclick={copyAll} onpointerdown={(e) => drag(e, true)}>
-        {@render icon("M9 9h11v11H9zM5 15H4V4h11v1")}Copy all {live.length}
-      </button>
-    {/if}
     <button class="close" aria-label="Dismiss" title="Dismiss" onclick={dismiss}><CloseX /></button>
-    <div class="actions">
+    <div class={["actions", { four: live.length > 1 && !done }]}>
       <button class="primary" disabled={busy} onclick={() => act("edit")}>{@render icon("M4 20l4-1 11-11-3-3L5 16z")}Edit</button>
+      {#if live.length > 1 && !done}
+        <button disabled={busy} title="Click to copy them, or drag them all into another app or a folder" onclick={copyAll} onpointerdown={(e) => drag(e, true)}>
+          {@render icon("M9 9h11v11H9zM5 15H4V4h11v1")}Copy all {live.length}
+        </button>
+      {/if}
       <button disabled={busy} onclick={() => act("save")}>{@render icon("M12 4v11M7 10l5 5 5-5M5 20h14")}Save</button>
       <button disabled={busy} onclick={() => act("pin")}>{@render icon("M9 4h6l-1 6 3 3H7l3-3zM12 13v7")}Pin</button>
     </div>
@@ -351,9 +378,9 @@
     --rim: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.28));
     position: fixed;
     left: 24px;
-    top: 64px;
+    top: 72px;
     width: 344px;
-    height: 176px;
+    height: 138px;
     border-radius: 16px;
     /* Behind it is macOS's own blur (place_glass in macos.rs), so what's on screen shows
        through, frosted. */
@@ -377,10 +404,12 @@
   .shot {
     position: absolute;
     left: 36px;
-    top: -28px;
+    top: -43px;
     width: 168px;
     height: 104px;
-    translate: -8px 11px;
+    scale: 0.9;
+    transform-origin: 0 0;
+    translate: -8px 16px;
     transition: translate 0.55s cubic-bezier(0.35, 1.25, 0.45, 1);
   }
   .shot.full,
@@ -508,18 +537,23 @@
 
   .card :global(.words) {
     position: absolute;
-    left: 224px;
+    left: 200px;
     top: 14px;
-    width: 108px;
+    width: 132px;
     display: flex;
     flex-direction: column;
     gap: 2px;
     white-space: nowrap;
   }
   .card :global(.words b) {
-    max-width: 84px; /* beside the close button */
+    max-width: 106px; /* beside the close button */
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+  }
+  .card :global(.words b svg) {
+    margin-right: 4px;
+    vertical-align: -2px;
+    stroke-width: 2.6;
   }
   .card :global(.words span) {
     font-size: 12px;
@@ -537,8 +571,8 @@
     overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
   }
   .card :global(button) {
     font: inherit;
@@ -552,7 +586,7 @@
     outline: 2px solid var(--azure);
     outline-offset: 2px;
   }
-  .card :global(:is(.close, .all, .actions button)) {
+  .card :global(:is(.close, .actions button)) {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -560,7 +594,7 @@
     background: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.11));
     transition: background 0.12s;
   }
-  .card :global(:is(.close, .all, .actions button):hover) {
+  .card :global(:is(.close, .actions button):hover) {
     background: light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.18));
   }
   .card :global(.close) {
@@ -572,22 +606,11 @@
     border-radius: 12px;
     color: var(--muted);
   }
-  .all {
-    position: absolute;
-    right: 12px;
-    top: 78px;
-    width: 108px;
-    height: 28px;
-    border-radius: 14px;
-    font-size: 12px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-  }
   .card :global(.actions) {
     position: absolute;
     left: 12px;
     right: 12px;
-    top: 122px;
+    top: 88px;
     display: flex;
     gap: 6px;
   }
@@ -595,6 +618,12 @@
     flex: 1;
     height: 32px;
     border-radius: 16px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Four in a row, with Copy all: as wide as their words need, and the rest shared out. */
+  .actions.four button {
+    flex: auto;
   }
   .card :global(.actions .primary) {
     background: light-dark(rgba(30, 140, 255, 0.34), rgba(30, 140, 255, 0.46));

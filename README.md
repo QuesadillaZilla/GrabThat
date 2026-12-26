@@ -19,8 +19,10 @@ Capture anything on your screen, mark it up in seconds, and find it again by any
 </div>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
-  <img src="docs/images/editor-light.png" alt="The GrabThat editor: a dashboard marked up with numbered steps, an arrow, a callout, a highlight and scrambled email addresses" width="100%">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/grab-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/grab-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/grab-dark.webp">
+  <img src="docs/images/grab-light.webp" alt="Animation: the shortcut opens the capture screen, a chart is selected and adjusted, and the orange button copies it. A card in the corner says Copied, ready to paste" width="100%">
 </picture>
 
 ## What is GrabThat?
@@ -36,7 +38,19 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.2.5). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.3.0). It runs on macOS today, and you can [download an early release](#install).
+
+## New in 0.3
+
+- **Lighter.** About half the memory while it waits in your menu bar, and about a third less with the Library open.
+- **A smaller menu.** Everything sits in one row on top, and the name of what you're about to capture shows as you choose.
+- **A clearer card.** It says when your capture is copied and ready to paste, takes up less of the screen, and its buttons work on the first click.
+- **Updates you'll notice.** When a new version is out, the gear in the menu turns soft orange. Click it to see what's new.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
+  <img src="docs/images/update-light.png" alt="The menu bar panel with an update out: the gear has become a soft orange button that says Update to v0.3.1" width="70%">
+</picture>
 
 ## Features
 
@@ -63,21 +77,50 @@ While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd
 
 **Adjust before you capture.** Your selection stays when you let go. Pull its edges, move it or give it an exact size, then press the orange button.
 
+**Give yourself a moment.** Set a delay of 3, 5 or 10 seconds, and the capture button counts down where you pressed it. That's time to open a menu, which would close if you clicked anywhere else.
+
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/adjust-dark.png">
-  <img src="docs/images/adjust-light.png" alt="A selection around a chart, with handles on its edges and corners, its size in pixels, and the capture button and settings attached below it" width="100%">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/countdown-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/countdown-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/countdown-dark.webp">
+  <img src="docs/images/countdown-light.webp" alt="Animation: a selection with a 3 second delay. The controls fold into the orange button, which counts down while a menu is opened, and the capture includes the open menu" width="100%">
 </picture>
 
 **Your menu bar.** Click the GrabThat icon to choose what to capture, set the pointer and delay, and get to your newest captures, ready to copy, edit, pin or drag out. Right-click it for the full menu.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-  <img src="docs/images/menu-light.png" alt="The menu bar panel: an orange capture button ringed by the kinds of capture, with the newest captures in a pile beside it" width="75%">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/menu-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.webp">
+  <img src="docs/images/menu-light.webp" alt="Animation: the menu bar panel drops out of its icon, the kinds of capture open around the orange button, the delay darkens it like a phase of the moon, and the pile of recent captures is flicked through" width="80%">
 </picture>
 
-After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work. Captures taken close together share one card as a pile: **Copy all** copies them together, or drag the whole pile out.
+After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work.
+
+**Several at once.** Captures taken close together share one card as a pile. Scroll through it, press **Copy all** to copy them together, or drag the whole pile out.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/pile-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/pile-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/pile-dark.webp">
+  <img src="docs/images/pile-light.webp" alt="Animation: three windows are captured one after another and land on the card as a pile, which is scrolled through and then copied with Copy all" width="100%">
+</picture>
+
+**Grab Text.** Drag over text in a picture, a video or an app. It's read on your Mac and copied as real text, and a copy is kept in your Library.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/text-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/text-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/text-dark.webp">
+  <img src="docs/images/text-light.webp" alt="Animation: six lines of a list are selected with Grab Text. A light passes over them on the card, and they come off as a slip of text, copied" width="100%">
+</picture>
 
 ### Annotate
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/editor-dark.png">
+  <img src="docs/images/editor-light.png" alt="The GrabThat editor: a dashboard marked up with numbered steps, an arrow, a callout, a highlight and scrambled email addresses" width="100%">
+</picture>
 
 | Tool | Good for |
 |---|---|

@@ -1,6 +1,7 @@
 <script lang="ts">
   // A map of a tall picture beside the canvas, with the part in view marked. Click, drag or
   // scroll it to travel up and down.
+  import { free } from "./canvasStore";
   import type { Ed } from "./ed.svelte";
 
   let { ed }: { ed: Ed } = $props();
@@ -58,6 +59,7 @@
     const ctx = mapCanvas.getContext("2d")!;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(from, 0, 0, mapCanvas.width, mapCanvas.height);
+    if (from !== baseCanvas) free(from);
   }
 
   let mapTimer: ReturnType<typeof setTimeout> | undefined;

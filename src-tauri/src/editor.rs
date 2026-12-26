@@ -42,12 +42,28 @@ pub struct EditorState {
 }
 
 fn current(app: &AppHandle) -> Result<Last, String> {
-    app.state::<EditorState>()
-        .current
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or_else(|| "no capture open".to_string())
+    let cur = details_of_current(app).ok_or("no capture open")?;
+    if cur.image.width() > 0 {
+        return Ok(cur);
+    }
+    let cur = cur.loaded()?;
+    if let Some(c) = app.state::<EditorState>().current.lock().unwrap().as_mut().filter(|c| c.id == cur.id) {
+        c.image = cur.image.clone();
+    }
+    capture::rest_later(app);
+    Ok(cur)
+}
+
+/// The open capture, maybe without its picture.
+fn details_of_current(app: &AppHandle) -> Option<Last> {
+    app.state::<EditorState>().current.lock().unwrap().clone()
+}
+
+/// Lets go of the open capture's picture until it's wanted: its window is closed.
+pub fn rest(app: &AppHandle) {
+    if let Some(c) = app.state::<EditorState>().current.lock().unwrap().as_mut() {
+        c.rest();
+    }
 }
 
 fn show(app: &AppHandle) -> Result<(), String> {
@@ -107,7 +123,8 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
         .lock()
         .unwrap()
         .clone()
-        .ok_or("Nothing captured yet")?;
+        .ok_or("Nothing captured yet")?
+        .loaded()?;
     *app.state::<EditorState>().current.lock().unwrap() = Some(last);
     show(app)
 }
@@ -127,8 +144,8 @@ pub fn select_recent(app: &AppHandle, id: u64) -> Result<(), String> {
 
 /// A capture by id: the open one, one still in memory, or one read back from the library.
 fn find(app: &AppHandle, id: u64) -> Result<Last, String> {
-    if let Some(cur) = current(app).ok().filter(|c| c.id == id) {
-        return Ok(cur);
+    if details_of_current(app).is_some_and(|c| c.id == id) {
+        return current(app);
     }
     let capture = app.state::<CaptureState>();
     let found = capture.recent.lock().unwrap().iter().find(|r| r.id == id).cloned();
@@ -149,6 +166,7 @@ fn find(app: &AppHandle, id: u64) -> Result<Last, String> {
                 pointer: None,
             };
             capture.keep(l.clone());
+            capture::rest_later(app);
             Ok(l)
         }
         None => Err("that capture is no longer available".into()),
@@ -231,7 +249,11 @@ pub fn autosave(app: &AppHandle, id: u64, doc: Option<serde_json::Value>) -> Res
     }
     let lib = app.try_state::<Library>().ok_or("the library isn't available")?;
     let json = doc.map(|d| d.to_string());
+    let was = lib.doc(id as i64)?;
     lib.set_doc(id as i64, json.as_deref())?;
+    if was != json {
+        capture::edited(app, id);
+    }
     if json.is_none() {
         // Nothing drawn any more: the preview goes back to the plain screenshot.
         if std::fs::remove_file(lib.edited_thumb_path(id as i64)).is_ok() {
@@ -390,7 +412,7 @@ pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, 
         "copy" => {
             // The library copies captures other than the open one, and says their scale.
             let given = header(request, "x-scale").ok().and_then(|s| s.parse().ok());
-            let scale = given.or_else(|| current(app).ok().map(|c| c.scale)).unwrap_or(1.0);
+            let scale = given.or_else(|| details_of_current(app).map(|c| c.scale)).unwrap_or(1.0);
             capture::copy_to_clipboard(app, &img, scale)?;
             Ok(None)
         }
@@ -412,7 +434,7 @@ pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, 
 
 /// Asks where to save, starting in the export folder with the default format and name.
 fn save_as(app: &AppHandle, img: &RgbaImage) -> Result<Option<String>, String> {
-    let cur = current(app).ok();
+    let cur = details_of_current(app);
     let (scale, name, taken) = cur
         .map(|c| (c.scale, c.app_name, c.taken))
         .unwrap_or((1.0, String::new(), chrono::Local::now()));

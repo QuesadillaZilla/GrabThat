@@ -5,7 +5,9 @@
 
 import Konva from "konva";
 import { moveAnn, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type Rect } from "./doc";
+import { free, newTurn, tidy } from "./canvasStore";
 import { cutImage, type Cut } from "./cutout";
+import { MarksLayer } from "./marksLayer";
 import { tornOutline, traceOutline } from "./effects";
 import { beneath, magnified } from "./redact";
 import { boxOf, buildNode, ctrlThrough, lineMid, stepLabel, type RenderCtx } from "./render";
@@ -27,7 +29,7 @@ export class Scene {
   ed: Ed;
   stage!: Konva.Stage;
   annLayer!: Konva.Layer;
-  uiLayer!: Konva.Layer;
+  uiLayer!: MarksLayer;
   tr!: Konva.Transformer;
   /** The capture as loaded, and the same with the document's cuts applied (what's drawn). */
   origCanvas: HTMLCanvasElement | null = null;
@@ -35,6 +37,10 @@ export class Scene {
   /** The image after cuts, before Select-tool patches: what lifted pieces show. */
   cutCanvas: HTMLCanvasElement | null = null;
   baseKey = "";
+  /** Pictures that were replaced, freed once nothing on screen is drawn from them. */
+  #old: HTMLCanvasElement[] = [];
+  /** Out of sight: the canvases on screen are given back until it shows again. */
+  #resting = false;
   #checkTile: HTMLCanvasElement | undefined;
   /** The last snapshot of the annotations, reused until the document changes. */
   #snap: { rev: number; doc: Doc; anns: Ann[] } | null = null;
@@ -47,7 +53,7 @@ export class Scene {
   mount(host: HTMLDivElement) {
     this.stage = new Konva.Stage({ container: host, width: host.clientWidth, height: host.clientHeight });
     this.annLayer = new Konva.Layer();
-    this.uiLayer = new Konva.Layer();
+    this.uiLayer = new MarksLayer();
     this.tr = new Konva.Transformer({
       rotateAnchorOffset: 22,
       anchorSize: 9,
@@ -59,6 +65,38 @@ export class Scene {
     });
     this.uiLayer.add(this.tr);
     this.stage.add(this.annLayer, this.uiLayer);
+  }
+
+  /** Puts another capture's picture in. Draw it (`view.fit`) before anything else runs. */
+  setPicture(c: HTMLCanvasElement) {
+    if (this.origCanvas) this.#old.push(this.origCanvas);
+    this.origCanvas = c;
+    this.baseKey = "";
+  }
+
+  #freeOld() {
+    for (const c of this.#old) if (c !== this.origCanvas && c !== this.cutCanvas && c !== this.baseCanvas) free(c);
+    this.#old = [];
+  }
+
+  /** The size of the window's canvas changed. */
+  resize(width: number, height: number) {
+    this.stage.size({ width, height });
+    if (this.#resting) this.rest(true);
+  }
+
+  /** Behind the Library, or with nothing open, the canvases on screen are let go: they're the
+   *  size of the window, at full resolution. Showing it again draws them at once, before anything
+   *  is seen. */
+  rest(on: boolean) {
+    const woken = this.#resting && !on;
+    this.#resting = on;
+    if (!this.stage || (!on && !woken)) return;
+    this.stage.listening(!on); // off, Konva lets go of the canvases it finds clicks with too
+    this.annLayer.getCanvas().setSize(on ? 0 : this.stage.width(), on ? 0 : this.stage.height());
+    this.annLayer.draw();
+    this.uiLayer.resting = on;
+    this.uiLayer.draw();
   }
 
   /** A snapshot of the annotations: plain objects that don't change, so what's drawn from them
@@ -179,8 +217,12 @@ export class Scene {
     const cutKey = JSON.stringify(doc.cuts);
     const key = cutKey + JSON.stringify(doc.patches);
     if (key === this.baseKey && this.baseCanvas) return;
-    if (!this.cutCanvas || !this.baseKey.startsWith(cutKey + "[")) this.cutCanvas = doc.cuts.length ? cutImage(orig, $state.snapshot(doc.cuts) as Cut[]) : orig;
+    if (!this.cutCanvas || !this.baseKey.startsWith(cutKey + "[")) {
+      if (this.cutCanvas) this.#old.push(this.cutCanvas);
+      this.cutCanvas = doc.cuts.length ? cutImage(orig, $state.snapshot(doc.cuts) as Cut[]) : orig;
+    }
     this.baseKey = key;
+    if (this.baseCanvas) this.#old.push(this.baseCanvas);
     this.baseCanvas = doc.patches.length ? applyPatches(this.cutCanvas, $state.snapshot(doc.patches)) : this.cutCanvas;
     st.imgW = this.baseCanvas.width;
     st.imgH = this.baseCanvas.height;
@@ -211,6 +253,7 @@ export class Scene {
     const { st } = this.ed;
     const annLayer = this.annLayer;
     if (!annLayer || !st.info) return;
+    newTurn();
     this.syncBase();
     annLayer.destroyChildren();
     const cropping = st.bare();
@@ -225,6 +268,10 @@ export class Scene {
     annLayer.listening(true);
     annLayer.batchDraw();
     this.renderUi();
+    // Everything on both layers is new now, so nothing is drawn from what these let go of.
+    this.#freeOld();
+    if (this.cutCanvas) tidy(this.cutCanvas);
+    if (this.baseCanvas) tidy(this.baseCanvas);
   };
 
   /** Removes the editing marks (handles, marquees, previews named "ui"). */
@@ -541,7 +588,7 @@ export class Scene {
 
   /** The finished image (annotations, crop and canvas effects) at `k` pixels per image pixel.
    *  Drawn on a stage of its own, so what's on screen isn't touched (and needn't be drawn
-   *  again afterwards). */
+   *  again afterwards). `free` it after use. */
   renderOut(k: number): HTMLCanvasElement {
     const { st } = this.ed;
     this.syncBase();
@@ -566,6 +613,8 @@ export class Scene {
     const canvas = this.renderOut(k);
     const w = Math.min(Math.round(o.w * k), canvas.width);
     const h = Math.min(Math.round(o.h * k), canvas.height);
-    return canvas.getContext("2d")!.getImageData(0, 0, w, h);
+    const img = canvas.getContext("2d")!.getImageData(0, 0, w, h);
+    free(canvas);
+    return img;
   }
 }

@@ -109,6 +109,18 @@ pub fn countdown_drawn(state: State<'_, CaptureState>) {
     state.countdown_drawn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The countdown, its frame or the scrolling capture's panel is ready to be told what to show.
+#[tauri::command]
+pub fn window_listening(window: tauri::WebviewWindow) {
+    crate::windows::listening(window.label());
+}
+
+/// Scrolling, text or a delay was chosen on the capture screen: what it needs is made meanwhile.
+#[tauri::command]
+pub fn overlay_prepare(app: AppHandle, mode: capture::Mode, timed: bool) {
+    capture::get_ready(&app, Some(mode), timed);
+}
+
 /// The scrolling capture panel's buttons; see `scroll::control`.
 #[tauri::command]
 pub fn scroll_control(app: AppHandle, action: String) {

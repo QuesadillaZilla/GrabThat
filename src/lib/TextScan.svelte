@@ -43,12 +43,12 @@
     animation:
       land 0.32s cubic-bezier(0.3, 1.5, 0.5, 1) backwards,
       leave 0.4s 1.5s cubic-bezier(0.4, 0, 0.2, 1) forwards;
-    transform: translate(-8px, 27px);
+    transform: translate(-8px, 19px);
   }
   @keyframes land {
     from {
       opacity: 0;
-      transform: translate(-8px, 27px) scale(0.55);
+      transform: translate(-8px, 19px) scale(0.55);
     }
   }
   @keyframes leave {
@@ -72,7 +72,7 @@
   .light {
     position: absolute;
     inset: 0 -7px;
-    transform: translate(-8px, 27px);
+    transform: translate(-8px, 19px);
   }
   .light span {
     position: absolute;

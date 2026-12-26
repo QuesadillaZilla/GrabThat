@@ -1,6 +1,6 @@
 //! Timed captures (PRD IC-9, IC-26): the countdown and the frame around the chosen area.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -51,7 +51,7 @@ pub fn start_timed(app: &AppHandle, secs: u32, what: Timed) -> Result<(), String
             let (display, _) = display_under_cursor()?;
             let rect = (display.x, display.y, display.w, display.h);
             if countdown(app, &display, secs, what, rect)? {
-                capture_fullscreen(app)
+                grab_fullscreen(app)
             } else {
                 Ok(())
             }
@@ -121,6 +121,15 @@ fn button_at(what: Timed, d: &Display, area: (f64, f64, f64, f64), free: (f64, f
     (d.x + cx, d.y + cy)
 }
 
+/// Marks a countdown as running until it's dropped, unless a newer one has started.
+struct Counting<'a>(&'a AtomicU64, u64);
+
+impl Drop for Counting<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.compare_exchange(self.1, 0, Ordering::SeqCst, Ordering::SeqCst);
+    }
+}
+
 /// Shows the countdown on the capture button's spot, one tick a second, with a frame around
 /// `area` (global points). Returns false if it was cancelled (by a click on it, or
 /// a newer countdown). Blocks: call it off the main thread.
@@ -137,6 +146,9 @@ pub(super) fn countdown(
         *g += 1;
         *g
     };
+    state.counting.store(ticket, Ordering::SeqCst);
+    let _counting = Counting(&state.counting, ticket);
+    let _windows = crate::windows::need(app, crate::windows::TIMED)?;
     let win = app.get_webview_window(COUNTDOWN_LABEL).ok_or("countdown window missing")?;
     let (x, y) = button_at(what, display, area, work_area(app, display));
     let pos = LogicalPosition::new(x - COUNTDOWN_SIZE / 2.0, y - COUNTDOWN_SIZE / 2.0);
@@ -168,6 +180,11 @@ pub(super) fn countdown(
                     show_frame(app, (display.x, display.y, display.w, display.h), Framed::Dim { x, y, w, h, fade: !fold });
                 }
             });
+            // Stopped just before they showed, so what stopped it may have hidden them too soon.
+            if !current() && state.counting.load(Ordering::SeqCst) == ticket {
+                hide_windows(app);
+                return Ok(false);
+            }
         } else {
             let _ = win.emit("countdown:tick", tick);
         }
@@ -263,6 +280,27 @@ fn hide_windows(app: &AppHandle) {
 
 /// Stops a countdown in progress.
 pub fn cancel_timed(app: &AppHandle) {
+    let ticket = stop(app);
+    let on = app.clone();
+    std::thread::spawn(move || clear_away(&on, ticket));
+    bring_back(app);
+}
+
+/// Before another capture: stops a countdown in progress and waits until it's off the screen, so
+/// it isn't in the picture, and doesn't take one of its own while that capture is being chosen.
+/// Call it off the main thread.
+pub(super) fn make_way(app: &AppHandle) {
+    if app.state::<CaptureState>().counting.load(Ordering::SeqCst) == 0 {
+        return;
+    }
+    log::info!("another capture started: the countdown stops");
+    let ticket = stop(app);
+    clear_away(app, ticket);
+    std::thread::sleep(Duration::from_millis(150));
+}
+
+/// Stops the countdown and empties its windows, which `clear_away` then hides.
+fn stop(app: &AppHandle) -> u64 {
     let ticket = {
         let state = app.state::<CaptureState>();
         let mut g = state.timer_gen.lock().unwrap();
@@ -271,20 +309,32 @@ pub fn cancel_timed(app: &AppHandle) {
     };
     end_fold(app);
     empty(app);
-    let on = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(40));
-        // Unless a new countdown has them by now.
-        if *on.state::<CaptureState>().timer_gen.lock().unwrap() == ticket {
-            hide_windows(&on);
-        }
-    });
-    bring_back(app);
+    ticket
+}
+
+fn clear_away(app: &AppHandle, ticket: u64) {
+    std::thread::sleep(Duration::from_millis(40));
+    // Unless a new countdown has them by now.
+    if *app.state::<CaptureState>().timer_gen.lock().unwrap() == ticket {
+        hide_windows(app);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_countdown_that_ends_leaves_a_newer_one_running() {
+        let now = AtomicU64::new(1);
+        let old = Counting(&now, 1);
+        now.store(2, Ordering::SeqCst);
+        let new = Counting(&now, 2);
+        drop(old);
+        assert_eq!(now.load(Ordering::SeqCst), 2);
+        drop(new);
+        assert_eq!(now.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn the_countdown_takes_the_capture_buttons_place() {

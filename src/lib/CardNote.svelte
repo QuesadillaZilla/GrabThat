@@ -77,7 +77,7 @@
   {/if}
 
   <div class="words" role="status">
-    <b>{title}</b>
+    <b>{#if isText && info.text && !scanning && !savedAs && !wrong}{@render icon("M5 12.5l5 5L19.5 7")}{/if}{title}</b>
     {#if wrong}
       <span class="problem" title={wrong}>{wrong}</span>
     {:else if savedAs}
@@ -109,14 +109,16 @@
   .lie {
     position: absolute;
     left: 28px;
-    top: -17px;
+    top: -27px;
     width: 168px;
     height: 104px;
-    transform-origin: 0 40%;
+    scale: 0.9;
+    transform-origin: 0 0;
   }
   .wide .lie {
-    left: 18px;
-    transform: scale(0.56);
+    left: 14px;
+    top: 13px;
+    scale: 0.5;
   }
   .pic {
     position: absolute;
@@ -152,7 +154,7 @@
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.33);
   }
   .wide .badge {
-    transform: scale(1.5);
+    transform: scale(1.6);
   }
   .spot {
     position: absolute;
@@ -162,8 +164,8 @@
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    width: 168px;
-    height: 104px;
+    width: 160px;
+    height: 68px;
     border: 1.5px dashed var(--muted);
     border-radius: 12px;
     color: var(--muted);
@@ -172,23 +174,28 @@
     border-color: var(--tangerine);
   }
   .wide .spot {
-    width: 96px;
+    width: 84px;
   }
   .note .words b {
     white-space: normal;
   }
   .note.wide .words {
-    left: 126px;
-    width: 206px;
+    left: 112px;
+    top: 9px;
+    width: 194px;
   }
   .note.wide .words b {
-    max-width: 170px;
+    max-width: none;
+  }
+  .note.wide .words .problem {
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
   }
   .note .words .file {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 4;
-    line-clamp: 4;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -214,12 +221,12 @@
   @keyframes peel {
     from {
       opacity: 0;
-      transform: translate(-8px, 27px);
+      transform: translate(-8px, 19px);
       animation-timing-function: step-end;
     }
     8% {
       opacity: 1;
-      transform: translate(-8px, 27px);
+      transform: translate(-8px, 19px);
       animation-timing-function: cubic-bezier(0.35, 1.3, 0.45, 1);
     }
   }

@@ -1,4 +1,7 @@
 //! On-device text recognition with Apple Vision (PRD OC-1, OC-2). Nothing leaves the Mac.
+//!
+//! Vision's models take about 90 MB and are never unloaded, so it runs in a second GrabThat
+//! process (`helper`) that ends a minute after it was last needed.
 
 use image::RgbaImage;
 #[cfg(target_os = "macos")]
@@ -14,8 +17,22 @@ use objc2_vision::{
     VNImageOption, VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
 };
 
+/// Who's waiting for the text. Each has a helper of its own, so Grab Text never waits for the
+/// library to finish reading a capture.
+#[derive(Clone, Copy, Debug)]
+pub enum For {
+    Person,
+    Library,
+}
+
+/// Loads text recognition for a person who's about to need it.
+pub fn prepare() {
+    #[cfg(target_os = "macos")]
+    std::thread::spawn(helper::warm);
+}
+
 /// One recognised line, with its box in image pixels (top-left origin).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Line {
     pub text: String,
     pub x: f64,
@@ -26,14 +43,19 @@ pub struct Line {
 
 /// Text recognition isn't wired up on other platforms yet (Windows has Windows.Media.Ocr).
 #[cfg(not(target_os = "macos"))]
-pub fn recognize(_img: &RgbaImage) -> Result<Vec<Line>, String> {
+pub fn recognize(_img: &RgbaImage, _who: For) -> Result<Vec<Line>, String> {
     Err("Grab Text is only available on macOS so far".into())
 }
 
 /// Recognises the text in an image. Synchronous; takes ~100–600 ms depending on size, so
 /// call it off the main thread.
 #[cfg(target_os = "macos")]
-pub fn recognize(img: &RgbaImage) -> Result<Vec<Line>, String> {
+pub fn recognize(img: &RgbaImage, who: For) -> Result<Vec<Line>, String> {
+    helper::ask(who, helper::LINES, img).unwrap_or_else(|| recognize_here(img))
+}
+
+#[cfg(target_os = "macos")]
+fn recognize_here(img: &RgbaImage) -> Result<Vec<Line>, String> {
     let mut lines = Vec::new();
     run(img, |line, _, _| lines.push(line))?;
     Ok(lines)
@@ -41,7 +63,7 @@ pub fn recognize(img: &RgbaImage) -> Result<Vec<Line>, String> {
 
 /// A piece of sensitive text found in an image (smart redact, PRD ED-17), boxed in image
 /// pixels with a top-left origin.
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Found {
     pub kind: crate::redact::Kind,
     pub text: String,
@@ -61,6 +83,11 @@ pub fn find_sensitive(_img: &RgbaImage) -> Result<Vec<Found>, String> {
 /// match's place in its line.
 #[cfg(target_os = "macos")]
 pub fn find_sensitive(img: &RgbaImage) -> Result<Vec<Found>, String> {
+    helper::ask(For::Person, helper::SENSITIVE, img).unwrap_or_else(|| find_sensitive_here(img))
+}
+
+#[cfg(target_os = "macos")]
+fn find_sensitive_here(img: &RgbaImage) -> Result<Vec<Found>, String> {
     let mut out = Vec::new();
     run(img, |line, text, piece| {
         for hit in crate::redact::find(&line.text) {
@@ -232,6 +259,181 @@ fn run_piece_in_pool(
     Ok(())
 }
 
+/// The second process, and talking to it. It gets a kind of question, a size and the pixels, and
+/// answers with JSON, one after another until GrabThat hangs up.
+pub mod helper {
+    use std::io::{BufReader, Read, Write};
+    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use image::RgbaImage;
+    use serde::de::DeserializeOwned;
+
+    use super::For;
+
+    /// The argument that starts GrabThat as the helper.
+    pub const ARG: &str = "--read-text";
+    pub const LINES: u8 = 0;
+    pub const SENSITIVE: u8 = 1;
+    /// How long one stays after its last answer. Nobody waits for the library's, which reads new
+    /// captures in the background; it only has to last through a few taken in a row.
+    const fn kept_for(who: For) -> Duration {
+        Duration::from_secs(match who {
+            For::Person => 60,
+            For::Library => 10,
+        })
+    }
+
+    struct Helper {
+        child: Child,
+        to: Option<ChildStdin>,
+        from: BufReader<ChildStdout>,
+    }
+
+    /// Hangs up, which ends it, and clears it away.
+    impl Drop for Helper {
+        fn drop(&mut self) {
+            self.to = None;
+            let _ = self.child.wait();
+        }
+    }
+
+    struct Slot {
+        helper: Option<Helper>,
+        /// Questions so far, so only the newest wait ends it.
+        turn: u64,
+    }
+
+    static SLOTS: [Mutex<Slot>; 2] = [const { Mutex::new(Slot { helper: None, turn: 0 }) }; 2];
+
+    impl Helper {
+        fn start() -> std::io::Result<Helper> {
+            let mut child = Command::new(std::env::current_exe()?).arg(ARG).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+            let (to, from) = (child.stdin.take(), child.stdout.take().expect("piped"));
+            Ok(Helper { child, to, from: BufReader::new(from) })
+        }
+
+        fn ask(&mut self, kind: u8, img: &RgbaImage) -> std::io::Result<Vec<u8>> {
+            let to = self.to.as_mut().expect("open until it's dropped");
+            to.write_all(&[kind])?;
+            to.write_all(&img.width().to_le_bytes())?;
+            to.write_all(&img.height().to_le_bytes())?;
+            to.write_all(img.as_raw())?;
+            to.flush()?;
+            let mut answer = vec![0; number(&mut self.from)? as usize];
+            self.from.read_exact(&mut answer)?;
+            Ok(answer)
+        }
+    }
+
+    fn number(from: &mut impl Read) -> std::io::Result<u32> {
+        let mut n = [0; 4];
+        from.read_exact(&mut n)?;
+        Ok(u32::from_le_bytes(n))
+    }
+
+    /// Its answer, or nothing if there's no helper to be had: then it's done in this process.
+    pub fn ask<T: DeserializeOwned>(who: For, kind: u8, img: &RgbaImage) -> Option<Result<T, String>> {
+        if cfg!(test) {
+            return None; // the tests' program isn't GrabThat
+        }
+        let mut slot = SLOTS[who as usize].lock().unwrap();
+        let answer = (|| {
+            if slot.helper.is_none() {
+                slot.helper = Some(Helper::start()?);
+            }
+            let answer = slot.helper.as_mut().expect("just started").ask(kind, img)?;
+            Ok::<_, std::io::Error>(serde_json::from_slice(&answer)?)
+        })();
+        slot.turn += 1;
+        let turn = slot.turn;
+        match answer {
+            Ok(answer) => {
+                std::thread::spawn(move || {
+                    std::thread::sleep(kept_for(who));
+                    let mut slot = SLOTS[who as usize].lock().unwrap();
+                    if slot.turn == turn {
+                        slot.helper = None;
+                    }
+                });
+                Some(answer)
+            }
+            Err(e) => {
+                log::warn!("reading text without the helper: {e}");
+                slot.helper = None;
+                None
+            }
+        }
+    }
+
+    /// Has the models loaded.
+    pub fn warm() {
+        let _ = ask::<Vec<super::Line>>(For::Person, LINES, &sample());
+    }
+
+    /// A small picture with marks on it: an empty one doesn't get as far as reading.
+    fn sample() -> RgbaImage {
+        const HI: [&str; 7] = ["X...X.XXX", "X...X..X.", "X...X..X.", "XXXXX..X.", "X...X..X.", "X...X..X.", "X...X.XXX"];
+        RgbaImage::from_fn(260, 120, |x, y| {
+            let on = x >= 40 && y >= 25 && HI.get((y as usize - 25) / 10).is_some_and(|r| r.as_bytes().get((x as usize - 40) / 10) == Some(&b'X'));
+            image::Rgba(if on { [0, 0, 0, 255] } else { [255; 4] })
+        })
+    }
+
+    /// The helper's side: answers until GrabThat hangs up.
+    pub fn serve() {
+        #[cfg(target_os = "macos")]
+        {
+            let (mut from, mut to) = (std::io::stdin().lock(), std::io::stdout().lock());
+            while answer(&mut from, &mut to).is_ok() {}
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn answer(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<()> {
+        let mut kind = [0];
+        from.read_exact(&mut kind)?;
+        let (w, h) = (number(from)?, number(from)?);
+        let mut pixels = vec![0; w as usize * h as usize * 4];
+        from.read_exact(&mut pixels)?;
+        let img = RgbaImage::from_raw(w, h, pixels).expect("made to fit");
+        let json = if kind[0] == SENSITIVE { serde_json::to_vec(&super::find_sensitive_here(&img)) } else { serde_json::to_vec(&super::recognize_here(&img)) }?;
+        to.write_all(&(json.len() as u32).to_le_bytes())?;
+        to.write_all(&json)?;
+        to.flush()
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_helper_answers_each_question_and_ends_when_hung_up_on() {
+            let img = sample();
+            let mut asked = Vec::new();
+            for kind in [LINES, SENSITIVE] {
+                asked.push(kind);
+                asked.extend(img.width().to_le_bytes());
+                asked.extend(img.height().to_le_bytes());
+                asked.extend(img.as_raw());
+            }
+            let (mut from, mut said) = (&asked[..], Vec::new());
+            while answer(&mut from, &mut said).is_ok() {}
+            let mut said = &said[..];
+            let mut next = || {
+                let mut b = vec![0; number(&mut said).unwrap() as usize];
+                said.read_exact(&mut b).unwrap();
+                b
+            };
+            let lines: Result<Vec<crate::ocr::Line>, String> = serde_json::from_slice(&next()).unwrap();
+            let found: Result<Vec<crate::ocr::Found>, String> = serde_json::from_slice(&next()).unwrap();
+            assert_eq!(lines.unwrap()[0].text, "HI");
+            assert!(found.unwrap().is_empty());
+        }
+    }
+}
+
 /// Joins lines into text that reads like the screen: lines side by side on one row are
 /// joined (with a tab across wide gaps, so tables paste into spreadsheets), and a larger
 /// vertical gap becomes a blank line between paragraphs.
@@ -312,7 +514,7 @@ mod vision_tests {
         let path = std::env::var("GRABTHAT_OCR_SAMPLE").expect("set GRABTHAT_OCR_SAMPLE");
         let img = image::open(path).unwrap().to_rgba8();
         let t = std::time::Instant::now();
-        let lines = super::recognize(&img).unwrap();
+        let lines = super::recognize_here(&img).unwrap();
         println!("{} ms\n{}", t.elapsed().as_millis(), super::layout(&lines));
         assert!(!lines.is_empty());
     }
@@ -328,7 +530,7 @@ mod redact_tests {
         let path = std::env::var("GRABTHAT_REDACT_SAMPLE").expect("set GRABTHAT_REDACT_SAMPLE");
         let img = image::open(path).unwrap().to_rgba8();
         let t = std::time::Instant::now();
-        let found = super::find_sensitive(&img).unwrap();
+        let found = super::find_sensitive_here(&img).unwrap();
         println!("{} matches in {} ms", found.len(), t.elapsed().as_millis());
         for f in &found {
             println!("{:?}\t{:>5.0},{:>5.0} {:>4.0}x{:<3.0}\t{}", f.kind, f.x, f.y, f.w, f.h, f.text);

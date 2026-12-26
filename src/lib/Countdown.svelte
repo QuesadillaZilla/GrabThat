@@ -15,7 +15,7 @@
     onEvent<Tick | null>("countdown:tick", (p) => {
       tick = p;
       if (p && p.left === p.total) sayDrawn();
-    }),
+    }, true),
   );
   function cancel() {
     tick = null;

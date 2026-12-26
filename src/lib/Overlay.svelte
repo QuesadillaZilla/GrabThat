@@ -478,6 +478,13 @@
     return { x, y };
   });
 
+  // What a delay, scrolling or text needs is made while the area is being chosen.
+  const timed = $derived(!!delay && timable);
+  const needs = $derived(mode === "scroll" || mode === "text" || timed);
+  $effect(() => {
+    if (needs) invoke("overlay_prepare", { mode, timed }).catch((e) => console.error("not prepared", e));
+  });
+
   onMount(() => {
     const un = onEvent<Start | null>("overlay:frozen", (p) => {
       mode = p?.mode ?? "image";
@@ -490,7 +497,7 @@
       last = { size: p?.lastSize ? { w: p.lastSize[0], h: p.lastSize[1] } : null };
       menu = null;
       load(p?.pointer ?? null);
-    });
+    }, true);
     // The overlay waits hidden between captures: don't hold a full-screen picture meanwhile.
     const unHidden = onEvent("overlay:hidden", () => {
       ready = folding = false;

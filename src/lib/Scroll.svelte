@@ -36,7 +36,7 @@
 
   onMount(() => {
     watchShortcuts();
-    return onEvent<Status>("scroll:status", (p) => (s = p));
+    return onEvent<Status>("scroll:status", (p) => (s = p), true);
   });
 </script>
 

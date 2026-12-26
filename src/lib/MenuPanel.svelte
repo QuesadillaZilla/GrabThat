@@ -10,12 +10,13 @@
   import { pngUrl } from "./blobUrl";
   import { Browse } from "./browse.svelte";
   import { dragOut } from "./dragOut";
-  import { createEditor, type Ed } from "./editor/ed.svelte";
+  import type { Ed } from "./editor/ed.svelte";
   import { onEvent } from "./events";
   import Glyph from "./Glyph.svelte";
-  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, nextDelay, polar, settingsLine, waits, type Kind } from "./menuPanel";
+  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, nextDelay, polar, waits, type Kind } from "./menuPanel";
   import MoonButton from "./MoonButton.svelte";
   import { MENU_POSES, poseStyle } from "./pile";
+  import { keys } from "./platform";
   import PilePicture from "./PilePicture.svelte";
   import Slip from "./Slip.svelte";
   import { updates, watchUpdates } from "./updates.svelte";
@@ -42,8 +43,8 @@
     power: "M12 3v8M7 6a8 8 0 1 0 10 0",
   };
   /** The panel's width, as in panel.rs. */
-  const W = 420;
-  /** A card in the pile. */
+  const W = 384;
+  /** A card in the pile, before the pile is drawn smaller (.pile). */
   const CARD_W = 174;
   const CARD_H = 108;
   /** How many captures the pile holds, before the card that opens the Library. */
@@ -56,7 +57,6 @@
   let delay = $state(0);
   let pointer = $state(false);
   let captures = $state<Capture[]>([]);
-  let total = $state(0);
   /** Large, sharp starts of the very tall and very wide captures, by id. */
   let starts = $state<Record<number, string>>({});
   /** The newest capture when the panel was last open: a newer one lands on the pile. */
@@ -77,6 +77,12 @@
   let dragging = $state(false);
   let say = $state("");
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Just scrolled to another kind with the dots closed: its name shows for a moment. */
+  let turning = $state(false);
+  let turnTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The icon at the top right whose word is out. Kept here for the same reason as `near`. */
+  let word = $state<"library" | "settings" | null>(null);
+  let settingsWord = $state<HTMLElement>();
   let panel = $state<HTMLElement>();
   /** Hidden between openings, so the last one never flashes before the next comes in. */
   let ready = $state(false);
@@ -86,6 +92,20 @@
   const chosen = $derived(KINDS.find((k) => k.id === kind)!);
   const shown = $derived(KINDS.find((k) => k.id === (over ?? kind))!);
   const update = $derived(updates.release && !updates.skipped ? updates.release.version : null);
+  /** A message, or the kind's name while the dots are open, takes the logo's place. */
+  const telling = $derived(!!say || near || keyed || turning);
+  /** What it says. It stays as it was while it fades out. */
+  let line = $state("");
+  $effect.pre(() => {
+    if (telling) line = say || shown.label;
+  });
+  /** How far the word on the right icon reaches past it: Library steps that far aside. It's the
+      word, and the 6 more its pill has beside the icon. */
+  let reach = $state(0);
+  $effect(() => {
+    void update; // another word
+    reach = (settingsWord?.scrollWidth ?? 0) + 6;
+  });
   const browse = new Browse(() => captures.length);
   /** The card that opens the Library is in front, or as good as: `at` waits for the pile to stop. */
   const atEnd = $derived(Math.round(browse.pos) === captures.length);
@@ -105,18 +125,19 @@
   }
 
   // Library captures keep the untouched picture in their file, with edits apart. This draws the
-  // edits on, so a copy, a pin or a drag never shows what was hidden. Made when first needed.
-  let editor: Ed | undefined;
-  const io = () => (editor ??= createEditor()).io;
+  // edits on, so a copy, a pin or a drag never shows what was hidden. Loaded and
+  // made when first needed.
+  let editor: Promise<Ed> | undefined;
+  const io = async () => {
+    editor ??= import("./editor/ed.svelte").then((m) => m.createEditor());
+    editor.catch(() => (editor = undefined)); // so the next try can load it
+    return (await editor).io;
+  };
 
   async function loadCaptures() {
     try {
-      const [items, facets] = await Promise.all([
-        invoke<Capture[]>("library_list", { query: { favourites: false, limit: PILE + 4 } }),
-        invoke<{ total: number }>("library_facets"),
-      ]);
+      const items = await invoke<Capture[]>("library_list", { query: { favourites: false, limit: PILE + 4 } });
       captures = items.filter((c) => !c.missing).slice(0, PILE);
-      total = facets.total;
       loadStarts();
     } catch (e) {
       console.error("captures not listed", e);
@@ -158,8 +179,9 @@
     calm();
     landTimers.forEach(clearTimeout);
     landing = "no";
-    near = overPile = keyed = dragging = false;
-    over = copied = null;
+    clearTimeout(turnTimer);
+    near = overPile = keyed = dragging = turning = false;
+    over = copied = word = null;
     browse.reset();
     say = "";
   }
@@ -195,7 +217,7 @@
     run(".moon", [{ transform: "scale(0)" }, {}], 360, 190, spring, 50);
     // As one, so a card behind never shows through the front one.
     run(".pile", [{ transform: "translateX(24px) scale(0.9)", opacity: 0 }, { transform: "none", opacity: 1 }], 380, 70, "cubic-bezier(0.2, 1.1, 0.35, 1)");
-    run(".head, .caption, .rule, .foot", [{ transform: "translateY(-5px)", opacity: 0 }, { transform: "none", opacity: 1 }], 240, 70, "ease-out", 45);
+    run(".head", [{ transform: "translateY(-5px)", opacity: 0 }, { transform: "none", opacity: 1 }], 240, 70, "ease-out");
   }
 
   /** `from` is where the menu bar icon's middle is, along the panel's top edge. */
@@ -309,6 +331,9 @@
     if (Math.abs(turned) < 24) return;
     over = null;
     step(Math.sign(turned));
+    turning = true;
+    clearTimeout(turnTimer);
+    turnTimer = setTimeout(() => (turning = false), 1000);
     turned = 0;
     turnedAt = now;
   }
@@ -357,9 +382,17 @@
     }
   }
 
+  /** Pointing at an icon, or reaching it with the keyboard, slides its word out. */
+  const wordy = (id: "library" | "settings") => ({
+    onpointerenter: () => (word = id),
+    onpointerleave: () => (word = null),
+    onfocus: (e: FocusEvent) => (e.currentTarget as HTMLElement).matches(":focus-visible") && (word = id),
+    onblur: () => (word = null),
+  });
+
   async function copy({ id, slip }: Capture) {
     try {
-      await (slip !== null ? invoke("library_copy_info", { id, what: "text" }) : io().copyCapture(id));
+      await (slip !== null ? invoke("library_copy_info", { id, what: "text" }) : (await io()).copyCapture(id));
       copied = id;
       tell(slip !== null ? "Text copied" : "Copied");
     } catch (e) {
@@ -369,7 +402,7 @@
 
   async function pin(id: number) {
     try {
-      await io().pinCapture(id);
+      await (await io()).pinCapture(id);
       tell("Pinned on top");
     } catch (e) {
       tell(`Couldn't pin it: ${e}`, 4000);
@@ -383,7 +416,7 @@
       lazy: true,
       prepare: async () => {
         dragging = true;
-        return [await io().dragFile(id)];
+        return [await (await io()).dragFile(id)];
       },
       failed: (p) => tell(`Couldn't drag it out: ${p}`, 4000),
       ended: (taken) => {
@@ -433,16 +466,40 @@
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: a click beside the panel, on its shadow, closes it; so does Esc -->
 <div class="room" onpointerdown={(e) => e.target === e.currentTarget && invoke("panel_close", { back: true })}>
   <div class={["panel", { ready }]} role="dialog" aria-label="GrabThat" tabindex="-1" bind:this={panel}>
-    <div class="head">
-      <span class="glyph"><Glyph size={21} /></span>
-      <Wordmark width={84} />
+    <div class={["head", { telling }]}>
+      <div class="logo">
+        <span class="glyph"><Glyph size={21} /></span>
+        <Wordmark width={84} />
+      </div>
+      <b class={["what", { long: line.length > 24 }]} aria-live="polite" title={say.length > 24 ? say : null}>{line}</b>
+      <div class="tools" style:--reach="{reach}px">
+        <button class={["opens", { on: word === "library", aside: word === "settings" }]} aria-label="Library" {...wordy("library")} onclick={() => leave("open_library")}>
+          {@render icon(ICONS.library, 15)}
+          <span class="words"><span>Library</span></span>
+        </button>
+        <!-- While a newer version is out, the gear is the way to it. Settings is still on ⌘, and in the icon's plain menu. -->
+        <button
+          class={["opens", { on: word === "settings", update }]}
+          title={update ? `See what's new in GrabThat ${update}` : keys("Settings  ⌘,")}
+          aria-label={update ? `Update to v${update}` : "Settings"}
+          {...wordy("settings")}
+          onclick={() => leave(update ? "update_window" : "open_settings")}
+        >
+          <svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="6.6" /><circle cx="12" cy="12" r="2.4" />
+            <path stroke-width="3" d="M19 12h2.6M16.9 16.9l1.9 1.9M12 19v2.6M7.1 16.9l-1.9 1.9M5 12H2.4M7.1 7.1 5.2 5.2M12 5V2.4M16.9 7.1l1.9-1.9" />
+          </svg>
+          <span class="words"><span bind:this={settingsWord}>{update ? `Update to v${update}` : "Settings"}</span></span>
+        </button>
+        <button class="quit" aria-label="Quit GrabThat" title="Quit GrabThat" onclick={() => leave("quit_app")}>{@render icon(ICONS.power, 16)}</button>
+      </div>
     </div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions: the pointer only opens and closes the kinds here; they're buttons of their own -->
     <div class={["duo", { out: near || keyed }]} onpointermove={track} onpointerleave={depart} onpointerdown={press}>
       <div class="dial" {@attach onDial}>
         <div class="hub">
-          <svg class="path" width="2" height="2" aria-hidden="true"><circle r="74" pathLength="1" stroke-dasharray="1 1" /></svg>
+          <svg class="path" width="2" height="2" aria-hidden="true"><circle r="66" pathLength="1" stroke-dasharray="1 1" /></svg>
           <div
             class="kinds"
             role="radiogroup"
@@ -469,19 +526,19 @@
                 onpointerenter={() => (over = k.id)}
                 onpointerleave={() => (over = null)}
               >
-                {@render icon(k.d, 18)}
+                {@render icon(k.d, 20)}
               </button>
             {/each}
           </div>
           <div class="grab">
-            <MoonButton bind:el={shutter} d={chosen.d} delay={waits(kind) ? delay : 0} size={{ ring: 84, disc: 68, icon: 28 }} label="Grab: {chosen.label}" onclick={capture} />
+            <MoonButton bind:el={shutter} d={chosen.d} delay={waits(kind) ? delay : 0} size={{ ring: 76, disc: 62, icon: 25 }} label="Grab: {chosen.label}" onclick={capture} />
           </div>
         </div>
 
-        <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-label="Include the mouse pointer" title="Pointer" onclick={togglePointer}>
+        <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-label="Include the mouse pointer" title={waits(kind) ? "Pointer" : "No pointer here"} onclick={togglePointer}>
           {@render icon(ICONS.pointer, 16)}
         </button>
-        <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" title="Delay" onclick={cycleDelay}>
+        <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" title={waits(kind) ? "Delay" : "No delay here"} onclick={cycleDelay}>
           {#key delay}<span class="pop">{#if delay}{delay}s{:else}{@render icon(ICONS.clock, 16)}{/if}</span>{/key}
         </button>
       </div>
@@ -507,10 +564,10 @@
               {/key}{/if}
               {#if i === browse.at}
                 <div class="acts">
-                  <button class={{ ok: copied === c.id }} aria-label={c.slip !== null ? "Copy Text" : "Copy"} title={c.slip !== null ? "Copy Text" : "Copy"} onclick={() => copy(c)}>{@render icon(copied === c.id ? ICONS.check : ICONS.copy, 15)}</button>
+                  <button class={{ ok: copied === c.id }} aria-label={c.slip !== null ? "Copy Text" : "Copy"} title={c.slip !== null ? "Copy Text" : "Copy"} onclick={() => copy(c)}>{@render icon(copied === c.id ? ICONS.check : ICONS.copy, 17)}</button>
                   {#if c.slip === null}
-                    <button aria-label="Edit" title="Edit" onclick={() => leave("library_edit", { id: c.id })}>{@render icon(ICONS.edit, 15)}</button>
-                    <button aria-label="Pin" title="Pin" onclick={() => pin(c.id)}>{@render icon(ICONS.pin, 15)}</button>
+                    <button aria-label="Edit" title="Edit" onclick={() => leave("library_edit", { id: c.id })}>{@render icon(ICONS.edit, 17)}</button>
+                    <button aria-label="Pin" title="Pin" onclick={() => pin(c.id)}>{@render icon(ICONS.pin, 17)}</button>
                   {/if}
                 </div>
               {/if}
@@ -533,25 +590,6 @@
         <span class="spot" aria-hidden="true"></span>
         {#if landing === "land"}<span class="snip" aria-hidden="true"></span>{/if}
       </div>
-    </div>
-
-    <div class="caption">
-      <b class="what" aria-live="polite">{say || shown.label}</b>
-      {#if say.length < 24}<span class="small">{settingsLine(shown.id, pointer, delay)}</span>{/if}
-    </div>
-    <div class="rule"></div>
-
-    <div class="foot">
-      <button onclick={() => leave("open_library")}>{@render icon(ICONS.library, 15)}Library<span class="small">{total}</span></button>
-      <span class="gap"></span>
-      {#if update}<button class="update" onclick={() => leave("update_window")}>Update to {update}</button>{/if}
-      <button aria-label="Settings" title="Settings" onclick={() => leave("open_settings")}>
-        <svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="6.6" /><circle cx="12" cy="12" r="2.4" />
-          <path stroke-width="3" d="M19 12h2.6M16.9 16.9l1.9 1.9M12 19v2.6M7.1 16.9l-1.9 1.9M5 12H2.4M7.1 7.1 5.2 5.2M12 5V2.4M16.9 7.1l1.9-1.9" />
-        </svg>
-      </button>
-      <button class="quit" aria-label="Quit GrabThat" title="Quit GrabThat" onclick={() => leave("quit_app")}>{@render icon(ICONS.power, 16)}</button>
     </div>
   </div>
 </div>
@@ -584,8 +622,8 @@
     --rim: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.3));
     box-sizing: border-box;
     position: relative;
-    height: 317px;
-    padding: 14px;
+    height: 216px;
+    padding: 19px 20px 20px; /* the icons at the top have 1 of their own */
     border-radius: 20px;
     opacity: 0;
     background: var(--panel);
@@ -627,13 +665,6 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .small {
-    font-size: 11px;
-    line-height: 14px;
-    color: var(--muted);
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
   .pop {
     display: flex;
     animation: pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1) both;
@@ -644,37 +675,190 @@
     }
   }
 
+  /* The logo is centered over the capture button, and what replaces it sits on the same middle:
+     at least as wide as the dial's left part, a long message grows to the right from there. */
   .head {
+    position: relative;
+    z-index: 9;
+    flex: none;
+    height: 24px;
+    pointer-events: none; /* its empty part lies over the dial */
+  }
+  .logo {
+    position: absolute;
+    left: 0;
+    width: 132px;
+    height: 24px;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    height: 24px;
+    transition: opacity 0.15s;
   }
   .glyph {
     display: flex;
     color: var(--tangerine);
   }
+  .what {
+    position: absolute;
+    left: 0;
+    top: 3px;
+    box-sizing: border-box;
+    min-width: 132px;
+    max-width: 258px;
+    text-align: center;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .what.long {
+    top: -6px;
+    width: 258px;
+    text-align: left;
+    font-size: 11px;
+    line-height: 12px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-box-pack: center;
+    height: 36px;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .telling .logo {
+    opacity: 0;
+  }
+  .telling .what {
+    opacity: 1;
+  }
+
+  /* Library and Settings are icons whose words slide out to the left, like Settings and Report a
+     Bug in the title strip (TitleActions). What's to their left moves over by as much. */
+  .tools {
+    position: absolute;
+    right: -6px; /* the last icon itself ends at the padding */
+    top: 0;
+    display: flex;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: auto;
+  }
+  .tools button {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tools .ic {
+    position: relative;
+    z-index: 1;
+  }
+  .tools .opens {
+    transition:
+      z-index 0s 0.22s,
+      transform 0.22s ease;
+  }
+  .tools .aside {
+    transform: translateX(calc(-1 * var(--reach)));
+  }
+  .tools .on {
+    z-index: 1;
+    transition-delay: 0s;
+  }
+  .words {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: max-content;
+    height: 100%;
+    padding-right: 30px;
+    border-radius: 12px;
+    background: light-dark(#d5d5da, #48484d); /* solid, to cover what's under it */
+    display: grid;
+    grid-template-columns: 0fr;
+    align-items: center;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      grid-template-columns 0.22s ease,
+      opacity 0.15s ease;
+  }
+  .words span {
+    min-width: 0;
+    overflow: hidden;
+    text-indent: 11px; /* the space before the word, folded away with it */
+  }
+  .on .words {
+    grid-template-columns: 1fr;
+    opacity: 1;
+  }
+  .tools .quit {
+    color: var(--muted);
+  }
+  .tools .quit:hover {
+    background: var(--hover);
+  }
+  /* An update is out: the gear sits on a soft tangerine, as a setting that's on sits on azure,
+     with a ring that comes and goes. Its word comes out in the same color. */
+  .tools .update {
+    background: var(--tangerine-soft);
+    font-weight: 600;
+  }
+  .update .words {
+    background: var(--tangerine-soft);
+  }
+  .update::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: 50%;
+    background: var(--tangerine);
+    opacity: 0.2;
+    transform: scale(1.3);
+    transition: opacity 0.15s;
+  }
+  .ready .update:not(.on)::before {
+    animation: ring 1.8s ease-in-out infinite alternate;
+  }
+  @keyframes ring {
+    from {
+      opacity: 0.4;
+      transform: none;
+    }
+    to {
+      opacity: 0.16;
+      transform: scale(1.42);
+    }
+  }
+  .update.on::before {
+    opacity: 0;
+  }
 
   .duo {
     position: relative;
-    height: 176px;
-    margin-top: 12px;
+    flex: none;
+    height: 153px;
   }
   .dial {
     position: absolute;
     z-index: 5;
     left: 0;
     top: 0;
-    width: 182px;
-    height: 176px;
+    width: 150px;
+    height: 153px;
   }
 
-  /* The orbit: 74 around the capture button. */
+  /* The orbit: 66 around the capture button. */
   .hub {
     position: absolute;
-    left: 76px;
-    top: 88px;
+    left: 66px;
+    top: 87px;
     width: 0;
     height: 0;
   }
@@ -684,8 +868,8 @@
   .grab {
     position: absolute;
     z-index: 7;
-    left: -42px;
-    top: -42px;
+    left: -38px;
+    top: -38px;
   }
   .path {
     position: absolute;
@@ -716,7 +900,7 @@
     justify-content: center;
     background: var(--dot);
     pointer-events: none;
-    transform: rotate(var(--turn)) translateX(74px) rotate(calc(-1 * var(--turn))) scale(var(--size));
+    transform: rotate(var(--turn)) translateX(66px) rotate(calc(-1 * var(--turn))) scale(var(--size));
     transition:
       transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1),
       background 0.15s;
@@ -731,7 +915,7 @@
   }
   .out .petal {
     --turn: var(--open);
-    --size: 0.86;
+    --size: 0.78;
     pointer-events: auto;
     background: var(--petal);
     box-shadow:
@@ -743,12 +927,12 @@
     opacity: 1;
   }
   .out .petal:hover {
-    --size: 0.98;
+    --size: 0.88;
     background: var(--lift);
     transition-delay: 0s;
   }
   .out .petal:active {
-    --size: 0.82;
+    --size: 0.74;
     transition-delay: 0s;
   }
   .out .petal.sel {
@@ -758,9 +942,9 @@
   .moon {
     position: absolute;
     z-index: 7;
-    left: 2px;
-    width: 34px;
-    height: 34px;
+    left: 0;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
     background: var(--petal);
     box-shadow: 0 0 0 4px var(--panel); /* a break in the orbit's line */
@@ -775,10 +959,10 @@
       transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1);
   }
   .moon.top {
-    top: 23px;
+    top: 28px;
   }
   .moon.low {
-    top: 119px;
+    top: 114px;
   }
   .moon.on {
     background: var(--moon);
@@ -794,14 +978,16 @@
     transform: scale(0.92);
   }
 
-  /* At rest the pile is in the middle of its space. For a landing it moves aside, to where its
+  /* Drawn smaller than its own sizes, which the cards, their places and the landing share.
+     At rest the pile fills its space. For a landing it moves aside, to where its
      front card is this box, and the dashed spot shows under it. */
   .pile {
     position: absolute;
-    left: 205px;
-    top: 35px;
+    left: 184px;
+    top: 32px;
     width: 174px;
     height: 108px;
+    scale: 0.88;
     transition:
       transform 0.35s cubic-bezier(0.3, 1.2, 0.4, 1),
       opacity 0.25s,
@@ -812,13 +998,13 @@
     outline: none;
   }
   .pile.home {
-    translate: -17px 7px;
-    scale: 1.07;
+    translate: -15px 6px;
+    scale: 0.94;
     transition-duration: 0.35s, 0.25s, 0.6s, 0.6s;
     transition-timing-function: cubic-bezier(0.3, 1.2, 0.4, 1), ease, cubic-bezier(0.35, 1.25, 0.45, 1), cubic-bezier(0.35, 1.25, 0.45, 1);
   }
   .out .pile {
-    transform: translateX(20px) scale(0.94);
+    transform: translateX(13px) scale(0.94);
     opacity: 0.4;
   }
   .leaf {
@@ -842,7 +1028,7 @@
     0%,
     34% {
       opacity: 0;
-      transform: translate(-25px, 35px) scale(0.5);
+      transform: translate(-25px, 14px) scale(0.5);
       animation-timing-function: cubic-bezier(0.2, 1.5, 0.4, 1);
     }
     38% {
@@ -850,7 +1036,7 @@
     }
     58% {
       opacity: 1;
-      transform: translate(-25px, 35px);
+      transform: translate(-25px, 14px);
       animation-timing-function: cubic-bezier(0.3, 1.7, 0.5, 1);
     }
   }
@@ -858,7 +1044,7 @@
   .snip {
     position: absolute;
     left: -25px;
-    top: 35px;
+    top: 14px;
     width: 174px;
     height: 108px;
     box-sizing: border-box;
@@ -952,9 +1138,9 @@
     transition: background 0.18s;
   }
   .acts button {
-    width: 27px;
-    height: 27px;
-    border-radius: 8px;
+    width: 31px; /* 29 as drawn */
+    height: 31px;
+    border-radius: 9px;
     background: rgba(255, 255, 255, 0.95);
     color: #1d1d1f;
     display: flex;
@@ -1025,62 +1211,6 @@
     font-size: 12px;
     line-height: 16px;
     color: var(--muted);
-  }
-
-  .caption {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    height: 20px;
-    margin-top: 12px;
-    white-space: nowrap;
-  }
-  .what {
-    min-width: 0;
-    font-weight: 600;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .rule {
-    height: 1px;
-    margin-top: 12px;
-    background: var(--line);
-  }
-
-  .foot {
-    display: flex;
-    align-items: center;
-    margin: 8px -8px -6px;
-  }
-  .foot button {
-    height: 30px;
-    padding: 0 8px;
-    border-radius: 8px;
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    transition: background 0.15s;
-  }
-  .foot button:hover {
-    background: var(--hover);
-  }
-  .foot .quit {
-    color: var(--muted);
-  }
-  .foot .update {
-    height: 24px;
-    margin-right: 4px;
-    padding: 0 10px;
-    border-radius: 12px;
-    background: var(--soft);
-    font-size: 12px;
-  }
-  .foot .update:hover {
-    background: var(--soft-hover);
-  }
-  .gap {
-    flex: 1;
   }
 
   @media (prefers-reduced-motion: reduce) {

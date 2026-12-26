@@ -6,6 +6,7 @@ import Konva from "konva";
 import { isPixels, overlaps, type Ann, type BlurAnn, type PieceAnn, type PictureAnn, type Rect, type ShapeAnn } from "./doc";
 import { scramble } from "./noise";
 import { picture } from "./pictures";
+import { CanvasStore } from "./canvasStore";
 import { maskedPiece } from "./selection";
 
 function blank(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
@@ -15,33 +16,9 @@ function blank(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext
   return [c, c.getContext("2d", { willReadFrequently: true })!];
 }
 
-/** Canvases made from a source image, kept while that image is in use. Whole-image layers are
- *  tens of megabytes each, so only a few of those are kept. */
-type Store = WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>;
-const patches: Store = new WeakMap();
-const layers: Store = new WeakMap();
-function cached(store: Store, max: number, src: HTMLCanvasElement, key: string, make: () => HTMLCanvasElement): HTMLCanvasElement {
-  let byKey = store.get(src);
-  if (!byKey) store.set(src, (byKey = new Map()));
-  let c = byKey.get(key);
-  if (!c) {
-    c = make();
-    // Oldest first, until both the count and the memory fit (canvases of a big capture are
-    // tens of MB each).
-    let bytes = [...byKey.values()].reduce((n, k) => n + size(k), size(c));
-    for (const [k, old] of byKey) {
-      if (byKey.size < max && bytes <= MAX_BYTES) break;
-      byKey.delete(k);
-      bytes -= size(old);
-    }
-    byKey.set(key, c);
-  }
-  return c;
-}
-
-/** The most one source's cached canvases may hold. */
-const MAX_BYTES = 512 * 1024 * 1024;
-const size = (c: HTMLCanvasElement) => c.width * c.height * 4;
+/** Covers, and whole-image layers: those are tens of megabytes each, so only a few are kept. */
+const patches = new CanvasStore(80);
+const layers = new CanvasStore(6);
 
 /** Runs one of Konva's filters on plain pixels; filters read their settings from `this`. */
 const filter = (f: unknown, settings: object, img: ImageData) => (f as (this: object, img: ImageData) => void).call(settings, img);
@@ -65,7 +42,7 @@ function makePatch(src: HTMLCanvasElement, a: BlurAnn, px: number): HTMLCanvasEl
 
 /** The redaction itself: what covers the box `a` over `src`, at full resolution. */
 export const redactPatch = (src: HTMLCanvasElement, a: BlurAnn, px: number) =>
-  cached(patches, 80, src, px + JSON.stringify(a), () => makePatch(src, a, px));
+  patches.get(src, px + JSON.stringify(a), () => makePatch(src, a, px));
 
 /** Replaces the box on `ctx` with its cover, out to whole pixels so no edge shows through. */
 function drawRedaction(ctx: CanvasRenderingContext2D, cover: HTMLCanvasElement, a: BlurAnn) {
@@ -79,7 +56,7 @@ function drawRedaction(ctx: CanvasRenderingContext2D, cover: HTMLCanvasElement, 
 export function pieceSource(pixels: HTMLCanvasElement, a: PieceAnn, px: number): HTMLCanvasElement {
   const hide = a.redact ?? [];
   if (!hide.length) return pixels;
-  return cached(layers, 6, pixels, `piece${px}${JSON.stringify(hide)}`, () => {
+  return layers.get(pixels, `piece${px}${JSON.stringify(hide)}`, () => {
     const [c, ctx] = blank(pixels.width, pixels.height);
     ctx.drawImage(pixels, 0, 0);
     for (const b of hide) drawRedaction(ctx, makePatch(c, b, px), b);
@@ -133,7 +110,7 @@ export type Paper = Rect & { fill: string | null };
 function compose(base: HTMLCanvasElement, pixels: HTMLCanvasElement, anns: Ann[], px: number, paper: Paper): HTMLCanvasElement {
   const same = paper.x === 0 && paper.y === 0 && paper.w === base.width && paper.h === base.height;
   if (!anns.length && same) return base;
-  return cached(layers, 6, pixels, `layer${px}/${idOf(base)}${JSON.stringify(paper)}${anns.map(contentKey).join(",")}`, () => {
+  return layers.get(pixels, `layer${px}/${idOf(base)}${JSON.stringify(paper)}${anns.map(contentKey).join(",")}`, () => {
     const [c, ctx] = blank(paper.w, paper.h);
     if (!same) {
       // Solid even when the page is see-through, so a blur there leaves nothing showing.

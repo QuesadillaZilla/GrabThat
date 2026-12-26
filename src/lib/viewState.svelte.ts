@@ -1,5 +1,5 @@
 // The editor window holds two views, like Snagit: the editor and the library.
-// Both stay mounted; this says which one is in front (and gets the keyboard).
+// Both stay mounted once opened; this says which one is in front (and gets the keyboard).
 export const ws = $state({
   // Set by the window before the page loads (editor.rs show_view).
   view: ((window as { __GRABTHAT_VIEW__?: string }).__GRABTHAT_VIEW__ === "library" ? "library" : "editor") as

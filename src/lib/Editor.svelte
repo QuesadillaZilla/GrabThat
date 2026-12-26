@@ -58,6 +58,7 @@
   $effect(() => {
     ws.hasElement = !!st.selected;
   });
+  $effect(() => scene.rest(ws.view === "library" || !st.info));
 
   // ---- Top bar -------------------------------------------------------------------------------------
   // Fits the top bar to the window, a step at a time: narrower tools (density 1), icon-only
@@ -168,7 +169,7 @@
 
     st.stageH = host.clientHeight - view.viewTop(); // before the first capture loads, so it opens the right way
     const ro = new ResizeObserver(() => {
-      stage.size({ width: host.clientWidth, height: host.clientHeight });
+      scene.resize(host.clientWidth, host.clientHeight);
       st.stageH = view.viewH();
       view.fit();
     });
@@ -255,7 +256,7 @@
   </button>
 {/snippet}
 
-<div class="editor">
+<div class={["editor", { behind: ws.view === "library" }]}>
   <TitleStrip sub={info ? (info.project?.split("/").pop() ?? (info.app || "Capture")) + (info.taken ? `, ${info.taken}` : "") : ""} />
   <header data-tauri-drag-region bind:this={view.bar} class={os}>
     <BarStart here="editor" bare={iconsOnly} />
@@ -368,6 +369,11 @@
     -webkit-user-select: none;
     /* One background from the title strip down to the recent bar, so the panels float on it. */
     background: var(--backdrop);
+  }
+  /* The Library covers it: not drawn, which takes over 100 MB, but still laid out, so its size
+     and zoom are as they were when it's back. */
+  .behind {
+    visibility: hidden;
   }
   button {
     font: inherit;

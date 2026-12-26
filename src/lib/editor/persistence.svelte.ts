@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { untrack } from "svelte";
+import { free, freeBuffer } from "./canvasStore";
 import { emptyDoc, upgradeDoc, type Doc } from "./doc";
 import { forgetOthers, loadById, loadPictures } from "./pictures";
 import { rgbaCanvas } from "./rgba";
@@ -112,15 +113,14 @@ export class Persistence {
     const canvas = rgbaCanvas(await invoke<ArrayBuffer>("editor_image"));
     // The info and picture come from two calls; if a new capture took over in between, the
     // load it queued will open that one instead.
-    if ((await invoke<Info>("editor_info")).id !== next.id) return;
+    if ((await invoke<Info>("editor_info")).id !== next.id) return free(canvas);
     const kept = this.docs.get(next.id);
     // An opened project wins; then this session's edits; then what was autosaved.
     const nextDoc = next.doc ? upgradeDoc(next.doc) : kept ? upgradeDoc(JSON.parse(kept)) : next.saved ? upgradeDoc(next.saved) : emptyDoc();
     const missing = await loadPictures(nextDoc, this.fetchPicture);
     if (missing) st.flash(missing === 1 ? "A pasted image is missing" : `${missing} pasted images are missing`, 5000);
     forgetOthers(nextDoc);
-    scene.origCanvas = canvas;
-    scene.baseKey = "";
+    scene.setPicture(canvas);
     if (st.info) s.parkHistory(st.info.id);
     st.info = next;
     st.redact = { busy: false, items: null, error: null };
@@ -205,6 +205,7 @@ export class Persistence {
     const k = Math.min(480 / o.w, 300 / o.h, 1);
     const canvas = scene.renderOut(k);
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
+    free(canvas);
     if (!blob) return;
     await invoke("editor_thumb", new Uint8Array(await blob.arrayBuffer()), { headers: { "x-id": String(id) } });
   }
@@ -298,11 +299,16 @@ export class Persistence {
     }
   };
 
-  /** `id` says which capture it is when it isn't the open one. */
-  #exportImage = (img: ImageData, action: string, scale: number, id = this.ed.st.info?.id ?? 0) =>
-    invoke<string | null>("editor_export", new Uint8Array(img.data.buffer), {
-      headers: { "x-width": String(img.width), "x-height": String(img.height), "x-action": action, "x-scale": String(scale), "x-id": String(id) },
-    });
+  /** `id` says which capture it is when it isn't the open one. Uses up `img`. */
+  #exportImage = async (img: ImageData, action: string, scale: number, id = this.ed.st.info?.id ?? 0) => {
+    try {
+      return await invoke<string | null>("editor_export", new Uint8Array(img.data.buffer), {
+        headers: { "x-width": String(img.width), "x-height": String(img.height), "x-action": action, "x-scale": String(scale), "x-id": String(id) },
+      });
+    } finally {
+      freeBuffer(img.data.buffer);
+    }
+  };
 
   // Files on disk are the untouched originals. Anything that shows or copies an edited capture
   // draws its annotations first, so what was redacted stays redacted.
@@ -341,7 +347,9 @@ export class Persistence {
       return { img: scene.flatten(), scale };
     } finally {
       ({ info: st.info, doc: s.doc, imgW: st.imgW, imgH: st.imgH } = was);
+      const made = new Set([orig, scene.cutCanvas, scene.baseCanvas]);
       Object.assign(scene, pic);
+      for (const c of made) if (c && c !== pic.baseCanvas && c !== pic.cutCanvas) free(c);
     }
   }
 

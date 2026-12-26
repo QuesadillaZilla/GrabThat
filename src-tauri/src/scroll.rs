@@ -97,7 +97,7 @@ pub fn run(app: &AppHandle, display: Display, rect: (f64, f64, f64, f64), from: 
     if let Err(e) = app.global_shortcut().register(cancel_key()) {
         log::warn!("Esc won't cancel the scrolling capture: {e}");
     }
-    let result = film(app, &ctl, &display, rect);
+    let result = crate::windows::need(app, crate::windows::SCROLLING).and_then(|_windows| film(app, &ctl, &display, rect));
     let _ = app.global_shortcut().unregister(cancel_key());
     for label in [SCROLL_LABEL, FRAME_LABEL] {
         if let Some(w) = app.get_webview_window(label) {

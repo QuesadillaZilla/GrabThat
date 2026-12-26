@@ -1,10 +1,12 @@
 mod actions;
+mod clipboard;
 mod capture;
 mod commands;
 mod dragout;
 mod editor;
 mod library;
 mod login;
+mod memory;
 mod redact;
 mod rename;
 mod settings;
@@ -35,6 +37,11 @@ use shortcuts::Action;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_global_shortcut::ShortcutState;
 use windows::{update_dock, ABOUT_LABEL, SETTINGS_LABEL, UPDATE_LABEL};
+
+#[global_allocator]
+static MEMORY: memory::Returning = memory::Returning;
+
+pub use ocr::helper::{ARG as READ_TEXT, serve as read_text};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -82,6 +89,8 @@ pub fn run() {
             commands::capture::capture_in_app,
             commands::capture::cancel_timed,
             commands::capture::countdown_drawn,
+            commands::capture::window_listening,
+            commands::capture::overlay_prepare,
             commands::capture::scroll_control,
             commands::panel::panel_set,
             commands::panel::panel_capture,
@@ -202,7 +211,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-            // The capture windows (overlay, card, countdown, frame, scroll panel), made hidden now.
+            // The capture windows (overlay, card, menu panel), made hidden now.
             windows::create_hidden(app)?;
 
             // Fetch ScreenCaptureKit's display list now, so the first capture doesn't wait on it.
@@ -271,11 +280,13 @@ pub fn run() {
                     update_dock(window.app_handle(), Some(window.label()));
                 }
                 tauri::WindowEvent::Destroyed if window.label() == editor::EDITOR_LABEL => {
+                    capture::rest_later(window.app_handle());
                     editor::set_unsaved(window.app_handle(), false);
                     #[cfg(target_os = "macos")]
                     menu::closed(window.app_handle());
                     update_dock(window.app_handle(), Some(editor::EDITOR_LABEL));
                 }
+                tauri::WindowEvent::Destroyed => windows::gone(window.label()),
                 tauri::WindowEvent::Focused(false) if window.label() == panel::LABEL => panel::lost_keyboard(window.app_handle()),
                 #[cfg(target_os = "macos")]
                 tauri::WindowEvent::Focused(on) if window.label() == editor::EDITOR_LABEL => menu::set_front(window.app_handle(), *on),

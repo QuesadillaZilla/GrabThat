@@ -14,8 +14,8 @@ use crate::macos;
 pub const LABEL: &str = "menu";
 /// The window is bigger than the panel drawn in it, which leaves room for the panel's shadow.
 /// The page has the same numbers.
-const PANEL_W: f64 = 420.0;
-const PANEL_H: f64 = 317.0;
+const PANEL_W: f64 = 384.0;
+const PANEL_H: f64 = 216.0;
 const SIDE: f64 = 48.0;
 const TOP: f64 = 6.0;
 const BOTTOM: f64 = 66.0;
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn only_the_drawn_panel_counts_as_the_panel() {
-        assert!(on_panel((SIDE + 25.0, TOP + 200.0)), "the delay button");
+        assert!(on_panel((SIDE + 25.0, TOP + 170.0)), "the delay button");
         assert!(on_panel((SIDE, TOP)));
         assert!(!on_panel((SIDE - 1.0, TOP + 100.0)), "its shadow");
         assert!(!on_panel((SIDE + 100.0, TOP + PANEL_H)), "below it");
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn the_panel_sits_under_the_icon_and_stays_on_its_screen() {
         // Centered under an icon in the middle.
-        assert_eq!(place((700.0, 0.0, 30.0, 24.0), (0.0, 1440.0)), (505.0 - SIDE, 24.0));
+        assert_eq!(place((700.0, 0.0, 30.0, 24.0), (0.0, 1440.0)), (715.0 - PANEL_W / 2.0 - SIDE, 24.0));
         // An icon near the right edge.
         assert_eq!(place((1400.0, 0.0, 30.0, 24.0), (0.0, 1440.0)).0, 1440.0 - PANEL_W - EDGE - SIDE);
         // The left edge of a second screen, to the left of the main one.

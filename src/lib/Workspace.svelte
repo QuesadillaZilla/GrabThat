@@ -10,6 +10,12 @@
   import { os } from "./platform";
   import { ws } from "./viewState.svelte";
 
+  /** The library is made the first time it's opened, and kept: a long one takes over 30 MB. */
+  let opened = $state(ws.view === "library");
+  $effect.pre(() => {
+    if (ws.view === "library") opened = true;
+  });
+
   onMount(() => {
     const un = listen<"editor" | "library">("workspace:view", (e) => (ws.view = e.payload));
     const unMenu = listen<string>("menu", (e) => choose(e.payload));
@@ -27,5 +33,5 @@
 </script>
 
 <Editor />
-<Library hidden={ws.view !== "library"} />
+{#if opened}<Library hidden={ws.view !== "library"} />{/if}
 {#if ws.info !== null}<CaptureInfo id={ws.info} close={() => (ws.info = null)} />{/if}

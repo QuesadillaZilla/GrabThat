@@ -139,9 +139,7 @@ pub async fn library_copy(app: AppHandle, id: i64) -> Result<(), String> {
         return Err("This capture has edits. Open it in the editor to copy it.".into());
     }
     let img = editor::open_original(&item)?;
-    app.clipboard()
-        .write_image(&tauri::image::Image::new(img.as_raw(), img.width(), img.height()))
-        .map_err(err)
+    crate::clipboard::write_image(&app, &img)
 }
 
 /// Pins a library capture on screen. Edited ones come from the page that draws their edits

@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import Konva from "konva";
 import { bounds, insertAnn, moveAnn, newId, redactionsOn, type Ann, type Fill, type PieceAnn, type PictureAnn } from "./doc";
+import { free } from "./canvasStore";
 import { loadPictures } from "./pictures";
 import { pieceSource } from "./redact";
 import { boxOf, buildNode, extent, stepLabel } from "./render";
@@ -183,6 +184,8 @@ export class AreaTool {
     cx.clip();
     cx.drawImage(canvas, x, y, w, h, 0, 0, w, h);
     const img = cx.getImageData(0, 0, w, h);
+    free(canvas);
+    free(cut);
     try {
       await this.#toClipboard(img);
     } catch (e) {

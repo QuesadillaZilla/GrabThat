@@ -14,7 +14,7 @@
     onEvent<Draw>("frame:draw", (d) => {
       draw = d;
       if (d.kind !== "nothing") sayDrawn();
-    }),
+    }, true),
   );
 </script>
 

@@ -9,9 +9,7 @@ use std::time::{Duration, Instant};
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ImageEncoder, RgbaImage};
-use tauri::image::Image;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use super::*;
 use crate::library::Library;
@@ -102,7 +100,7 @@ pub fn deliver(
         log::error!("the pointer could not be added to the capture: {e}");
     }
     let id = lib_id.map(|i| i as u64).unwrap_or_else(|| state.next_id());
-    state.remember(Last {
+    let last = Last {
         id,
         // Outside the library there are no edits to keep the pointer in: it's part of the picture.
         image: if lib_id.is_some() { img.clone() } else { finished },
@@ -112,7 +110,9 @@ pub fn deliver(
         scale: display.scale,
         taken,
         pointer: pointer.filter(|_| lib_id.is_some()),
-    });
+    };
+    state.remember(last.clone());
+    super::idle::rest_later(app);
 
     let problem = problem_with(&copied, &saved);
     let done = CaptureDone { width: w, height: h, app: from.app, total_ms, kind, text: None, lines: 0, marks: vec![], id, scale: display.scale, problem };
@@ -132,7 +132,7 @@ pub fn deliver(
     match after {
         AfterCapture::Editor => {
             if done.problem.is_some() {
-                show_card(app, &display, &done);
+                show_card(app, &display, &done, Some(last));
             }
             let (app, kept) = (app.clone(), saved.is_ok());
             std::thread::spawn(move || {
@@ -143,7 +143,7 @@ pub fn deliver(
             });
         }
         AfterCapture::Copy if done.problem.is_none() => {}
-        _ => show_card(app, &display, &done),
+        _ => show_card(app, &display, &done, Some(last)),
     }
     let _ = app.emit("capture:done", done.clone());
 
@@ -325,7 +325,7 @@ pub fn copy_to_clipboard(app: &AppHandle, img: &RgbaImage, scale: f64) -> Result
     let e = crate::settings::export(app);
     let small = crate::settings::output_image(img, scale, &e);
     let out = small.as_ref().unwrap_or(img);
-    app.clipboard().write_image(&Image::new(out.as_raw(), out.width(), out.height())).map_err(err)
+    crate::clipboard::write_image(app, out)
 }
 
 /// Every capture is kept in the library folder, ~/Pictures/GrabThat (PRD LB-1). The name is

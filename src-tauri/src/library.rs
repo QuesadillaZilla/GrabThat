@@ -910,7 +910,7 @@ fn process(app: &AppHandle, job: &Job) -> Result<(), String> {
     }
     if item.ocr == 0 {
         let t = std::time::Instant::now();
-        let (text, state) = match crate::ocr::recognize(&image) {
+        let (text, state) = match crate::ocr::recognize(&image, crate::ocr::For::Library) {
             Ok(lines) => (crate::ocr::layout(&lines), 1),
             Err(e) => {
                 log::warn!("library: text recognition failed for {}: {e}", job.id);

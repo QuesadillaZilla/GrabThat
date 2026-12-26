@@ -1,6 +1,7 @@
 // The Mac menu bar's items that belong to the editor window (src-tauri/src/menu.rs). Most stand
 // for a shortcut the page already knows, so choosing one plays that shortcut.
 import { invoke } from "@tauri-apps/api/core";
+import { tick } from "svelte";
 import { os } from "./platform";
 import { ws } from "./viewState.svelte";
 import { EDITS, PLAYS, keyInit } from "./menuKeys";
@@ -22,7 +23,7 @@ export function choose(id: string) {
   else if (id === "open") ws.openFile?.();
   else if (id === "import") {
     ws.view = "library";
-    ws.importImages?.();
+    tick().then(() => ws.importImages?.()); // once there is a library
   } else if (id === "reveal") (ws.view === "editor" ? ws.revealOpen : ws.revealPicked)?.();
   else if (id === "share") (ws.view === "editor" ? ws.shareOpen : ws.sharePicked)?.();
   else if (id === "find") {

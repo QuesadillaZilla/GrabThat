@@ -1,5 +1,6 @@
 // Select tool (PRD ED-20): filling the hole left when part of the image is moved or deleted.
 
+import { CanvasStore } from "./canvasStore";
 import { bounds, type Mask, type Patch, type Rect } from "./doc";
 
 type RGBA = [number, number, number, number];
@@ -184,16 +185,12 @@ export function patchCanvas(src: HTMLCanvasElement, p: Patch): HTMLCanvasElement
   return holeCanvas(src, p, snapRect(p, src.width, src.height));
 }
 
-const pieceCache = new WeakMap<HTMLCanvasElement, Map<string, HTMLCanvasElement>>();
+const pieces = new CanvasStore(40);
 
 /** The pixels of `r` cut to `mask` (see-through outside it), cached per source image. */
 export function maskedPiece(src: HTMLCanvasElement, r: Rect, mask: Mask): HTMLCanvasElement {
-  let byKey = pieceCache.get(src);
-  if (!byKey) pieceCache.set(src, (byKey = new Map()));
-  const key = JSON.stringify([r, mask]);
-  let c = byKey.get(key);
-  if (!c) {
-    c = document.createElement("canvas");
+  return pieces.get(src, JSON.stringify([r, mask]), () => {
+    const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(r.w));
     c.height = Math.max(1, Math.round(r.h));
     const ctx = c.getContext("2d")!;
@@ -201,8 +198,6 @@ export function maskedPiece(src: HTMLCanvasElement, r: Rect, mask: Mask): HTMLCa
     traceMask(ctx, mask, 0, 0, c.width, c.height);
     ctx.clip();
     ctx.drawImage(src, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
-    if (byKey.size > 40) byKey.clear();
-    byKey.set(key, c);
-  }
-  return c;
+    return c;
+  });
 }

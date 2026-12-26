@@ -1,22 +1,11 @@
 <script lang="ts">
-  // One route; each window picks its view by label.
-  import { getCurrentWindow } from "@tauri-apps/api/window";
-  import About from "$lib/About.svelte";
-  import Card from "$lib/Card.svelte";
-  import Countdown from "$lib/Countdown.svelte";
-  import Frame from "$lib/Frame.svelte";
-  import Settings from "$lib/Settings.svelte";
-  import Workspace from "$lib/Workspace.svelte";
-  import Overlay from "$lib/Overlay.svelte";
-  import Scroll from "$lib/Scroll.svelte";
-  import MenuPanel from "$lib/MenuPanel.svelte";
-  import Pin from "$lib/Pin.svelte";
-  import Update from "$lib/Update.svelte";
+  // One route; each window shows its own view (+page.ts has loaded it).
+  import { untrack } from "svelte";
   import { startAppearance } from "$lib/appearance";
 
-  const label = getCurrentWindow().label;
-  const view = ["overlay", "card", "countdown", "frame", "scroll", "menu", "editor", "about", "update"].includes(label) ? label : label.startsWith("pin-") ? "pin" : "settings";
-  // Each view's page-level styles key off this, since every view's CSS loads in every window.
+  let { data } = $props();
+  const { label, view } = untrack(() => data);
+  // Each view's page-level styles key off this.
   document.documentElement.dataset.view = view;
   startAppearance();
 
@@ -35,26 +24,4 @@
   });
 </script>
 
-{#if label === "overlay"}
-  <Overlay />
-{:else if label === "card"}
-  <Card />
-{:else if label === "countdown"}
-  <Countdown />
-{:else if label === "frame"}
-  <Frame />
-{:else if label === "scroll"}
-  <Scroll />
-{:else if label === "menu"}
-  <MenuPanel />
-{:else if label === "editor"}
-  <Workspace />
-{:else if label === "about"}
-  <About />
-{:else if label === "update"}
-  <Update />
-{:else if label.startsWith("pin-")}
-  <Pin />
-{:else}
-  <Settings />
-{/if}
+<data.View />

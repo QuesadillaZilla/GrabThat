@@ -6,7 +6,6 @@ use std::time::Instant;
 
 use image::RgbaImage;
 use serde::Serialize;
-use tauri::image::Image;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use xcap::Monitor;
@@ -88,10 +87,13 @@ fn start_region(app: &AppHandle, mode: Mode) -> Result<(), String> {
 pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>, bar: Bar) -> Result<(), String> {
     let started = Instant::now();
     ensure_permission()?;
+    let _overlay = crate::windows::use_overlay(app); // until it has been told what to show
     let state = app.state::<CaptureState>();
     if state.frozen.lock().unwrap().is_some() || state.folding.lock().unwrap().is_some() {
         return Ok(()); // a selection is already on screen
     }
+    make_way(app);
+    get_ready(app, Some(mode), delay.is_some());
     let (app_name, app_pid) = front_app();
     let (display, monitor) = display_under_cursor()?;
     let pointer = Pointer::now();
@@ -155,6 +157,21 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
     Ok(())
 }
 
+/// Has the windows a scrolling or timed capture uses made, or text recognition loaded, while its
+/// area is being chosen.
+pub fn get_ready(app: &AppHandle, mode: Option<Mode>, timed: bool) {
+    #[cfg(target_os = "macos")]
+    if mode == Some(Mode::Scroll) {
+        return crate::windows::prepare(app, crate::windows::SCROLLING);
+    }
+    if mode == Some(Mode::Text) {
+        return crate::ocr::prepare();
+    }
+    if timed {
+        crate::windows::prepare(app, crate::windows::TIMED);
+    }
+}
+
 /// Whether a selection is under way: the one that started then, or any.
 pub fn in_progress(app: &AppHandle, started: Option<Instant>) -> bool {
     app.state::<CaptureState>().frozen.lock().unwrap().as_ref().is_some_and(|f| started.is_none_or(|s| f.started == s))
@@ -162,6 +179,12 @@ pub fn in_progress(app: &AppHandle, started: Option<Instant>) -> bool {
 
 /// Full-screen capture of the display under the cursor, straight to the clipboard.
 pub fn capture_fullscreen(app: &AppHandle) -> Result<(), String> {
+    make_way(app);
+    grab_fullscreen(app)
+}
+
+/// The same, once a countdown for it is over.
+pub(super) fn grab_fullscreen(app: &AppHandle) -> Result<(), String> {
     let started = Instant::now();
     ensure_permission()?;
     let (app_name, app_pid) = front_app();
@@ -280,6 +303,7 @@ pub fn repeat_last_region(app: &AppHandle) -> Result<(), String> {
         .lock()
         .unwrap()
         .ok_or("No region to repeat yet. Capture a region first.")?;
+    make_way(app);
     let (app_name, _) = front_app();
     capture_rect(app, id, (x, y, w, h), started, &app_name)
 }
@@ -312,7 +336,7 @@ fn capture_rect(
 /// case it's wanted instead of the text.
 fn grab_text(app: &AppHandle, img: RgbaImage, started: Instant, display: Display, from: Source) -> Result<(), String> {
     let t = Instant::now();
-    let lines = crate::ocr::recognize(&img)?;
+    let lines = crate::ocr::recognize(&img, crate::ocr::For::Person)?;
     log::info!("recognised {} lines in {} ms", lines.len(), t.elapsed().as_millis());
     let text = crate::ocr::layout(&lines);
     if !text.is_empty() {
@@ -327,6 +351,7 @@ fn grab_text(app: &AppHandle, img: RgbaImage, started: Instant, display: Display
         log::error!("grabbed text not kept: {e}");
     }
     *app.state::<CaptureState>().grabbed.lock().unwrap() = Some(Arc::new(img));
+    super::idle::rest_later(app);
     let preview: String = text.chars().take(crate::library::SLIP).collect();
     let done = CaptureDone {
         width: w,
@@ -341,7 +366,7 @@ fn grab_text(app: &AppHandle, img: RgbaImage, started: Instant, display: Display
         scale: display.scale,
         problem: kept.err().map(|e| format!("Not in your Library: {e}")),
     };
-    show_card(app, &display, &done);
+    show_card(app, &display, &done, None);
     Ok(())
 }
 
@@ -354,9 +379,7 @@ pub fn grabbed_picture(app: &AppHandle) -> Result<Vec<u8>, String> {
 /// The card's "Copy image instead" after Grab Text.
 pub fn copy_grabbed_image(app: &AppHandle) -> Result<(), String> {
     let img = app.state::<CaptureState>().grabbed.lock().unwrap().clone().ok_or("nothing grabbed")?;
-    app.clipboard()
-        .write_image(&Image::new(img.as_raw(), img.width(), img.height()))
-        .map_err(err)
+    crate::clipboard::write_image(app, &img)
 }
 
 /// Screen mode: the whole frozen display, or the live one after a countdown.
@@ -476,6 +499,7 @@ fn window_origin(img: &RgbaImage, w: f64, h: f64) -> (f64, f64) {
 pub fn cancel_region(app: &AppHandle) {
     let frozen = app.state::<CaptureState>().frozen.lock().unwrap().take();
     hide_overlay(app);
+    super::idle::rest_later(app);
     if bring_back(app) {
         return;
     }

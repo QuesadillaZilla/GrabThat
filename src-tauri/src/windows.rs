@@ -1,6 +1,10 @@
 //! GrabThat's windows: the ones made hidden at launch so a capture only has to move and show
 //! them, the About and Settings windows, and the Dock icon that comes and goes with them.
 
+use std::collections::HashSet;
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::capture::{self, CARD_LABEL, OVERLAY_LABEL};
@@ -119,9 +123,40 @@ pub fn show_settings_on(app: &AppHandle, page: &str) -> Result<(), String> {
 
 // ---- Made at launch -------------------------------------------------------------------------
 
-/// Makes the capture windows, all hidden, so a capture only has to move and show them.
+/// Makes the capture windows every capture uses, all hidden, so it only has to move and show
+/// them. The others are made when needed: see `need`.
 pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
-    // The overlay: opaque, and set up as a full-screen shield rather than a floating panel.
+    make_overlay(app.handle())?;
+
+    // After-capture card: transparent so it can be a rounded glass panel. The blur of what's
+    // behind it is macOS's (popover material, light or dark with the app), since a web page
+    // can only blur its own content. Another app is usually active when it comes up, so its
+    // buttons take the first click, which macOS would otherwise spend on waking the window.
+    let card = floating_panel(app.handle(), CARD_LABEL, capture::CARD_WINDOW, |b| {
+        b.accept_first_mouse(true).effects(
+            tauri::window::EffectsBuilder::new()
+                .effect(tauri::window::Effect::Popover)
+                .state(tauri::window::EffectState::Active)
+                .radius(16.0)
+                .build(),
+        )
+    })?;
+    // Only the card itself is glass; its window is bigger, for the pile that stands out of it.
+    #[cfg(target_os = "macos")]
+    {
+        let ns = card.ns_window()? as usize;
+        app.run_on_main_thread(move || macos::place_glass(ns as *mut _, capture::CARD_AT))?;
+    }
+    let _ = card;
+
+    // The panel under the menu bar icon.
+    floating_panel(app.handle(), panel::LABEL, panel::SIZE, |b| b.accept_first_mouse(true))?;
+
+    Ok(())
+}
+
+/// The overlay: opaque, and set up as a full-screen shield rather than a floating panel.
+fn make_overlay(app: &AppHandle) -> tauri::Result<()> {
     let overlay = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("index.html".into()))
         .title("GrabThat Capture")
         .decorations(false)
@@ -139,51 +174,60 @@ pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = overlay;
-
-    // After-capture card: transparent so it can be a rounded glass panel. The blur of what's
-    // behind it is macOS's (popover material, light or dark with the app), since a web page
-    // can only blur its own content.
-    let card = floating_panel(app, CARD_LABEL, capture::CARD_WINDOW, |b| {
-        b.effects(
-            tauri::window::EffectsBuilder::new()
-                .effect(tauri::window::Effect::Popover)
-                .state(tauri::window::EffectState::Active)
-                .radius(16.0)
-                .build(),
-        )
-    })?;
-    // Only the card itself is glass; its window is bigger, for the pile that stands out of it.
-    #[cfg(target_os = "macos")]
-    {
-        let ns = card.ns_window()? as usize;
-        app.run_on_main_thread(move || macos::place_glass(ns as *mut _, capture::CARD_AT))?;
-    }
-    let _ = card;
-
-    // The panel under the menu bar icon.
-    floating_panel(app, panel::LABEL, panel::SIZE, |b| b.accept_first_mouse(true))?;
-
-    // Timed-capture countdown: a small panel, shown while a countdown runs.
-    floating_panel(app, capture::COUNTDOWN_LABEL, (capture::COUNTDOWN_SIZE, capture::COUNTDOWN_SIZE), |b| b)?;
-
-    // Frame around the chosen area during a timed capture: click-through.
-    let frame = floating_panel(app, capture::FRAME_LABEL, (100.0, 100.0), |b| b)?;
-    frame.set_ignore_cursor_events(true)?;
-
-    // Scrolling capture's panel: progress, Auto-scroll, Done and Cancel. Its buttons work on
-    // the first click, while another app is active.
-    #[cfg(target_os = "macos")]
-    floating_panel(app, scroll::SCROLL_LABEL, (scroll::PANEL_W, scroll::PANEL_H), |b| b.accept_first_mouse(true))?;
     Ok(())
+}
+
+/// Held while a capture opens on the overlay, and while it's being replaced. Whether it has been
+/// used since it was made.
+static OVERLAY: Mutex<bool> = Mutex::new(false);
+
+/// The overlay, for a capture that's opening. Waits if it's just being replaced, or if its page
+/// isn't listening yet. Call it off the main thread.
+pub fn use_overlay(app: &AppHandle) -> MutexGuard<'static, bool> {
+    let mut used = OVERLAY.lock().unwrap();
+    *used = true;
+    // Only if replacing it failed.
+    if app.get_webview_window(OVERLAY_LABEL).is_none()
+        && let Err(e) = make_overlay(app)
+    {
+        log::error!("the overlay couldn't be made: {e}");
+    }
+    if !wait_until_listening(&[OVERLAY_LABEL]) {
+        log::warn!("the overlay hasn't said it's listening");
+    }
+    used
+}
+
+/// Swaps the overlay for a new one if it has been used. It's hidden the moment a capture ends,
+/// and a hidden page never finishes clearing itself: it keeps about 90 MB of its last capture.
+/// Call it once things are quiet, off the main thread.
+pub fn fresh_overlay(app: &AppHandle) {
+    let mut used = OVERLAY.lock().unwrap();
+    if !*used || capture::capturing(app) {
+        return;
+    }
+    let started = Instant::now();
+    if let Some(o) = app.get_webview_window(OVERLAY_LABEL) {
+        let _ = o.destroy();
+    }
+    wait_until_gone(app, &[OVERLAY_LABEL]);
+    gone(OVERLAY_LABEL);
+    if let Err(e) = make_overlay(app) {
+        return log::error!("the overlay couldn't be made again: {e}");
+    }
+    *used = false;
+    if wait_until_listening(&[OVERLAY_LABEL]) {
+        log::info!("new overlay in {} ms", started.elapsed().as_millis());
+    }
 }
 
 /// A hidden, transparent, borderless window that floats above other apps without taking
 /// focus (a non-activating panel on macOS). `extra` adds what's particular to one of them.
 fn floating_panel<'a>(
-    app: &'a tauri::App,
+    app: &'a AppHandle,
     label: &str,
     (w, h): (f64, f64),
-    extra: impl FnOnce(WebviewWindowBuilder<'a, tauri::Wry, tauri::App>) -> WebviewWindowBuilder<'a, tauri::Wry, tauri::App>,
+    extra: impl FnOnce(WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle>,
 ) -> tauri::Result<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title("GrabThat")
@@ -204,4 +248,144 @@ fn floating_panel<'a>(
         app.run_on_main_thread(move || macos::make_floating_panel(ns as *mut _))?;
     }
     Ok(window)
+}
+
+// ---- Made when needed -----------------------------------------------------------------------
+//
+// The countdown, the frame and the scrolling capture's panel. Each is a web page of its own, which
+// takes over 20 MB for as long as it exists, so they're made for a capture that uses them and
+// closed again a while after. The capture screen asks for them as soon as a delay or scrolling is
+// chosen (`prepare`), so they're there by the time an area is.
+
+/// The countdown and its frame.
+pub const TIMED: &[&str] = &[capture::COUNTDOWN_LABEL, capture::FRAME_LABEL];
+/// The scrolling capture's panel and its frame.
+#[cfg(target_os = "macos")]
+pub const SCROLLING: &[&str] = &[scroll::SCROLL_LABEL, capture::FRAME_LABEL];
+
+/// How long they stay after they were last needed, for the next capture like it.
+const KEPT_FOR: Duration = Duration::from_secs(60);
+/// The longest to wait for one to be made.
+const MADE_WITHIN: Duration = Duration::from_secs(5);
+
+/// Held while they're made or closed, never on the main thread: that's where both really happen.
+/// How many captures have them now, and how often they've been needed.
+static USES: Mutex<Uses> = Mutex::new(Uses { now: 0, turn: 0 });
+/// The windows whose pages are listening. What's sent to one before that is lost.
+static LISTENING: (Mutex<Option<HashSet<String>>>, Condvar) = (Mutex::new(None), Condvar::new());
+
+struct Uses {
+    now: u32,
+    turn: u64,
+}
+
+/// Keeps the windows open until it's dropped.
+#[must_use]
+pub struct InUse(AppHandle);
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let mut uses = USES.lock().unwrap();
+        uses.now -= 1;
+        uses.turn += 1;
+        let (app, turn) = (self.0.clone(), uses.turn);
+        std::thread::spawn(move || close_later(&app, turn));
+    }
+}
+
+/// Makes sure these windows are there and listening. Blocks: call it off the main thread.
+pub fn need(app: &AppHandle, labels: &[&str]) -> Result<InUse, String> {
+    let started = Instant::now();
+    let mut uses = USES.lock().unwrap();
+    let mut made = false;
+    for label in labels {
+        if app.get_webview_window(label).is_none() {
+            make(app, label).map_err(err)?;
+            made = true;
+        }
+    }
+    if !wait_until_listening(labels) {
+        return Err(format!("the {} window didn't open in time", labels[0]));
+    }
+    if made {
+        log::info!("{} made in {} ms", labels.join(" and "), started.elapsed().as_millis());
+    }
+    uses.now += 1;
+    uses.turn += 1;
+    Ok(InUse(app.clone()))
+}
+
+fn wait_until_listening(labels: &[&str]) -> bool {
+    let all = |on: &Option<HashSet<String>>| on.as_ref().is_some_and(|on| labels.iter().all(|l| on.contains(*l)));
+    let on = LISTENING.0.lock().unwrap();
+    all(&LISTENING.1.wait_timeout_while(on, MADE_WITHIN, |on| !all(on)).unwrap().0)
+}
+
+/// Until closed windows are really gone, ones of the same name can't be made.
+fn wait_until_gone(app: &AppHandle, labels: &[&str]) {
+    let since = Instant::now();
+    while labels.iter().any(|l| app.get_webview_window(l).is_some()) && since.elapsed() < MADE_WITHIN {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Has them ready for a capture that's about to need them.
+pub fn prepare(app: &AppHandle, labels: &'static [&'static str]) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = need(&app, labels) {
+            log::warn!("not ready ahead of time: {e}"); // the capture itself tries again
+        }
+    });
+}
+
+/// A window's page is listening for what it's told.
+pub fn listening(label: &str) {
+    LISTENING.0.lock().unwrap().get_or_insert_default().insert(label.to_string());
+    LISTENING.1.notify_all();
+}
+
+/// A window has gone, however it went.
+pub fn gone(label: &str) {
+    if let Some(on) = LISTENING.0.lock().unwrap().as_mut() {
+        on.remove(label);
+    }
+}
+
+fn make(app: &AppHandle, label: &str) -> tauri::Result<()> {
+    gone(label);
+    match label {
+        // A small panel, shown while a countdown runs.
+        capture::COUNTDOWN_LABEL => floating_panel(app, label, (capture::COUNTDOWN_SIZE, capture::COUNTDOWN_SIZE), |b| b)?,
+        // Its buttons work on the first click, while another app is active.
+        #[cfg(target_os = "macos")]
+        scroll::SCROLL_LABEL => floating_panel(app, label, (scroll::PANEL_W, scroll::PANEL_H), |b| b.accept_first_mouse(true))?,
+        // Around the chosen area: click-through.
+        _ => {
+            let frame = floating_panel(app, label, (100.0, 100.0), |b| b)?;
+            frame.set_ignore_cursor_events(true)?;
+            frame
+        }
+    };
+    Ok(())
+}
+
+/// Closes them once they've been left alone for a while.
+fn close_later(app: &AppHandle, turn: u64) {
+    loop {
+        std::thread::sleep(KEPT_FOR);
+        let uses = USES.lock().unwrap();
+        if uses.turn != turn || uses.now > 0 {
+            return; // needed since: whoever did closes them
+        }
+        if capture::capturing(app) {
+            continue; // something is being chosen, which may be for them
+        }
+        let labels = [capture::COUNTDOWN_LABEL, capture::FRAME_LABEL, #[cfg(target_os = "macos")] scroll::SCROLL_LABEL];
+        for w in labels.iter().filter_map(|l| app.get_webview_window(l)) {
+            let _ = w.destroy();
+        }
+        wait_until_gone(app, &labels);
+        return;
+    }
 }

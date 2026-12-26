@@ -34,7 +34,7 @@
   {#if next}
     <button class="update" onclick={() => ask("update_window")} title="See what's new in GrabThat {next.version}" aria-label="Update to {next.version}">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10M7.5 10L12 14.5 16.5 10M5 19.5h14" /></svg>
-      Update<span>&nbsp;to {next.version}</span>
+      Update<span>&nbsp;to v{next.version}</span>
     </button>
   {/if}
 </div>
@@ -128,14 +128,14 @@
   }
   .update {
     font-weight: 600;
-    color: var(--ink);
-    background: var(--tangerine);
+    color: var(--text);
+    background: var(--tangerine-soft);
   }
   .update svg {
     margin-right: 5px;
   }
   .update:hover {
-    background: color-mix(in srgb, var(--tangerine) 88%, #fff);
+    background: color-mix(in srgb, var(--tangerine-soft) 88%, var(--tangerine));
   }
   @container strip (max-width: 700px) {
     .version,
