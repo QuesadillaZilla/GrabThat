@@ -10,7 +10,8 @@
   import { onEvent } from "$lib/events";
   import { pngUrl } from "$lib/blobUrl";
   import { keys } from "$lib/platform";
-  import { savedTips, setTips, watchTips } from "$lib/tips";
+  import { captureTips, editorTips } from "$lib/tips";
+  import { MODES } from "$lib/captureModes";
   import { heldKeys, recordKey } from "$lib/accelerator";
   import appIcon from "$lib/assets/app-icon.png";
   import Opening from "./Opening.svelte";
@@ -22,6 +23,17 @@
   type Export = { format: Format; jpegQuality: number; folder: string | null; nameTemplate: string; oneX: boolean };
   type AfterCapture = "card" | "editor" | "copy";
   type Pane = "general" | "shortcuts" | "export";
+
+  /** The capture screen's own keys, which can't be changed (Overlay.svelte). */
+  const SCREEN_KEYS: [what: string, keys: string[]][] = [
+    [MODES.map((m) => m.label).join(", "), MODES.map((m) => m.key)],
+    ["Mouse pointer, delay, exact size", ["P", "D", "Z"]],
+    ["Move the selection as you drag it", ["Space"]],
+    ["Drag a square", ["⇧"]],
+    ["Nudge the selection", ["←", "↑", "↓", "→"]],
+    ["Capture", ["↩"]],
+    ["Start over, then close", ["esc"]],
+  ];
 
   const PANES: { id: Pane; label: string }[] = [
     { id: "general", label: "General" },
@@ -87,7 +99,7 @@
   let iconEl = $state<HTMLImageElement>();
   /** The welcome's practice capture has been taken: its picture, or "" until that's loaded. */
   let practice = $state<string | null>(null);
-  let tips = $state(savedTips());
+  let tips = $state(editorTips.saved());
   /** What couldn't be changed, by setting. */
   let errors = $state<Record<string, string>>({});
   let nameInput = $state<HTMLInputElement>();
@@ -366,7 +378,7 @@
       stopRecording();
       pane = page;
     });
-    const unTips = watchTips((on) => (tips = on));
+    const unTips = editorTips.watch((on) => (tips = on));
     const unCapture = onEvent("capture:done", captured);
     // Without the permission, or before the practice capture that follows it.
     checkPermission().then(async () => {
@@ -649,6 +661,13 @@
               </label>
               <label class="row">
                 <div class="label">
+                  <span>Capture tool tips</span>
+                  <p class="note">On the capture screen, pointing at a button shows its name and key.</p>
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={captureTips.saved()} onchange={(e) => captureTips.set(e.currentTarget.checked)} />
+              </label>
+              <label class="row">
+                <div class="label">
                   <span>Window shadow</span>
                   <p class="note">Window captures include the shadow around the window. Off keeps only the window. Either way the background is clear.</p>
                   {@render problem("shadow")}
@@ -703,10 +722,10 @@
               </label>
               <label class="row">
                 <div class="label">
-                  <span>Tool tips</span>
+                  <span>Editor tool tips</span>
                   <p class="note">A line under the picture in the editor, on how to use the tool you picked.</p>
                 </div>
-                <input class="switch" type="checkbox" role="switch" checked={tips} onchange={(e) => setTips((tips = e.currentTarget.checked))} />
+                <input class="switch" type="checkbox" role="switch" checked={tips} onchange={(e) => editorTips.set((tips = e.currentTarget.checked))} />
               </label>
               <label class="row">
                 <div class="label">
@@ -751,6 +770,14 @@
             <div class="foot">
               {@render problem("shortcuts")}
               <button class="pill" disabled={!changedKeys} onclick={() => resetShortcut()}>Restore Defaults</button>
+            </div>
+          </section>
+          <section aria-labelledby="screen-h">
+            <h2 id="screen-h">On the capture screen</h2>
+            <div class="group">
+              {#each SCREEN_KEYS as [what, on] (what)}
+                <div class="row"><div class="label">{what}</div><span class="combo">{#each on as k (k)}<kbd>{k}</kbd>{/each}</span></div>
+              {/each}
             </div>
           </section>
         {:else if exp}

@@ -1,7 +1,7 @@
 //! GrabThat's windows: the ones made hidden at launch so a capture only has to move and show
 //! them, the About and Settings windows, and the Dock icon that comes and goes with them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -128,11 +128,20 @@ pub fn show_settings_on(app: &AppHandle, page: &str) -> Result<(), String> {
 pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
     make_overlay(app.handle())?;
 
-    // After-capture card: transparent so it can be a rounded glass panel. The blur of what's
-    // behind it is macOS's (popover material, light or dark with the app), since a web page
-    // can only blur its own content. Another app is usually active when it comes up, so its
-    // buttons take the first click, which macOS would otherwise spend on waking the window.
-    let card = floating_panel(app.handle(), CARD_LABEL, capture::CARD_WINDOW, |b| {
+    make_card(app.handle())?;
+
+    // The panel under the menu bar icon.
+    floating_panel(app.handle(), panel::LABEL, panel::SIZE, |b| b.accept_first_mouse(true))?;
+
+    Ok(())
+}
+
+/// After-capture card: transparent so it can be a rounded glass panel. The blur of what's
+/// behind it is macOS's (popover material, light or dark with the app), since a web page
+/// can only blur its own content. Another app is usually active when it comes up, so its
+/// buttons take the first click, which macOS would otherwise spend on waking the window.
+fn make_card(app: &AppHandle) -> tauri::Result<()> {
+    let card = floating_panel(app, CARD_LABEL, capture::CARD_WINDOW, |b| {
         b.accept_first_mouse(true).effects(
             tauri::window::EffectsBuilder::new()
                 .effect(tauri::window::Effect::Popover)
@@ -148,11 +157,21 @@ pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
         app.run_on_main_thread(move || macos::place_glass(ns as *mut _, capture::CARD_AT))?;
     }
     let _ = card;
-
-    // The panel under the menu bar icon.
-    floating_panel(app.handle(), panel::LABEL, panel::SIZE, |b| b.accept_first_mouse(true))?;
-
     Ok(())
+}
+
+/// Swaps the card for a new one, when its page has stopped answering. Off the main thread.
+pub fn fresh_card(app: &AppHandle) -> bool {
+    if let Some(c) = app.get_webview_window(CARD_LABEL) {
+        let _ = c.destroy();
+    }
+    wait_until_gone(app, &[CARD_LABEL]);
+    gone(CARD_LABEL);
+    if let Err(e) = make_card(app) {
+        log::error!("the card couldn't be made again: {e}");
+        return false;
+    }
+    wait_until_listening(&[CARD_LABEL])
 }
 
 /// The overlay: opaque, and set up as a full-screen shield rather than a floating panel.
@@ -339,8 +358,17 @@ pub fn prepare(app: &AppHandle, labels: &'static [&'static str]) {
     });
 }
 
+/// How many times each window's page has loaded.
+static LOADED: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
+
+/// Changes when a window's page is loaded again, which forgets what it was showing.
+pub fn page_of(label: &str) -> u32 {
+    LOADED.lock().unwrap().as_ref().and_then(|l| l.get(label).copied()).unwrap_or(0)
+}
+
 /// A window's page is listening for what it's told.
 pub fn listening(label: &str) {
+    *LOADED.lock().unwrap().get_or_insert_default().entry(label.to_string()).or_default() += 1;
     LISTENING.0.lock().unwrap().get_or_insert_default().insert(label.to_string());
     LISTENING.1.notify_all();
 }

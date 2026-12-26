@@ -113,6 +113,21 @@ pub fn countdown_drawn(state: State<'_, CaptureState>) {
 #[tauri::command]
 pub fn window_listening(window: tauri::WebviewWindow) {
     crate::windows::listening(window.label());
+    if window.label() == capture::CARD_LABEL {
+        capture::card_loaded(window.app_handle());
+    }
+}
+
+/// A page's answer to `alive::answers`.
+#[tauri::command]
+pub fn page_pong(window: tauri::WebviewWindow, n: u64) {
+    crate::alive::answered(window.label(), n);
+}
+
+/// The card's page has what it was told to show.
+#[tauri::command]
+pub fn card_taken(app: AppHandle, shown: u64) {
+    capture::card_taken(&app, shown);
 }
 
 /// Scrolling, text or a delay was chosen on the capture screen: what it needs is made meanwhile.

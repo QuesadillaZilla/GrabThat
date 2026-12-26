@@ -1,4 +1,5 @@
 mod actions;
+mod alive;
 mod clipboard;
 mod capture;
 mod commands;
@@ -64,11 +65,13 @@ pub fn run() {
                     if capture::card_key(app, shortcut) {
                         return;
                     }
-                    // Esc, registered only while a scrolling capture runs.
+                    // Esc, registered only while a scrolling capture or a countdown runs, or while
+                    // the capture screen can't hear it.
                     #[cfg(target_os = "macos")]
-                    if shortcut == &scroll::cancel_key() {
-                        scroll::control(app, "cancel");
+                    if shortcut == &scroll::cancel_key() && scroll::control(app, "cancel") {
+                        return;
                     }
+                    capture::esc_pressed(app, shortcut);
                 })
                 .build(),
         )
@@ -180,6 +183,8 @@ pub fn run() {
             commands::capture::card_copy_all,
             commands::capture::card_keys,
             commands::capture::card_dismiss,
+            commands::capture::card_taken,
+            commands::capture::page_pong,
             commands::capture::card_try_again,
             commands::library::library_start,
             commands::panel::panel_seen,

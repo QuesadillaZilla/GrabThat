@@ -16,9 +16,10 @@
   // cancels.
   import { invoke } from "@tauri-apps/api/core";
   import { onMount, tick } from "svelte";
-  import { onEvent } from "./events";
+  import { answerPings, onEvent } from "./events";
   import { pngUrl } from "./blobUrl";
   import CaptureBar from "./CaptureBar.svelte";
+  import { captureTips } from "./tips";
   import { howTo, modeFor, type Mode } from "./captureModes";
   import { HANDLES, controlsAt, moved, nudged, resized, selectionRect, shifted, sizedRect, windowAt, type Handle, type Point, type Rect, type Size, type Win } from "./selection";
 
@@ -56,6 +57,8 @@
   let menu = $state<"size" | null>(null);
   let bar = $state<CaptureBar>();
   let showBar = $state(true);
+  /** The bar's buttons are named when pointed at (Settings). */
+  let tips = $state(captureTips.saved());
   /** The mouse is on the bar, or on its capture button. */
   let onBar = $state(false);
   let aiming = $state(false);
@@ -320,8 +323,8 @@
     await send("finish_screen", { delay });
   }
 
-  /** The bar's capture button, and Return: takes what needs no pointing at. Otherwise the bar's
-      label shakes, as it says what to do first. */
+  /** The bar's capture button, and Return: takes what needs no pointing at. Otherwise the bar says
+      what to do first. */
   async function shoot() {
     if (busy || dragging || grip) return;
     if (held) await finish(held);
@@ -392,7 +395,7 @@
       if (e.repeat || dragging) return;
       if (box && !onBar) finishBox();
       else {
-        if (!held && mode !== "screen" && !(mode === "window" && windows.length)) bar?.shake();
+        if (!held && mode !== "screen" && !(mode === "window" && windows.length)) bar?.tell();
         shoot();
       }
       return;
@@ -508,12 +511,16 @@
     const unFold = onEvent<{ left: number; total: number; at: number }>("countdown:fold", (t) => {
       if (folding) counting = t;
     });
+    const unPings = answerPings();
+    const unTips = captureTips.watch((on) => (tips = on));
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     return () => {
       un();
       unHidden();
       unFold();
+      unTips();
+      unPings();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
@@ -579,7 +586,8 @@
       at={controls}
       restart={startOver}
       now={held ? { w: Math.round(held.w * perPoint), h: Math.round(held.h * perPoint) } : null}
-      how={howTo(mode, size ? `${size.w} × ${size.h}` : null, delay)}
+      how={howTo(mode, !!size)}
+      {tips}
       ready={!!held || mode === "screen" || (mode === "window" && windows.length > 0)}
       away={pulling || !!grip}
       sizable={mode === "image"}
@@ -595,13 +603,6 @@
       bind:over={onBar}
       bind:aiming
     />
-    {#if pulling && sel}
-      <!-- Where the bar was; at the top when the selection or the magnifier comes down to it. -->
-      <div class={["hint", { top: Math.max(sel.y + sel.h, focus.y + LOUPE + 60) > window.innerHeight - 90 }]}>
-        {adjust && showBar ? "Release to adjust" : mode === "scroll" ? "Release to start, then scroll" : delay && timable ? "Release to start the countdown" : `Release to copy ${mode === "text" ? "the text" : ""}`} · hold Space to move · ⇧ square · arrows nudge · esc cancel
-      </div>
-    {/if}
-
     {#if focus.x >= 0 && showLoupe}
       <div class="loupe" style="left:{loupePos.x}px;top:{loupePos.y}px">
         <canvas bind:this={loupe} style="width:{LOUPE}px;height:{LOUPE}px"></canvas>
@@ -843,7 +844,6 @@
     bottom: 0;
     width: 1px;
   }
-  .hint,
   .readout {
     font:
       500 12px/1.2 -apple-system,
@@ -860,18 +860,6 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
     pointer-events: none;
-  }
-  .hint {
-    position: absolute;
-    left: 50%;
-    bottom: 40px;
-    transform: translateX(-50%);
-    padding: 8px 14px;
-    color: var(--text-3);
-  }
-  .hint.top {
-    top: 48px;
-    bottom: auto;
   }
   .pointer {
     position: absolute;

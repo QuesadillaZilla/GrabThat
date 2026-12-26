@@ -130,9 +130,16 @@ impl Drop for Counting<'_> {
     }
 }
 
+/// A countdown is running and hasn't been stopped.
+pub(super) fn counting_down(app: &AppHandle) -> bool {
+    let state = app.state::<CaptureState>();
+    let ticket = *state.timer_gen.lock().unwrap();
+    ticket != 0 && state.counting.load(Ordering::SeqCst) == ticket
+}
+
 /// Shows the countdown on the capture button's spot, one tick a second, with a frame around
-/// `area` (global points). Returns false if it was cancelled (by a click on it, or
-/// a newer countdown). Blocks: call it off the main thread.
+/// `area` (global points). Returns false if it was cancelled (by Esc, a click on
+/// it, or a newer countdown). Blocks: call it off the main thread.
 pub(super) fn countdown(
     app: &AppHandle,
     display: &Display,
@@ -140,6 +147,12 @@ pub(super) fn countdown(
     what: Timed,
     area: (f64, f64, f64, f64),
 ) -> Result<bool, String> {
+    let done = count(app, display, secs, what, area);
+    super::region::set_esc(app, false);
+    done
+}
+
+fn count(app: &AppHandle, display: &Display, secs: u32, what: Timed, area: (f64, f64, f64, f64)) -> Result<bool, String> {
     let state = app.state::<CaptureState>();
     let ticket = {
         let mut g = state.timer_gen.lock().unwrap();
@@ -148,6 +161,9 @@ pub(super) fn countdown(
     };
     state.counting.store(ticket, Ordering::SeqCst);
     let _counting = Counting(&state.counting, ticket);
+    // The countdown never has the keyboard, so the app in front keeps it: Esc is taken for the
+    // whole Mac until this ends.
+    super::region::set_esc(app, true);
     let _windows = crate::windows::need(app, crate::windows::TIMED)?;
     let win = app.get_webview_window(COUNTDOWN_LABEL).ok_or("countdown window missing")?;
     let (x, y) = button_at(what, display, area, work_area(app, display));
@@ -313,6 +329,7 @@ fn stop(app: &AppHandle) -> u64 {
 }
 
 fn clear_away(app: &AppHandle, ticket: u64) {
+    super::region::set_esc(app, false); // at once: the countdown itself may be asleep for a second
     std::thread::sleep(Duration::from_millis(40));
     // Unless a new countdown has them by now.
     if *app.state::<CaptureState>().timer_gen.lock().unwrap() == ticket {

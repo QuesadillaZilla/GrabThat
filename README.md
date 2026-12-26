@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.3.0). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.3.1). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.3
 
@@ -46,6 +46,8 @@ It lives in your menu bar, works offline, and needs no account.
 - **A smaller menu.** Everything sits in one row on top, and the name of what you're about to capture shows as you choose.
 - **A clearer card.** It says when your capture is copied and ready to paste, takes up less of the screen, and its buttons work on the first click.
 - **Updates you'll notice.** When a new version is out, the gear in the menu turns soft orange. Click it to see what's new.
+- **Smoother all over** (0.3.1). The menu opens in one motion, a new capture glows for a moment, and the capture toolbar names a button only when you point at it.
+- **Esc cancels a countdown** (0.3.1), even while you're using another app.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
@@ -77,7 +79,7 @@ While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd
 
 **Adjust before you capture.** Your selection stays when you let go. Pull its edges, move it or give it an exact size, then press the orange button.
 
-**Give yourself a moment.** Set a delay of 3, 5 or 10 seconds, and the capture button counts down where you pressed it. That's time to open a menu, which would close if you clicked anywhere else.
+**Give yourself a moment.** Set a delay of 3, 5 or 10 seconds, and the capture button counts down where you pressed it. That's time to open a menu, which would close if you clicked anywhere else. Press <kbd>esc</kbd> to cancel.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/countdown-dark.png">

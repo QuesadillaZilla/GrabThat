@@ -1,12 +1,16 @@
 <script lang="ts">
   // The capture screen's bar (PRD IC-15): the capture button, with the pointer, delay and exact
   // size on its left and every kind of capture on its right, in the menu panel's round buttons.
-  // Orange only ever means "capture"; what's chosen or on is blue. A label above says what's
-  // chosen and what to do, and names a button under the mouse. The delay (IC-9)
-  // steps through its choices as in the menu panel; exact size (IC-12) opens a pill of them in the
-  // label's place. The bar slides away during a drag, so it's never in the
+  // Orange only ever means "capture"; what's chosen or on is blue. Nothing else shows
+  // until a button is pointed at, or reached with Tab: then a small tag names it, unless Settings
+  // turned that off. The buttons left of the capture button share one place for it, over their
+  // middle, and so do those on the right. The capture button is paler until there's something to
+  // take, and its tag says what to do first: all the time in Region, pointed at in the others. Pressing it
+  // then shows that even with the tags off. The delay (IC-9)
+  // steps through its choices as in the menu panel; exact size (IC-12) opens a pill of them over
+  // the bar. The bar slides away during a drag, so it's never in the
   // way of what's being captured. After one, `at` puts the capture button and settings on the
-  // selection, to take it once it's right. When a menu already said what to capture, only the label shows.
+  // selection, to take it once it's right. When a menu already said what to capture, there's no bar.
   // Keys: Overlay.svelte.
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
@@ -14,6 +18,7 @@
   import { prefersReducedMotion } from "svelte/motion";
   import { MODES, type Mode } from "./captureModes";
   import { nextDelay } from "./menuPanel";
+  import { fades, refuse } from "./fades.svelte";
   import MoonButton from "./MoonButton.svelte";
   import { SIZES, fits, whole, type Size } from "./selection";
 
@@ -24,6 +29,7 @@
     choose,
     capture,
     how,
+    tips,
     at,
     restart,
     now,
@@ -42,14 +48,16 @@
     over = $bindable(),
     aiming = $bindable(),
   }: {
-    /** Only the label. */
+    /** No bar. */
     bare: boolean;
     mode: Mode;
     choose: (m: Mode) => void;
     /** The capture button. */
     capture: () => void;
-    /** What to do on the screen now, for the label. */
+    /** What to do on the screen now. */
     how: string;
+    /** Buttons are named when pointed at. */
+    tips: boolean;
     /** Where the controls go on a selection being adjusted (selection.ts), or null for the bar. */
     at: { x: number; y: number; place: "below" | "above" | "inside" } | null;
     /** Lets go of that selection. */
@@ -87,19 +95,70 @@
     size: "M4 4h16v16H4zM8 12V8h4M16 12v4h-4",
     close: "M7 7l10 10M17 7 7 17",
   };
-  /** The button under the mouse, for the label. */
-  let tip = $state<Mode | "capture" | "pointer" | "delay" | "size" | "close" | null>(null);
+  type Named = Mode | "capture" | "pointer" | "delay" | "size" | "close";
+  /** The button being pointed at, and how far its tag's middle is from the left of the bar. */
+  let tip = $state<{ on: Named; x: number } | null>(null);
+  let hit = $state<HTMLElement>();
+  /** The middle of the capture button, which isn't the bar's. */
+  function hubX() {
+    const hub = hit!.querySelector<HTMLElement>(".hub")!;
+    return hub.offsetLeft + hub.offsetWidth / 2;
+  }
+  function name(on: Named, el: HTMLElement) {
+    clearTimeout(tipTimer);
+    const middle = hubX();
+    if (on !== "capture") told = false;
+    if (on === "capture") return void (tip = { on, x: middle });
+    const side = [...hit!.querySelectorAll<HTMLElement>(".round")].filter((b) => b.offsetLeft < middle === el.offsetLeft < middle);
+    const last = side[side.length - 1];
+    tip = { on, x: (side[0].offsetLeft + last.offsetLeft + last.offsetWidth) / 2 };
+  }
+  /** A moment later, so the tag stays put from one button to the next. */
+  let tipTimer: ReturnType<typeof setTimeout>;
+  function unname() {
+    clearTimeout(tipTimer);
+    tipTimer = setTimeout(() => (tip = null), 90);
+  }
+  const named = (on: Named) => ({
+    onpointerenter: (e: PointerEvent) => name(on, e.currentTarget as HTMLElement),
+    onpointerleave: unname,
+    onfocusin: (e: FocusEvent) => {
+      if ((e.target as HTMLElement).matches(":focus-visible")) name(on, e.currentTarget as HTMLElement);
+    },
+    onfocusout: unname,
+  });
   // The buttons change places with a selection, so the one under the mouse is gone.
   const placed = $derived(!!at);
   $effect(() => {
     void placed;
     tip = null;
   });
-  /** Keeps the label and the choices on the screen when the selection is near its side. */
+  /** Keeps the choices on the screen when the selection is near its side. */
   let wide = $state(0);
   const aside = $derived(at ? Math.min(Math.max(at.x, wide / 2 + 10), window.innerWidth - wide / 2 - 10) - at.x : 0);
-  /** Counts presses of the capture button with nothing to take; each shakes the label. */
+  /** The width of a tag's words, for the one on a side and the capture button's own. */
+  let sideWide = $state(0);
+  let hubWide = $state(0);
+  let hitWide = $state(0);
+  /** A tag with its middle `x` from the left of the bar, kept on the screen. It starts and ends on
+      a whole point: between two pixels, its round ends come out cut off. */
+  function lay(x: number, words: number) {
+    const w = words + 24;
+    const bar = (at ? at.x : window.innerWidth / 2) - hitWide / 2;
+    const left = Math.round(Math.max(8, Math.min(bar + x - w / 2, window.innerWidth - w - 8)));
+    return `left:${left - bar}px;width:${w}px`;
+  }
+  /** Counts presses of the capture button with nothing to take: each says what to do, for a moment,
+      with a shake. */
   let shakes = $state(0);
+  let told = $state(false);
+  let tellTimer: ReturnType<typeof setTimeout>;
+  export function tell() {
+    shakes++;
+    told = true;
+    clearTimeout(tellTimer);
+    tellTimer = setTimeout(() => (told = false), 2000);
+  }
 
   let width = $state<number | null>(null);
   let height = $state<number | null>(null);
@@ -122,16 +181,19 @@
     if (open) tick().then(() => first?.select());
   });
 
+  /** The buttons that can gray out, to shake when they're clicked then. */
+  const rounds: { pointer?: HTMLElement; delay?: HTMLElement; size?: HTMLElement } = $state({});
   export function toggleSize() {
-    if (sizable) open = open ? null : "size";
+    if (!sizable) return refuse(rounds.size);
+    open = open ? null : "size";
   }
   export function cycleDelay() {
-    if (!timable) return;
+    if (!timable) return refuse(rounds.delay);
     open = null;
     delay = nextDelay(delay ?? 0) || null;
   }
   export function togglePointer() {
-    if (!timable) return;
+    if (!timable) return refuse(rounds.pointer);
     pointer = !pointer;
     invoke("settings_pointer", { on: pointer }).catch((e) => console.error("the pointer setting wasn't saved", e));
   }
@@ -149,24 +211,35 @@
   }
 
   const chosen = $derived(MODES.find((m) => m.id === mode)!);
-  const off = $derived(`Not for ${chosen.label.toLowerCase()}`);
-  const label = $derived.by((): { name: string; key: string; how: string } => {
-    if (tip === "pointer") return { name: "Mouse pointer", key: "P", how: !timable ? off : pointer ? "In the capture" : "Left out" };
-    if (tip === "delay") return { name: "Delay", key: "D", how: !timable ? off : delay ? `${delay} s after you choose` : "Off" };
-    if (tip === "size") return { name: "Exact size", key: "Z", how: !sizable ? off : size ? text(size) : "Any size" };
-    if (tip === "close") return { name: "Start over", key: "esc", how: "" };
-    if (tip === "capture" && at) return { name: mode === "text" ? "Copy this text" : mode === "scroll" ? "Start scrolling" : "Capture this region", key: "↩", how: "" };
-    if (tip === "capture" && ready) return { name: mode === "window" ? "Capture the front window" : "Capture this screen", key: "↩", how: "" };
-    const other = tip && tip !== "capture" ? MODES.find((m) => m.id === tip && m.id !== mode) : null;
-    if (other) return { name: other.label, key: other.key, how: "" };
-    return { name: chosen.label, key: chosen.key, how };
+  /** Short, to fit over its side of the bar. */
+  const tag = $derived.by((): { name: string; key?: string } | null => {
+    switch (tip?.on) {
+      case undefined:
+        return null;
+      case "pointer":
+        return timable ? { name: "Pointer", key: "P" } : { name: "No pointer here" };
+      case "delay":
+        return timable ? { name: "Delay", key: "D" } : { name: "No delay here" };
+      case "size":
+        return sizable ? size ? { name: text(size) } : { name: "Exact size", key: "Z" } : { name: "No size here" };
+      case "close":
+        return { name: "Start over", key: "esc" };
+      case "capture":
+        if (!ready) return { name: how };
+        return { name: at && mode === "text" ? "Copy the text" : at && mode === "scroll" ? "Start scrolling" : "Capture", key: "↩" };
+      default:
+        return MODES.map((m) => ({ id: m.id, name: m.label, key: m.key })).find((m) => m.id === tip!.on)!;
+    }
   });
 
+  /** The capture button's tag. In Region it stays up until there's a selection. */
+  const hubTag = $derived(told ? { name: how, key: undefined } : !tips ? null : tip?.on === "capture" ? tag : mode === "image" && !ready ? { name: how, key: undefined } : null);
+  const sideTag = $derived(tips && !told && tip?.on !== "capture" ? tag : null);
+
   function press() {
-    if (!ready) shakes++;
+    if (!ready) tell();
     capture();
   }
-  export const shake = () => shakes++;
 </script>
 
 {#snippet icon(d: string, size: number)}
@@ -180,17 +253,13 @@
     aria-checked={pointer}
     aria-disabled={!timable}
     aria-label="Mouse pointer in captures"
-    onclick={togglePointer}
-    onpointerenter={() => (tip = "pointer")}
-    onpointerleave={() => (tip = null)}>{@render icon(ICONS.pointer, 16)}</button
+    bind:this={rounds.pointer} onclick={togglePointer} {@attach fades(() => timable, () => pointer)} {...named("pointer")}>{@render icon(ICONS.pointer, 16)}</button
   >
   <button
     class={["round", { on: timable && delay, na: !timable }]}
     aria-disabled={!timable}
     aria-label="Delay: {delay ? `${delay} seconds` : 'off'}"
-    onclick={cycleDelay}
-    onpointerenter={() => (tip = "delay")}
-    onpointerleave={() => (tip = null)}
+    bind:this={rounds.delay} onclick={cycleDelay} {@attach fades(() => timable, () => delay, true)} {...named("delay")}
   >
     {#key delay}<span class="pop">{#if timable && delay}{delay}s{:else}{@render icon(ICONS.clock, 16)}{/if}</span>{/key}
   </button>
@@ -201,15 +270,13 @@
     aria-expanded={open === "size"}
     aria-disabled={!sizable}
     aria-label="Exact size: {size ? text(size) : 'any'}"
-    onclick={toggleSize}
-    onpointerenter={() => (tip = "size")}
-    onpointerleave={() => (tip = null)}>{@render icon(ICONS.size, 16)}</button
+    bind:this={rounds.size} onclick={toggleSize} {@attach fades(() => sizable, () => size)} {...named("size")}>{@render icon(ICONS.size, 16)}</button
   >
 {/snippet}
 {#snippet shutter()}
   <div class="hub">
-    <!-- svelte-ignore a11y_no_static_element_interactions: only names it in the label -->
-    <div class="shutter" onpointerenter={() => ((tip = "capture"), (aiming = true))} onpointerleave={() => ((tip = null), (aiming = false))}>
+    <!-- svelte-ignore a11y_no_static_element_interactions: only names it -->
+    <div class={["shutter", { idle: !ready }]} {...named("capture")} onpointerenter={(e) => (name("capture", e.currentTarget), (aiming = true))} onpointerleave={() => (unname(), (aiming = false))}>
       <MoonButton d={chosen.d} delay={timable ? (delay ?? 0) : 0} {counting} size={{ ring: 76, disc: 61, icon: 26 }} label="Capture: {chosen.label}" onclick={press} />
     </div>
   </div>
@@ -217,23 +284,15 @@
 
 {#key placed}
 <div class={["dock", at?.place, { away, folding, on: at }]} style={at ? `left:${at.x}px;top:${at.y}px;--aside:${aside}px` : ""}>
-  {#if !open}
+  {#if bare && told}
     {#key shakes}
-      <div class={["label", { shake: shakes }]} role="status" bind:offsetWidth={wide}>
-        {#if at && !tip}
-          <b>{chosen.label}</b><span>Pull the edges to adjust</span><kbd>↩</kbd><span>to capture</span><kbd>esc</kbd><span>to start over</span>
-        {:else}
-          <b>{label.name}</b><kbd>{label.key}</kbd>
-          {#if label.how}<span>{label.how}</span>{/if}
-          {#if !tip}<kbd>esc</kbd><span>to close</span>{/if}
-        {/if}
-      </div>
+      <div class={"label shake"} role="status">{how}</div>
     {/key}
   {/if}
 
   {#if !bare}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="hit" onmousedown={(e) => e.stopPropagation()} onpointerenter={() => (over = true)} onpointermove={() => (over = true)} onpointerleave={() => (over = false)}>
+    <div class="hit" bind:this={hit} bind:offsetWidth={hitWide} onmousedown={(e) => e.stopPropagation()} onpointerenter={() => (over = true)} onpointermove={() => (over = true)} onpointerleave={() => (over = false)}>
       {#if open}
         <form class="pill" aria-label="Exact size" novalidate bind:offsetWidth={wide} onsubmit={use} in:rise={{ duration: 200 }} out:rise={{ duration: 110 }}>
           <button type="button" class={{ on: !size }} onclick={() => setSize(null)}>Any</button>
@@ -253,7 +312,7 @@
         {@render shutter()}
         {#if at}
           {@render exact()}
-          <button class="round" aria-label="Start over" onclick={restart} onpointerenter={() => (tip = "close")} onpointerleave={() => (tip = null)}>{@render icon(ICONS.close, 16)}</button>
+          <button class="round" aria-label="Start over" onclick={restart} {...named("close")}>{@render icon(ICONS.close, 16)}</button>
         {:else}
           {#each MODES as m (m.id)}
             <button
@@ -261,12 +320,22 @@
               aria-pressed={m.id === mode}
               aria-label={m.label}
               onclick={() => choose(m.id)}
-              onpointerenter={() => (tip = m.id)}
-              onpointerleave={() => (tip = null)}>{@render icon(m.d, 16)}</button
+              {...named(m.id)}>{@render icon(m.d, 16)}</button
             >
           {/each}
         {/if}
       </div>
+      <!-- Screen readers have the buttons' own names. -->
+      {#if sideTag && !open}
+        <div class="tag" style={lay(tip!.x, sideWide)} aria-hidden="true"><span class="words" bind:offsetWidth={sideWide}>{sideTag.name}{#if sideTag.key}<kbd>{sideTag.key}</kbd>{/if}</span></div>
+      {/if}
+      {#if hubTag && hit && hitWide && !open}
+        {#key shakes}
+          <div class={["tag", "far", { shake: told }]} style={lay(hubX(), hubWide)} role={told ? "status" : undefined} aria-hidden={!told}>
+            <span class="words" bind:offsetWidth={hubWide}>{hubTag.name}{#if hubTag.key}<kbd>{hubTag.key}</kbd>{/if}</span>
+          </div>
+        {/key}
+      {/if}
     </div>
   {/if}
 </div>
@@ -289,7 +358,7 @@
     bottom: 44px;
     display: flex;
     justify-content: center;
-    /* Only the bar itself takes the mouse: a drag can start beside it, or on the label. */
+    /* Only the bar itself takes the mouse: a drag can start beside it, or on the line. */
     pointer-events: none;
     color: var(--text);
     font: 12px/18px -apple-system, BlinkMacSystemFont, sans-serif;
@@ -330,17 +399,8 @@
   .dock.on.away {
     transform: scale(0.9);
   }
-  .on .label,
   .on .pill {
     left: calc(50% + var(--aside));
-  }
-  .on .label {
-    translate: -50%;
-    bottom: 48px;
-  }
-  .on.below .label {
-    bottom: auto;
-    top: 48px;
   }
   .on.below .pill {
     bottom: auto;
@@ -349,6 +409,7 @@
   }
   .hit {
     position: relative;
+    isolation: isolate; /* the disc's shadow goes behind the bar, not the page */
     pointer-events: auto;
   }
   .away .hit {
@@ -358,7 +419,8 @@
   .folding .hit {
     pointer-events: none;
   }
-  .folding .label {
+  .folding .label,
+  .folding .tag {
     opacity: 0;
   }
   .folding .bar {
@@ -374,10 +436,6 @@
   .folding .hub {
     margin: 0;
   }
-  .folding .hub::before {
-    left: 8px;
-    right: 8px;
-  }
   .label {
     transition: opacity 0.15s;
     position: absolute;
@@ -391,13 +449,8 @@
     background: var(--panel);
     box-shadow: var(--shade);
   }
-  .label b {
-    font-weight: 600;
-  }
-  .label span {
-    color: var(--muted);
-  }
-  .label.shake {
+  .label.shake,
+  .tag.shake {
     animation: shake 0.36s;
   }
   @keyframes shake {
@@ -418,6 +471,53 @@
     font: 600 11px/18px -apple-system, BlinkMacSystemFont, sans-serif;
     color: var(--muted);
     background: var(--well);
+  }
+  /* A button's name, over the middle of its side, in the bar's own color. Under the bar where that's
+     below the selection, to keep off what's being captured. */
+  .tag {
+    position: absolute;
+    z-index: 2;
+    bottom: calc(100% + 8px);
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    border-radius: 14px;
+    font-weight: 500;
+    background: var(--panel);
+    /* The bar's edge, with a shadow small enough not to fall on the bar. */
+    box-shadow:
+      0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.22)),
+      0 1px 5px rgba(0, 0, 0, 0.22);
+    pointer-events: none;
+    animation: name 0.12s;
+  }
+  .words {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  /* As far from the capture button, which stands 20 out of the bar. */
+  .tag.far {
+    bottom: calc(100% + 28px);
+  }
+  .on.below .tag {
+    bottom: auto;
+    top: calc(100% + 8px);
+  }
+  .on.below .tag.far {
+    top: calc(100% + 28px);
+  }
+  .tag kbd {
+    margin-right: -7px;
+    border-radius: 9px;
+  }
+  @keyframes name {
+    from {
+      opacity: 0;
+    }
   }
 
   .bar {
@@ -459,7 +559,6 @@
   }
   .round {
     position: relative;
-    z-index: 1; /* over the shadow of the disc in the middle */
     flex: none;
     width: 32px;
     height: 32px;
@@ -474,6 +573,7 @@
       width var(--fold),
       opacity 0.16s,
       background 0.18s,
+      color 0.5s ease-in-out,
       transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1);
   }
   .round:hover {
@@ -515,28 +615,28 @@
     align-items: center;
     justify-content: center;
     background: var(--panel);
-    box-shadow: var(--shade);
     transition: margin var(--fold);
   }
-  /* Hides the disc's edge and shadow where it crosses the bar. */
+  /* Its shadow and edge, behind the bar so they don't show on it. */
   .hub::before {
     content: "";
     position: absolute;
-    left: -11px;
-    right: -11px;
-    top: 21px;
-    bottom: 21px;
-    background: var(--panel);
-    transition:
-      left var(--fold),
-      right var(--fold);
+    z-index: -1;
+    inset: 0;
+    border-radius: 50%;
+    box-shadow: var(--shade);
   }
   .shutter {
     position: relative;
     border-radius: 50%;
+    transition: filter 0.5s ease-in-out;
+  }
+  /* Nothing to take yet. */
+  .shutter.idle {
+    filter: saturate(0.65) opacity(0.7);
   }
 
-  /* The choices for size, where the label is. */
+  /* The choices for size, where the line is. */
   .pill {
     position: absolute;
     bottom: calc(100% + 24px);
@@ -612,6 +712,8 @@
     }
     .dock,
     .pop,
+    .tag,
+    .tag.shake,
     .label.shake {
       animation: none;
     }

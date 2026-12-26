@@ -33,11 +33,12 @@
   import CardNote from "./CardNote.svelte";
   import CloseX from "./CloseX.svelte";
   import { dragOut } from "./dragOut";
-  import { onEvent } from "./events";
+  import { answerPings, onEvent } from "./events";
+  import NewGlow from "./NewGlow.svelte";
   import { CARD_POSES, poseStyle } from "./pile";
   import PilePicture from "./PilePicture.svelte";
 
-  type Item = { id: number; w: number; h: number; scale: number; app: string; src: string | null; gone: boolean };
+  type Item = { id: number; w: number; h: number; scale: number; app: string; src: string | null; gone: boolean; /** Seconds from when it arrives until it glows; 0 once it has. */ glow: number };
 
   const ONE = 5000;
   const MANY = 8000;
@@ -122,6 +123,8 @@
   }
 
   async function show(d: Done) {
+    invoke("card_taken", { shown: d.shown }).catch((e) => console.error("not said to be shown", e));
+    if (d.shown === shown) return; // told twice
     shown = d.shown;
     // The card is reused, and a hidden window gets no mouseleave.
     if (!d.joins) hovering = onPile = false;
@@ -156,11 +159,14 @@
     const soon = d.joins && now - landed < QUICK;
     landed = now;
     newest = d.id;
-    const item: Item = { id: d.id, w: d.width, h: d.height, scale: d.scale, app: d.app, src: null, gone: false };
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // As the capture touches down, while the tangerine outline is still fading: one glow, not two.
+    // The menu's starts at a touch as well, the ring's on the pile.
+    const item: Item = { id: d.id, w: d.width, h: d.height, scale: d.scale, app: d.app, src: null, gone: false, glow: still ? 0 : soon ? 0.06 : 0.58 };
     if (!d.joins) forget(items);
     items = [item, ...(d.joins ? items.filter((i) => !i.gone) : [])];
     run++;
-    landing = matchMedia("(prefers-reduced-motion: reduce)").matches ? "no" : soon ? "quick" : "full";
+    landing = still ? "no" : soon ? "quick" : "full";
     landTimer = setTimeout(() => (landing = "no"), soon ? LAND_QUICK : LAND);
     restart(life(live.length));
     const src = await picture(d.id);
@@ -294,7 +300,8 @@
 
   onMount(() => {
     const off = [
-      onEvent<Done>("card:show", show),
+      onEvent<Done>("card:show", show, true),
+      answerPings(),
       // Told by the page's own mouse events and by the app, which sees the pointer even while
       // another app is active and the page gets no mouse events at all.
       onEvent<boolean>("card:hover", (on) => (hovering = on)),
@@ -332,7 +339,8 @@
           title={done ? `Drag all ${done} into another app or a folder` : "Drag into another app or a folder"}
           onpointerdown={(e) => drag(e)}
         >
-          {#if c.src}<PilePicture src={c.src} w={c.w} h={c.h} perPoint={c.scale} cardW={168} cardH={104} seed={c.id} alt="Capture preview" />{/if}
+          {#if c.src}<span class="inside"><PilePicture src={c.src} w={c.w} h={c.h} perPoint={c.scale} cardW={168} cardH={104} seed={c.id} alt="Capture preview" /></span>{/if}
+          {#if c.glow && c.id === newest}<NewGlow wait={c.glow} over={() => (c.glow = 0)} />{/if}
         </div>
       {/each}
       {#if landing === "full"}{#key run}<span class="snip" aria-hidden="true"></span>{/key}{/if}
@@ -469,7 +477,6 @@
   .pic {
     position: absolute;
     inset: 0;
-    overflow: hidden;
     border-radius: 12px;
     background: light-dark(#e3e4e9, #3b3b40);
     box-shadow:
@@ -480,6 +487,12 @@
       transform 0.45s cubic-bezier(0.3, 1.3, 0.4, 1),
       opacity 0.25s,
       filter 0.15s;
+  }
+  .inside {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
   }
   .pic.dragging {
     cursor: grabbing;

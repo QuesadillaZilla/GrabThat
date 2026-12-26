@@ -2,12 +2,13 @@
 //! screen once the user picks; plus Repeat Last Region and Grab Text.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 use xcap::Monitor;
 
 use super::*;
@@ -132,29 +133,136 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
         let ns = overlay.ns_window().map_err(err)? as usize;
         let _ = app.run_on_main_thread(move || crate::macos::lock_overlay_frame(ns as *mut _));
     }
-    overlay.emit("overlay:frozen", start).map_err(err)?;
-
-    // Safety net: if the overlay never reports ready, show it anyway rather than leaving
-    // the user with a hotkey that seems to do nothing.
+    let page = crate::windows::page_of(OVERLAY_LABEL);
+    overlay.emit("overlay:frozen", start.clone()).map_err(err)?;
     let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1000));
-        // Look and show in one go on the main thread, where captures also finish and cancel.
-        // Done from here, a capture ending between the two looks left a blank overlay on screen
-        // that took every click.
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if in_progress(&handle, Some(started))
-                && let Some(o) = handle.get_webview_window(OVERLAY_LABEL)
-                && !o.is_visible().unwrap_or(true)
-            {
-                log::warn!("overlay did not report ready within 1 s; showing it anyway");
-                let _ = o.show();
-                let _ = o.set_focus();
-            }
-        });
-    });
+    std::thread::spawn(move || watch_overlay(&app, started, start, page));
     Ok(())
+}
+
+/// Esc for the whole Mac, only while a countdown runs or the capture screen can't hear it itself.
+fn esc() -> Shortcut {
+    Shortcut::new(None, Code::Escape)
+}
+
+/// Esc was pressed during a countdown, or while the capture screen couldn't hear it.
+pub fn esc_pressed(app: &AppHandle, pressed: &Shortcut) {
+    if *pressed != esc() {
+        return;
+    }
+    if counting_down(app) {
+        log::info!("Esc cancelled the countdown");
+        cancel_timed(app);
+    } else if in_progress(app, None) {
+        log::warn!("Esc closed a capture screen that didn't hear it");
+        cancel_region(app);
+    }
+}
+
+/// Looks after the capture screen until this capture ends. It covers everything and only its page
+/// closes it, so if that stalls, is loaded again or has no keyboard, there has to be another way out.
+/// `page`: which one was told (`page_of`).
+fn watch_overlay(app: &AppHandle, started: Instant, start: OverlayStart, mut page: u32) {
+    let going = || in_progress(app, Some(started));
+    let window = || app.get_webview_window(OVERLAY_LABEL);
+    let (mut silent, mut deaf, mut has_esc, mut shown_anyway) = (0, 0, false, false);
+    while going() {
+        std::thread::sleep(Duration::from_millis(250));
+        let now = crate::windows::page_of(OVERLAY_LABEL);
+        if now != page && going() {
+            log::warn!("the capture screen's page was loaded again: telling it what to show");
+            page = now;
+            let _ = app.emit_to(OVERLAY_LABEL, "overlay:frozen", start.clone());
+            continue;
+        }
+        if !window().is_some_and(|w| w.is_visible().unwrap_or(false)) {
+            if !shown_anyway && started.elapsed() > Duration::from_millis(1000) {
+                shown_anyway = true;
+                show_anyway(app, started);
+            }
+            continue;
+        }
+        silent = if crate::alive::answers(app, OVERLAY_LABEL, Duration::from_secs(1)) { 0 } else { silent + 1 };
+        deaf = if window().is_some_and(|w| w.is_focused().unwrap_or(false)) { 0 } else { deaf + 1 };
+        if !going() {
+            break;
+        }
+        if (2..5).contains(&deaf)
+            && let Some(w) = window()
+        {
+            let _ = w.set_focus();
+        }
+        let wants_esc = silent > 0 || deaf > 1;
+        if wants_esc != has_esc {
+            has_esc = wants_esc;
+            set_esc(app, has_esc);
+        }
+        if silent >= 3 {
+            log::error!("the capture screen stopped answering: closing it");
+            let on = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if in_progress(&on, Some(started)) {
+                    cancel_region(&on);
+                }
+            });
+            break;
+        }
+    }
+    if has_esc {
+        set_esc(app, false);
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    // Whatever happened, it doesn't stay up without a capture.
+    let on = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let folding = on.state::<CaptureState>().folding.lock().unwrap().is_some();
+        if !folding && !in_progress(&on, None) && on.get_webview_window(OVERLAY_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+            log::warn!("the capture screen was still up with no capture: hiding it");
+            hide_overlay(&on);
+        }
+    });
+    if silent > 0 && !crate::alive::answers(app, OVERLAY_LABEL, Duration::from_secs(2)) {
+        crate::windows::fresh_overlay(app);
+    }
+}
+
+/// Takes Esc, or gives it back unless a countdown still needs it. Call it off the main thread,
+/// which does the work.
+pub(super) fn set_esc(app: &AppHandle, on: bool) {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap();
+    if !on && counting_down(app) {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if app.state::<CaptureState>().scroll.lock().unwrap().is_some() {
+        return; // it's the scrolling capture's now
+    }
+    let keys = app.global_shortcut();
+    if on != keys.is_registered(esc())
+        && let Err(e) = if on { keys.register(esc()) } else { keys.unregister(esc()) }
+    {
+        log::warn!("taking or giving back Esc: {e}");
+    }
+}
+
+/// The capture screen never said it was ready: shows it rather than leaving the user with a hotkey
+/// that seems to do nothing.
+fn show_anyway(app: &AppHandle, started: Instant) {
+    // Look and show in one go on the main thread, where captures also finish and cancel.
+    // Done from here, a capture ending between the two looks left a blank overlay on screen
+    // that took every click.
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if in_progress(&handle, Some(started))
+            && let Some(o) = handle.get_webview_window(OVERLAY_LABEL)
+            && !o.is_visible().unwrap_or(true)
+        {
+            log::warn!("the capture screen didn't say it was ready; showing it anyway");
+            let _ = o.show();
+            let _ = o.set_focus();
+        }
+    });
 }
 
 /// Has the windows a scrolling or timed capture uses made, or text recognition loaded, while its

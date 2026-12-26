@@ -27,7 +27,7 @@
   import RecentTray from "./editor/RecentTray.svelte";
   import TagButton from "./editor/TagButton.svelte";
   import SidePanel from "./editor/SidePanel.svelte";
-  import { savedTips, setTips, watchTips } from "./tips";
+  import { editorTips } from "./tips";
   import TallMap from "./editor/TallMap.svelte";
   import TextOverlay from "./editor/TextOverlay.svelte";
   import ZoomMenu from "./editor/ZoomMenu.svelte";
@@ -39,10 +39,10 @@
   recent.watch();
 
   /** The tool tips under the picture, until they're closed. Settings brings them back. */
-  let showHints = $state(savedTips());
-  onMount(() => watchTips((on) => (showHints = on)));
+  let showHints = $state(editorTips.saved());
+  onMount(() => editorTips.watch((on) => (showHints = on)));
   function hideHints() {
-    setTips(false);
+    editorTips.set(false);
     showHints = false;
     st.flash("Tips hidden. Settings can bring them back", 4000);
   }

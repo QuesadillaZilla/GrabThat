@@ -53,7 +53,7 @@
       <span class={["shade", { counting }]} style={counting ? `${late}--from:${moonPhase(counting.left)}%;--to:${moonPhase(counting.left - 1)}%` : `--from:${moonPhase(delay)}%`}></span>
     {/key}
     {#key counting ? counting.left : d}
-      <span class="pop" style={late}>
+      <span class={["in", { pop: counting }]} style={late}>
         {#if counting}{counting.left}{:else}<svg class="ic" width={size.icon} height={size.icon} viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>{/if}
       </span>
     {/key}
@@ -147,9 +147,12 @@
       transform: translateX(var(--to));
     }
   }
-  .pop {
+  .in {
     position: relative;
     display: flex;
+  }
+  /* The numbers bounce in; a new icon is just there. */
+  .pop {
     animation: pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1) both;
   }
   @keyframes pop {

@@ -12,9 +12,11 @@
   import { dragOut } from "./dragOut";
   import type { Ed } from "./editor/ed.svelte";
   import { onEvent } from "./events";
+  import { fades, refuse } from "./fades.svelte";
   import Glyph from "./Glyph.svelte";
-  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, nextDelay, polar, waits, type Kind } from "./menuPanel";
+  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, isNews, nextDelay, polar, waits, type Kind } from "./menuPanel";
   import MoonButton from "./MoonButton.svelte";
+  import NewGlow from "./NewGlow.svelte";
   import { MENU_POSES, poseStyle } from "./pile";
   import { keys } from "./platform";
   import PilePicture from "./PilePicture.svelte";
@@ -22,7 +24,7 @@
   import { updates, watchUpdates } from "./updates.svelte";
   import Wordmark from "./Wordmark.svelte";
 
-  type Capture = { id: number; thumb: string; thumb_rev: number; name: string; app: string; title: string; missing: boolean; edited: boolean; width: number; height: number; scale: number; /** Grabbed text: the start of it. It has no picture. */ slip: string | null };
+  type Capture = { id: number; thumb: string; thumb_rev: number; name: string; app: string; title: string; /** Unix ms. */ taken: number; missing: boolean; edited: boolean; width: number; height: number; scale: number; /** Grabbed text: the start of it. It has no picture. */ slip: string | null };
 
   // The same icons as the capture screen and the Capture button's menu.
   const KINDS: { id: Kind; label: string; d: string }[] = [
@@ -59,12 +61,10 @@
   let captures = $state<Capture[]>([]);
   /** Large, sharp starts of the very tall and very wide captures, by id. */
   let starts = $state<Record<number, string>>({});
-  /** The newest capture when the panel was last open: a newer one lands on the pile. */
+  /** The newest capture when the menu was last open, and the newer one it points out this time. */
   let seen: number | null = null;
-  /** The landing: the pile makes room beside itself, then the newest capture drops there and
-      lifts onto it. Until it lands, the pile looks as it did without it. */
-  let landing = $state<"no" | "room" | "land">("no");
-  let landTimers: ReturnType<typeof setTimeout>[] = [];
+  let news = $state<number | null>(null);
+  let introTimers: ReturnType<typeof setTimeout>[] = [];
   /** The dots are open. Kept here, like the pile's hover, rather than as :hover, which stays on
       when the window goes from under the pointer. */
   let near = $state(false);
@@ -109,8 +109,14 @@
   const browse = new Browse(() => captures.length);
   /** The card that opens the Library is in front, or as good as: `at` waits for the pile to stop. */
   const atEnd = $derived(Math.round(browse.pos) === captures.length);
-  /** The front card's number while the newest hasn't landed: it's still past the front. */
-  const pos = $derived(browse.pos + (landing === "room" ? 1 : 0));
+  /** The pile's nudge as the menu opens. Moving through the pile, or a new capture joining it, ends it. */
+  let nudges: Animation[] = [];
+  const newest = $derived(captures[0]?.id); // on its own, as the list is read again at every opening
+  $effect(() => {
+    void [browse.pos, newest];
+    nudges.forEach((a) => a.cancel());
+    nudges = [];
+  });
 
   const nameOf = (c: Capture) => c.title || c.app || c.name;
   const moving = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -177,71 +183,76 @@
 
   function rest() {
     calm();
-    landTimers.forEach(clearTimeout);
-    landing = "no";
+    introTimers.forEach(clearTimeout);
     clearTimeout(turnTimer);
     near = overPile = keyed = dragging = turning = false;
-    over = copied = word = null;
+    over = copied = word = news = null;
     browse.reset();
     say = "";
-  }
-
-  /** The newest capture lands on the pile (docs/MENU-AND-CARD-SPEC.md, "what happens on a grab"). */
-  function land() {
-    if (!moving()) return;
-    landing = "room";
-    landTimers = [setTimeout(() => (landing = "land"), 560), setTimeout(() => (landing = "no"), 1910)];
   }
 
   /** The first time ever, the dots open for a moment, to show what they are. */
   function introduce() {
     introduced = true;
     invoke("panel_seen").catch((e) => console.error("not remembered", e));
-    landTimers = [setTimeout(() => (near = true), 700), setTimeout(() => (near = false), 2600)];
+    introTimers = [setTimeout(() => (near = true), 700), setTimeout(() => (near = false), 2600)];
   }
 
-  /** The panel drops out of the menu bar icon, then its parts settle: the capture button pops,
-      the orbit draws itself and sends its dots out, and the pile is dealt. Everything can be
-      clicked from the start. */
+  /** The panel drops out of the menu bar icon, then its parts settle: the capture button dips, the
+      orbit comes out from behind it as one ring with its dots and moons on it and knocks
+      the pile into place. Everything can be clicked from the start. */
   function enter(from: number) {
     if (!panel || !moving()) return;
     const spring = "cubic-bezier(0.3, 1.5, 0.5, 1)";
-    const run = (what: string, frames: Keyframe[], duration: number, delay = 0, easing = spring, step = 0) =>
-      panel!.querySelectorAll(what).forEach((el, i) => el.animate(frames, { duration, delay: delay + i * step, easing, fill: "backwards" }));
+    const run = (what: string, frames: Keyframe[], duration: number, delay: number, easing: string) =>
+      panel!.querySelectorAll(what).forEach((el) => el.animate(frames, { duration, delay, easing, fill: "backwards" }));
     panel.style.transformOrigin = `${from}px 0`;
     panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 130, easing: "ease-out" });
     panel.animate([{ transform: "translateY(-10px) scale(0.86, 0.72)" }, { transform: "none" }], { duration: 340, easing: "cubic-bezier(0.2, 1.25, 0.35, 1)" });
-    run(".shut", [{ transform: "scale(0.4)" }, { transform: "none" }], 420, 70);
-    run(".path circle", [{ strokeDasharray: "0 1" }, { strokeDasharray: "1 1" }], 460, 110, "cubic-bezier(0.4, 0, 0.2, 1)");
-    run(".petal", [{ transform: "rotate(var(--turn)) translateX(28px) rotate(calc(-1 * var(--turn))) scale(0)" }, {}], 400, 150, spring, 28);
-    run(".moon", [{ transform: "scale(0)" }, {}], 360, 190, spring, 50);
-    // As one, so a card behind never shows through the front one.
-    run(".pile", [{ transform: "translateX(24px) scale(0.9)", opacity: 0 }, { transform: "none", opacity: 1 }], 380, 70, "cubic-bezier(0.2, 1.1, 0.35, 1)");
+    run(".shut", [{ transform: "none" }, { transform: "scale(0.92)", offset: 0.3, easing: spring }, { transform: "none" }], 460, 0, "ease-out");
+    // One ring: the line, the dots and the moons share a start, a pace and a path from the middle.
+    const ring = (what: string, from: string, extra: Keyframe = {}) => run(what, [{ ...extra, transform: from }, extra], 480, 130, "cubic-bezier(0.3, 1.45, 0.5, 1)");
+    ring(".path circle", "scale(0.3)");
+    ring(".petal", "rotate(var(--turn)) translateX(20px) rotate(calc(-1 * var(--turn))) scale(calc(var(--size) * 0.35))");
+    // Behind the capture button until they're out. Its middle is 50 across and 43 down or up from theirs.
+    ring(".moon.top", "translate(35px, 30px) scale(0.35)", { zIndex: 5 });
+    ring(".moon.low", "translate(35px, -30px) scale(0.35)", { zIndex: 5 });
+    // The pile waits as a neat stack by the orbit. As the ring arrives it nudges the whole pile over, and
+    // the cards fan out on the way.
+    // The wait is part of the animation: WebKit drops a few frames when one starts after a delay.
+    const nudge = (from: string, to: string): Keyframe[] => [{ transform: from }, { transform: from, offset: 215 / 735, easing: "cubic-bezier(0.35, 1.45, 0.5, 1)" }, { transform: to }];
+    nudges = [];
+    panel.querySelectorAll<HTMLElement>(".leaf").forEach((el, i) => {
+      if (i > 3) return;
+      // Both ends spelled out, and its own layer throughout, or WebKit draws every step on the page and stalls.
+      el.style.willChange = "transform";
+      const a = el.animate(nudge(`translate(-32px, 0px) rotate(0deg) scale(${MENU_POSES[i + 1][3] * 0.94})`, el.style.transform), 735);
+      a.onfinish = a.oncancel = () => (el.style.willChange = "");
+      nudges.push(a);
+    });
+    panel.querySelectorAll(".none").forEach((el) => el.animate(nudge("translateX(-32px) scale(0.94)", "none"), 735));
     run(".head", [{ transform: "translateY(-5px)", opacity: 0 }, { transform: "none", opacity: 1 }], 240, 70, "ease-out");
+  }
+
+  /** The newest capture glows for a moment, the first time it's in the open menu. */
+  function look() {
+    if (isNews(captures[0], seen, Date.now())) news = captures[0].id;
+    seen = Math.max(seen ?? 0, captures[0]?.id ?? 0);
   }
 
   /** `from` is where the menu bar icon's middle is, along the panel's top edge. */
   async function opened(from: number) {
     rest();
-    // Known already, usually; the lists below catch up with anything newer.
     const settings = loadSettings();
-    const isNew = () => {
-      const newest = captures[0]?.id ?? null;
-      const fresh = seen !== null && newest !== null && newest > seen;
-      if (newest !== null) seen = newest;
-      return fresh;
-    };
-    let fresh = isNew();
-    if (fresh && introduced) land();
+    look();
     ready = true;
     await tick();
     enter(from);
     // The panel itself, so nothing looks chosen until a key is used.
     panel?.focus();
-    const intro = !introduced;
-    if (intro) introduce();
+    if (!introduced) introduce();
     await Promise.all([settings, loadCaptures()]);
-    if (isNew() && !fresh && !intro && ready) land();
+    if (ready) look(); // the list can have been a moment behind
   }
 
   onMount(() => {
@@ -356,12 +367,14 @@
     save();
   }
 
-  function cycleDelay() {
+  function cycleDelay(e: MouseEvent & { currentTarget: HTMLElement }) {
+    if (!waits(kind)) return refuse(e.currentTarget);
     delay = nextDelay(delay);
     save();
   }
 
-  function togglePointer() {
+  function togglePointer(e: MouseEvent & { currentTarget: HTMLElement }) {
+    if (!waits(kind)) return refuse(e.currentTarget);
     pointer = !pointer;
     invoke("settings_pointer", { on: pointer }).catch((e) => {
       pointer = !pointer;
@@ -499,7 +512,7 @@
     <div class={["duo", { out: near || keyed }]} onpointermove={track} onpointerleave={depart} onpointerdown={press}>
       <div class="dial" {@attach onDial}>
         <div class="hub">
-          <svg class="path" width="2" height="2" aria-hidden="true"><circle r="66" pathLength="1" stroke-dasharray="1 1" /></svg>
+          <svg class="path" width="2" height="2" aria-hidden="true"><circle r="66" /></svg>
           <div
             class="kinds"
             role="radiogroup"
@@ -514,7 +527,6 @@
             {#each KINDS as k, i (k.id)}
               <button
                 class={["petal", { sel: k.id === kind }]}
-                style:--i={i}
                 style:--rest="{(i - 2) * DOT_STEP}deg"
                 style:--open="{(i - 2) * 31}deg"
                 role="radio"
@@ -535,17 +547,17 @@
           </div>
         </div>
 
-        <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-label="Include the mouse pointer" title={waits(kind) ? "Pointer" : "No pointer here"} onclick={togglePointer}>
+        <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-disabled={!waits(kind)} aria-label="Include the mouse pointer" title={waits(kind) ? "Pointer" : "No pointer here"} onclick={togglePointer} {@attach fades(() => waits(kind), () => pointer)}>
           {@render icon(ICONS.pointer, 16)}
         </button>
-        <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" title={waits(kind) ? "Delay" : "No delay here"} onclick={cycleDelay}>
-          {#key delay}<span class="pop">{#if delay}{delay}s{:else}{@render icon(ICONS.clock, 16)}{/if}</span>{/key}
+        <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-disabled={!waits(kind)} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" title={waits(kind) ? "Delay" : "No delay here"} onclick={cycleDelay} {@attach fades(() => waits(kind), () => delay, true)}>
+          {#key delay}<span class="pop">{#if waits(kind) && delay}{delay}s{:else}{@render icon(ICONS.clock, 16)}{/if}</span>{/key}
         </button>
       </div>
 
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions: the arrow keys browse it (onKey) -->
       <div
-        class={["pile", { home: landing === "no", landing: landing === "land", fan: overPile, quiet: browse.quiet || landing !== "no", gliding: browse.gliding }]}
+        class={["pile", { fan: overPile, quiet: browse.quiet, gliding: browse.gliding }]}
         role="group"
         aria-label="Recent captures. Use the arrow keys to browse."
         tabindex={captures.length ? 0 : -1}
@@ -556,7 +568,7 @@
         onpointerleave={() => (overPile = false)}
       >
         {#each captures as c, i (c.id)}
-          <div class={["leaf", { front: i === browse.at, fly: i === 0 && landing === "land", back: i > 0 }]} style={poseStyle(i - pos, MENU_POSES)} style:--i={i} inert={i < browse.at || i > browse.at + 3}>
+          <div class={["leaf", { front: i === browse.at }]} style={poseStyle(i - browse.pos, MENU_POSES)} inert={i < browse.at || i > browse.at + 3}>
             <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Copy does the same by button -->
             <div class={["pic", { dragging: dragging && i === browse.at }]} onpointerdown={(e) => i === browse.at && drag(e, c.id)}>
               {#if c.slip !== null}<Slip text={c.slip} />{:else}{#key `${c.thumb_rev}${starts[c.id] ?? ""}`}
@@ -572,6 +584,7 @@
                 </div>
               {/if}
             </div>
+            {#if c.id === news}<NewGlow wait={0.25} />{/if}
             {#if i > browse.at}
               <button class="behind" aria-label="Bring {nameOf(c)} forward" title="Bring forward" tabindex="-1" onclick={() => browse.go(i)}></button>
             {/if}
@@ -580,15 +593,13 @@
           <div class="none">Your captures<br />land here</div>
         {/each}
         {#if captures.length}
-          <div class={["leaf", "back", "end", { front: atEnd }]} style={poseStyle(captures.length - pos, MENU_POSES)} style:--i={captures.length} inert={captures.length > Math.round(browse.pos) + 3}>
+          <div class={["leaf", "end", { front: atEnd }]} style={poseStyle(captures.length - browse.pos, MENU_POSES)} inert={captures.length > Math.round(browse.pos) + 3}>
             <button class="pic" aria-label="Open Library" onclick={() => (atEnd ? leave("open_library") : browse.go(captures.length))}>
               {@render icon(ICONS.library, 26)}
               <span class="go">Open Library</span>
             </button>
           </div>
         {/if}
-        <span class="spot" aria-hidden="true"></span>
-        {#if landing === "land"}<span class="snip" aria-hidden="true"></span>{/if}
       </div>
     </div>
   </div>
@@ -870,6 +881,10 @@
     z-index: 7;
     left: -38px;
     top: -38px;
+    width: 76px;
+    height: 76px;
+    border-radius: 50%;
+    background: var(--panel); /* hides the ring that comes out from behind it */
   }
   .path {
     position: absolute;
@@ -882,6 +897,7 @@
     fill: none;
     stroke: var(--muted);
     stroke-opacity: 0.3;
+    vector-effect: non-scaling-stroke;
   }
 
   /* Each kind is a dot at rest, and opens to a button farther along the orbit. */
@@ -901,17 +917,18 @@
     background: var(--dot);
     pointer-events: none;
     transform: rotate(var(--turn)) translateX(66px) rotate(calc(-1 * var(--turn))) scale(var(--size));
+    /* Closing: all together, quick at first and then slowly into place. */
     transition:
-      transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1),
-      background 0.15s;
+      transform 0.5s cubic-bezier(0.16, 0.8, 0.24, 1),
+      background 0.3s;
   }
   .petal .ic {
     opacity: 0;
-    transition: opacity 0.15s;
+    transition: opacity 0.2s;
   }
   .petal.sel {
+    --size: 0.32;
     background: var(--azure);
-    box-shadow: 0 0 0 12px var(--azure);
   }
   .out .petal {
     --turn: var(--open);
@@ -921,10 +938,13 @@
     box-shadow:
       0 0 0 1px var(--line),
       0 4px 10px rgba(0, 0, 0, 0.18);
-    transition-delay: calc(var(--i) * 0.03s), 0s;
+    transition:
+      transform 0.33s cubic-bezier(0.2, 0, 0.2, 1),
+      background 0.19s;
   }
   .out .petal .ic {
     opacity: 1;
+    transition: opacity 0.19s;
   }
   .out .petal:hover {
     --size: 0.88;
@@ -956,6 +976,7 @@
     font-variant-numeric: tabular-nums;
     transition:
       background 0.18s,
+      color 0.5s ease-in-out,
       transform 0.3s cubic-bezier(0.3, 1.7, 0.5, 1);
   }
   .moon.top {
@@ -978,30 +999,20 @@
     transform: scale(0.92);
   }
 
-  /* Drawn smaller than its own sizes, which the cards, their places and the landing share.
-     At rest the pile fills its space. For a landing it moves aside, to where its
-     front card is this box, and the dashed spot shows under it. */
+  /* Drawn a little smaller than its own sizes, which the cards and their places share. */
   .pile {
     position: absolute;
-    left: 184px;
-    top: 32px;
+    left: 169px;
+    top: 38px;
     width: 174px;
     height: 108px;
-    scale: 0.88;
+    scale: 0.94;
     transition:
       transform 0.35s cubic-bezier(0.3, 1.2, 0.4, 1),
-      opacity 0.25s,
-      translate 0.28s cubic-bezier(0.3, 0.8, 0.3, 1),
-      scale 0.28s cubic-bezier(0.3, 0.8, 0.3, 1);
+      opacity 0.25s;
   }
   .pile:focus {
     outline: none;
-  }
-  .pile.home {
-    translate: -15px 6px;
-    scale: 0.94;
-    transition-duration: 0.35s, 0.25s, 0.6s, 0.6s;
-    transition-timing-function: cubic-bezier(0.3, 1.2, 0.4, 1), ease, cubic-bezier(0.35, 1.25, 0.45, 1), cubic-bezier(0.35, 1.25, 0.45, 1);
   }
   .out .pile {
     transform: translateX(13px) scale(0.94);
@@ -1017,74 +1028,6 @@
   .gliding .leaf {
     transition: none;
     will-change: transform, opacity;
-  }
-  .landing .back {
-    transition-delay: calc(0.45s + var(--i) * 0.05s);
-  }
-  .leaf.fly {
-    animation: land 0.95s both;
-  }
-  @keyframes land {
-    0%,
-    34% {
-      opacity: 0;
-      transform: translate(-25px, 14px) scale(0.5);
-      animation-timing-function: cubic-bezier(0.2, 1.5, 0.4, 1);
-    }
-    38% {
-      opacity: 1;
-    }
-    58% {
-      opacity: 1;
-      transform: translate(-25px, 14px);
-      animation-timing-function: cubic-bezier(0.3, 1.7, 0.5, 1);
-    }
-  }
-  .spot,
-  .snip {
-    position: absolute;
-    left: -25px;
-    top: 14px;
-    width: 174px;
-    height: 108px;
-    box-sizing: border-box;
-    border-radius: 11px;
-    pointer-events: none;
-  }
-  .spot {
-    border: 2px dashed var(--muted);
-    opacity: 0.75;
-    transition: opacity 0.22s;
-  }
-  .home .spot {
-    opacity: 0;
-  }
-  .snip {
-    z-index: 5;
-    border: 2.5px dashed var(--tangerine);
-    background: rgba(236, 94, 23, 0.14);
-    transform-origin: 0 0;
-    animation: draw 0.95s both;
-  }
-  @keyframes draw {
-    0% {
-      opacity: 1;
-      transform: scale(0.06);
-      animation-timing-function: cubic-bezier(0.3, 0.8, 0.3, 1);
-    }
-    30% {
-      opacity: 1;
-      transform: none;
-    }
-    40% {
-      opacity: 1;
-      transform: scale(0.97);
-    }
-    62%,
-    100% {
-      opacity: 0;
-      transform: none;
-    }
   }
   .pic {
     position: relative;

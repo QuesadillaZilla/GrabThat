@@ -14,14 +14,13 @@ export const MODES: { id: Mode; label: string; key: string; d: string }[] = [
 /** The mode a key chooses, if it's one of theirs. */
 export const modeFor = (key: string): Mode | null => MODES.find((m) => m.key === key.toUpperCase())?.id ?? null;
 
-/** What to do on the screen, for the bar's label. `size` and `delay` are as text, or null. */
-export function howTo(mode: Mode, size: string | null, delay: number | null): string {
-  const what = {
-    image: size ? `Click to capture ${size}` : "Drag to select",
+/** What to do on the screen, for the capture button's tag. `sized`: a box of an exact size follows the mouse, and shows it. */
+export function howTo(mode: Mode, sized: boolean): string {
+  return {
+    image: sized ? "Click to capture" : "Drag to select",
     window: "Click a window, or drag a region",
     screen: "Click anywhere",
     scroll: "Click a window, or drag over the part that scrolls",
     text: "Drag over the text",
   }[mode];
-  return delay && mode !== "scroll" && mode !== "text" ? `${what} · ${delay} s delay` : what;
 }

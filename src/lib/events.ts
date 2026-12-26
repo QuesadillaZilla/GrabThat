@@ -14,3 +14,7 @@ export function onEvent<T = unknown>(name: string, handler: (payload: T) => void
     un.then((f) => f(), () => {});
   };
 }
+
+/** Answers the app when it asks whether this page is still alive (alive.rs), in the windows only
+ *  their page can close. */
+export const answerPings = () => onEvent<number>("page:ping", (n) => void invoke("page_pong", { n }).catch((e) => console.error("no answer sent", e)));

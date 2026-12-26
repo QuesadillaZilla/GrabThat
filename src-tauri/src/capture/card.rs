@@ -40,6 +40,10 @@ pub struct Burst {
     open: bool,
     /// What the card shows now; bumped each time something comes up on it.
     shown: u64,
+    /// What its page was told to show, and where its window goes, until it closes.
+    showing: Option<(Show, (f64, f64))>,
+    /// The last `shown` its page has taken.
+    taken: u64,
 }
 
 impl Burst {
@@ -78,6 +82,7 @@ impl Burst {
     fn end(&mut self) {
         self.items.clear();
         self.open = false;
+        self.showing = None;
     }
 }
 
@@ -193,7 +198,8 @@ pub(super) fn work_area(app: &AppHandle, display: &Display) -> (f64, f64, f64, f
 /// taking focus from the app the user is working in. `last` is the capture, if there is one.
 pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone, last: Option<Last>) {
     bring_back(app); // Grab Text, or a capture that failed
-    let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
+    let (x, y, w, h) = work_area(app, display);
+    let at = (x + w - CARD_WINDOW.0, y + h - CARD_WINDOW.1);
     let state = app.state::<CaptureState>();
     let (joins, shown) = {
         let mut burst = state.burst.lock().unwrap();
@@ -208,11 +214,19 @@ pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone, 
         };
         burst.shown += 1;
         // Told before the next one can be: two captures may finish at the same moment.
-        let _ = card.emit("card:show", Show { done: done.clone(), joins, shown: burst.shown });
+        let show = Show { done: done.clone(), joins, shown: burst.shown };
+        let _ = app.emit_to(CARD_LABEL, "card:show", show.clone());
+        burst.showing = Some((show, at));
         (joins, burst.shown)
     };
-    let (x, y, w, h) = work_area(app, display);
-    let at = (x + w - CARD_WINDOW.0, y + h - CARD_WINDOW.1);
+    place(app, at, joins);
+    watch_card(app, shown, !matches!(done.kind, "failed" | "error"));
+}
+
+/// Puts the card's window on screen. `there`: it's up already, so it doesn't slide in.
+fn place(app: &AppHandle, at: (f64, f64), there: bool) {
+    // If it's just being replaced, `replace` places the new one.
+    let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
     #[cfg(target_os = "macos")]
     {
         let on = card.clone();
@@ -220,7 +234,7 @@ pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone, 
             if on.set_position(LogicalPosition::new(at.0, at.1)).is_ok()
                 && let Ok(ns) = on.ns_window()
             {
-                crate::macos::slide_in(ns, !joins);
+                crate::macos::slide_in(ns, !there);
                 crate::sck::leave_out(crate::macos::window_number(ns));
             }
             let _ = on.show();
@@ -236,7 +250,86 @@ pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone, 
         let _ = card.set_position(LogicalPosition::new(at.0, at.1));
         let _ = card.show();
     }
-    watch_card(app, shown, !matches!(done.kind, "failed" | "error"));
+}
+
+/// The card's page has what it was told to show.
+pub fn card_taken(app: &AppHandle, shown: u64) {
+    app.state::<CaptureState>().burst.lock().unwrap().taken = shown;
+}
+
+/// The card's page has loaded, so it shows nothing: what's up has to be sent again.
+pub fn card_loaded(app: &AppHandle) {
+    app.state::<CaptureState>().burst.lock().unwrap().taken = 0;
+}
+
+/// How the card's page has been doing, while it's up.
+#[derive(Default)]
+struct Health {
+    /// Times in a row it hasn't answered.
+    silent: u32,
+    /// Times it was told again what to show.
+    told: u32,
+}
+
+/// Makes sure the card's page is alive and shows what it should. False if the card was closed or
+/// replaced, and this watch is over.
+fn look_after(app: &AppHandle, shown: u64, health: &mut Health) -> bool {
+    let answers = crate::alive::answers(app, CARD_LABEL, Duration::from_secs(1));
+    let (taken, show) = {
+        let state = app.state::<CaptureState>();
+        let burst = state.burst.lock().unwrap();
+        if burst.shown != shown {
+            return true; // something newer has a watch of its own
+        }
+        let Some((show, _)) = &burst.showing else { return true }; // on its way out
+        (burst.taken == shown, show.clone())
+    };
+    if answers {
+        health.silent = 0;
+        if taken {
+            return true;
+        }
+        if health.told < 3 {
+            log::warn!("the card's page missed what to show: telling it again");
+            health.told += 1;
+            let _ = app.emit_to(CARD_LABEL, "card:show", show);
+            return true;
+        }
+    } else {
+        health.silent += 1;
+        if health.silent < 2 {
+            return true;
+        }
+    }
+    // One that never showed its capture still should. One that did has had its time.
+    log::warn!("the card's page has stopped {}: replacing it", if answers { "listening" } else { "answering" });
+    if taken || REPLACED.swap(shown, Ordering::Relaxed) == shown {
+        dismiss_card(app, shown);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    replace(app);
+    false
+}
+
+/// What the card last showed when it was replaced for it, which is done once.
+static REPLACED: AtomicU64 = AtomicU64::new(0);
+
+/// A new card, showing what the old one should have been: that may have come meanwhile.
+fn replace(app: &AppHandle) {
+    let ready = crate::windows::fresh_card(app);
+    let state = app.state::<CaptureState>();
+    let (show, at) = {
+        let burst = state.burst.lock().unwrap();
+        let Some(now) = burst.showing.clone() else { return };
+        now
+    };
+    if !ready {
+        log::error!("the new card isn't listening");
+    }
+    let (shown, pile) = (show.shown, !matches!(show.done.kind, "failed" | "error"));
+    let _ = app.emit_to(CARD_LABEL, "card:show", show);
+    place(app, at, false);
+    watch_card(app, shown, pile);
 }
 
 /// The newest watcher; older ones stop.
@@ -254,6 +347,7 @@ fn watch_card(app: &AppHandle, shown: u64, pile: bool) {
         let (mut was_over, mut was_busy, mut was_pile) = (None, None, None);
         // `show` above may still be waiting for the main thread.
         std::thread::sleep(Duration::from_millis(60));
+        let (mut health, mut look) = (Health::default(), Instant::now() + Duration::from_millis(400));
         while WATCHING.load(Ordering::Relaxed) == shown {
             let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
             if !card.is_visible().unwrap_or(false) {
@@ -279,6 +373,12 @@ fn watch_card(app: &AppHandle, shown: u64, pile: bool) {
             if was_busy != Some(busy) {
                 let _ = card.emit("card:busy", busy);
                 was_busy = Some(busy);
+            }
+            if Instant::now() >= look {
+                if !look_after(&app, shown, &mut health) {
+                    return;
+                }
+                look = Instant::now() + Duration::from_millis(if health.told > 0 || health.silent > 0 { 400 } else { 1000 });
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -322,19 +422,22 @@ pub fn dismiss_card(app: &AppHandle, shown: u64) {
     #[cfg(target_os = "macos")]
     {
         let app = app.clone();
-        let _ = card.ns_window().map(|ns| {
-            let ns = ns as usize;
-            let _ = card.run_on_main_thread(move || crate::macos::slide_out(ns as *mut _));
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(270));
-                let on = app.clone();
-                let _ = app.run_on_main_thread(move || {
-                    // Unless a new capture brought it back while it was leaving.
-                    if on.state::<CaptureState>().burst.lock().unwrap().shown == shown {
-                        let _ = card.hide();
-                        crate::sck::leave_out(0); // not before: it's still there as it fades
-                    }
-                });
+        let on = card.clone();
+        let _ = app.run_on_main_thread(move || {
+            // Asked for here: the window may just have been replaced.
+            if let Ok(ns) = on.ns_window() {
+                crate::macos::slide_out(ns);
+            }
+        });
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(270));
+            let on = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                // Unless a new capture brought it back while it was leaving.
+                if on.state::<CaptureState>().burst.lock().unwrap().shown == shown {
+                    let _ = card.hide();
+                    crate::sck::leave_out(0); // not before: it's still there as it fades
+                }
             });
         });
     }

@@ -1,7 +1,7 @@
 // @ts-nocheck: node runs this directly; the app's type checker has no node types.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dotAt, inBand, inBloom, nextDelay, polar, waits } from "../src/lib/menuPanel.ts";
+import { dotAt, inBand, inBloom, isNews, nextDelay, polar, waits } from "../src/lib/menuPanel.ts";
 
 test("the delay goes round, and an unknown one starts over", () => {
   assert.deepEqual([0, 3, 5, 10].map(nextDelay), [3, 5, 10, 0]);
@@ -25,4 +25,16 @@ test("a click finds the dot under it", () => {
   assert.deepEqual([-52, -26, 0, 26, 52].map((d) => on(d)), [0, 1, 2, 3, 4]);
   assert.equal(on(13), -1, "between two");
   assert.equal(on(0, 38), -1, "on the capture button");
+});
+
+test("only a capture taken since the last look, in the last 10 minutes, is news", () => {
+  const now = 1_800_000_000_000;
+  const shot = (id: number, minutes: number) => ({ id, taken: now - minutes * 60_000 });
+  assert.equal(isNews(shot(8, 2), 7, now), true);
+  assert.equal(isNews(shot(8, 10), 7, now), true);
+  assert.equal(isNews(shot(8, 10.1), 7, now), false, "too old");
+  assert.equal(isNews(shot(8, 2), 8, now), false, "seen already");
+  assert.equal(isNews(shot(6, 2), 7, now), false, "the newest was deleted");
+  assert.equal(isNews(shot(8, 2), null, now), false, "just started");
+  assert.equal(isNews(undefined, 7, now), false, "nothing there");
 });

@@ -30,3 +30,7 @@ export function dotAt(p: Polar): number {
   const i = Math.round(p.a / DOT_STEP) + 2;
   return inBand(p) && i >= 0 && i < 5 && Math.abs(p.a - (i - 2) * DOT_STEP) < 9 ? i : -1;
 }
+
+/** Whether the menu points out its newest capture: it's newer than the newest there was when the
+ *  menu was last open (`seen`, null before the first look), and at most 10 minutes old. */
+export const isNews = (c: { id: number; taken: number } | undefined, seen: number | null, now: number): boolean => !!c && seen !== null && c.id > seen && now - c.taken <= 600_000;
