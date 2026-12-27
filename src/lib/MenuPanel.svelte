@@ -14,12 +14,13 @@
   import { onEvent } from "./events";
   import { fades, refuse } from "./fades.svelte";
   import Glyph from "./Glyph.svelte";
-  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, isNews, nextDelay, polar, waits, type Kind } from "./menuPanel";
+  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, isNews, kindAt, nextDelay, polar, waits, type Kind } from "./menuPanel";
   import MoonButton from "./MoonButton.svelte";
   import NewGlow from "./NewGlow.svelte";
   import { MENU_POSES, poseStyle } from "./pile";
   import { keys } from "./platform";
   import PilePicture from "./PilePicture.svelte";
+  import { ARROW, arrowAt, popoverPath } from "./popover";
   import Slip from "./Slip.svelte";
   import { updates, watchUpdates } from "./updates.svelte";
   import Wordmark from "./Wordmark.svelte";
@@ -44,8 +45,9 @@
     library: "M3 3h7.5v7.5H3zM13.5 3H21v7.5h-7.5zM3 13.5h7.5V21H3zM13.5 13.5H21V21h-7.5z",
     power: "M12 3v8M7 6a8 8 0 1 0 10 0",
   };
-  /** The panel's width, as in panel.rs. */
+  /** The panel's size, as in panel.rs. */
   const W = 384;
+  const H = 202;
   /** A card in the pile, before the pile is drawn smaller (.pile). */
   const CARD_W = 174;
   const CARD_H = 108;
@@ -84,6 +86,9 @@
   let word = $state<"library" | "settings" | null>(null);
   let settingsWord = $state<HTMLElement>();
   let panel = $state<HTMLElement>();
+  /** Where the menu bar icon's middle is, along the panel's top edge: the arrow points there. */
+  let iconAt = $state(W / 2);
+  const outline = $derived(popoverPath(W, H, iconAt));
   /** Hidden between openings, so the last one never flashes before the next comes in. */
   let ready = $state(false);
   let petals = $state<HTMLElement>();
@@ -201,14 +206,14 @@
   /** The panel drops out of the menu bar icon, then its parts settle: the capture button dips, the
       orbit comes out from behind it as one ring with its dots and moons on it and knocks
       the pile into place. Everything can be clicked from the start. */
-  function enter(from: number) {
+  function enter() {
     if (!panel || !moving()) return;
     const spring = "cubic-bezier(0.3, 1.5, 0.5, 1)";
     const run = (what: string, frames: Keyframe[], duration: number, delay: number, easing: string) =>
       panel!.querySelectorAll(what).forEach((el) => el.animate(frames, { duration, delay, easing, fill: "backwards" }));
-    panel.style.transformOrigin = `${from}px 0`;
+    panel.style.transformOrigin = `${arrowAt(iconAt, W)}px ${-ARROW}px`; // the arrow's tip stays put
     panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 130, easing: "ease-out" });
-    panel.animate([{ transform: "translateY(-10px) scale(0.86, 0.72)" }, { transform: "none" }], { duration: 340, easing: "cubic-bezier(0.2, 1.25, 0.35, 1)" });
+    panel.animate([{ transform: "scale(0.86, 0.72)" }, { transform: "none" }], { duration: 340, easing: "cubic-bezier(0.2, 1.25, 0.35, 1)" });
     run(".shut", [{ transform: "none" }, { transform: "scale(0.92)", offset: 0.3, easing: spring }, { transform: "none" }], 460, 0, "ease-out");
     // One ring: the line, the dots and the moons share a start, a pace and a path from the middle.
     const ring = (what: string, from: string, extra: Keyframe = {}) => run(what, [{ ...extra, transform: from }, extra], 480, 130, "cubic-bezier(0.3, 1.45, 0.5, 1)");
@@ -240,14 +245,14 @@
     seen = Math.max(seen ?? 0, captures[0]?.id ?? 0);
   }
 
-  /** `from` is where the menu bar icon's middle is, along the panel's top edge. */
   async function opened(from: number) {
     rest();
+    iconAt = from;
     const settings = loadSettings();
     look();
     ready = true;
     await tick();
-    enter(from);
+    enter();
     // The panel itself, so nothing looks chosen until a key is used.
     panel?.focus();
     if (!introduced) introduce();
@@ -348,8 +353,8 @@
     turned = 0;
     turnedAt = now;
   }
-  function step(by: number): number {
-    const i = (KINDS.indexOf(chosen) + by + KINDS.length) % KINDS.length;
+  function step(by: number, around = true): number {
+    const i = kindAt(KINDS.indexOf(chosen) + by, KINDS.length, around);
     choose(KINDS[i].id);
     return i;
   }
@@ -461,7 +466,7 @@
     if (by) {
       e.preventDefault();
       over = null;
-      petals?.querySelectorAll("button")[step(by)].focus();
+      petals?.querySelectorAll("button")[step(by, false)].focus();
       keyed = true;
     } else if (e.key === "Enter" && t !== shutter) {
       e.preventDefault();
@@ -479,6 +484,21 @@
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: a click beside the panel, on its shadow, closes it; so does Esc -->
 <div class="room" onpointerdown={(e) => e.target === e.currentTarget && invoke("panel_close", { back: true })}>
   <div class={["panel", { ready }]} role="dialog" aria-label="GrabThat" tabindex="-1" bind:this={panel}>
+    <!-- A macOS popover's outline, shadow, edge and the light just inside it. -->
+    <svg class="skin" width={W} height={H} aria-hidden="true">
+      <defs>
+        <clipPath id="inside"><path d={outline} /></clipPath>
+        <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2={H}>
+          <stop class="top" offset="0" /><stop class="side" offset="0.14" /><stop class="side" offset="0.9" /><stop class="low" offset="1" />
+        </linearGradient>
+      </defs>
+      <path class="edge" d={outline} />
+      <path class="body" d={outline} />
+      <g clip-path="url(#inside)">
+        <path class="rim" stroke-width="2" d={outline} />
+        <path class="rim" stroke-width="1" d={outline} />
+      </g>
+    </svg>
     <div class={["head", { telling }]}>
       <div class="logo">
         <span class="glyph"><Glyph size={21} /></span>
@@ -617,7 +637,7 @@
     position: fixed;
     inset: 0;
     box-sizing: border-box;
-    padding: 6px 48px 66px;
+    padding: 12px 48px 66px;
   }
   .panel {
     --panel: light-dark(#fbfbfd, #2a2a2d);
@@ -633,14 +653,11 @@
     --rim: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.3));
     box-sizing: border-box;
     position: relative;
-    height: 216px;
-    padding: 19px 20px 20px; /* the icons at the top have 1 of their own */
+    isolation: isolate; /* keeps .skin behind the rest, and in the panel */
+    height: 202px;
+    padding: 11px 20px 20px; /* 15 above what is drawn in the top row, as below it */
     border-radius: 20px;
     opacity: 0;
-    background: var(--panel);
-    box-shadow:
-      0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.22)),
-      0 18px 44px light-dark(rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.45));
     color: var(--text);
     font: 13px/18px -apple-system, BlinkMacSystemFont, sans-serif;
     display: flex;
@@ -648,6 +665,36 @@
     cursor: default;
     user-select: none;
     -webkit-user-select: none;
+  }
+  .skin {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: -1;
+    overflow: visible;
+    filter: drop-shadow(0 4px 8px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.3)));
+  }
+  .skin .body {
+    fill: var(--panel);
+  }
+  .skin .edge {
+    stroke: light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.8));
+    stroke-width: 1;
+    fill: none;
+  }
+  .skin .rim {
+    stroke: url(#light);
+    fill: none;
+  }
+  /* The light is strongest along the top. */
+  .skin .top {
+    stop-color: light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.18));
+  }
+  .skin .side {
+    stop-color: light-dark(rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0.114));
+  }
+  .skin .low {
+    stop-color: light-dark(rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0.1));
   }
   .panel.ready {
     opacity: 1;
@@ -854,6 +901,7 @@
   .duo {
     position: relative;
     flex: none;
+    margin-top: -6px; /* its top is empty until the dots open */
     height: 153px;
   }
   .dial {

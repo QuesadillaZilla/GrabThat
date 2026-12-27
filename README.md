@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.3.1). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.3.2). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.3
 
@@ -48,10 +48,13 @@ It lives in your menu bar, works offline, and needs no account.
 - **Updates you'll notice.** When a new version is out, the gear in the menu turns soft orange. Click it to see what's new.
 - **Smoother all over** (0.3.1). The menu opens in one motion, a new capture glows for a moment, and the capture toolbar names a button only when you point at it.
 - **Esc cancels a countdown** (0.3.1), even while you're using another app.
+- **A steadier card** (0.3.2). It looks and works the same, but macOS now draws it directly, so there's no web page behind it to freeze.
+- **A menu that belongs to its icon** (0.3.2). It comes out of the menu bar with an arrow, like the Mac's own, and is a little shorter.
+- **Arrow keys that go the way they point** (0.3.2). Up climbs a pile of captures to older ones, and down comes back.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
-  <img src="docs/images/update-light.png" alt="The menu bar panel with an update out: the gear has become a soft orange button that says Update to, and the new version's number" width="70%">
+  <img src="docs/images/update-light.png" alt="The menu bar panel with an update out: the gear has become a soft orange button that says Update" width="70%">
 </picture>
 
 ## Features
@@ -221,7 +224,7 @@ After you drag, your selection stays put: pull its edges or corners to resize it
 
 ## Install
 
-GrabThat needs macOS 14.5 or later, on a Mac with Apple silicon or an Intel processor.
+GrabThat needs a Mac with Apple silicon (M1 or later) and macOS 14.5 or later. On an Intel Mac, [0.3.1](../../releases/tag/v0.3.1) is the last version that runs.
 
 1. Download the `.dmg` file from the [latest release](../../releases/latest).
 2. Open it and drag **GrabThat** into **Applications**.
@@ -273,7 +276,7 @@ GrabThat is a [Tauri 2](https://tauri.app) app: a Rust core for capturing, stora
 | Where | What |
 |---|---|
 | [`src/`](src) | The interface: editor, library, settings and capture overlay |
-| [`src-tauri/`](src-tauri) | The Rust core |
+| [`src-tauri/`](src-tauri) | The Rust core, and the corner card |
 | [`tests/`](tests) | Interface tests (the Rust tests sit beside the code) |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | How to run, check and find your way around the code |
 

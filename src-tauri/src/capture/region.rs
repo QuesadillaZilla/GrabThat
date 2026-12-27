@@ -480,8 +480,12 @@ fn grab_text(app: &AppHandle, img: RgbaImage, started: Instant, display: Display
 
 /// The region behind the last Grab Text, small, for the card to scan.
 pub fn grabbed_picture(app: &AppHandle) -> Result<Vec<u8>, String> {
-    let img = app.state::<CaptureState>().grabbed.lock().unwrap().clone().ok_or("nothing grabbed")?;
-    pile_picture(&img)
+    pile_picture(&*grabbed(app)?)
+}
+
+/// The region behind the last Grab Text.
+pub fn grabbed(app: &AppHandle) -> Result<Arc<RgbaImage>, String> {
+    app.state::<CaptureState>().grabbed.lock().unwrap().clone().ok_or_else(|| "nothing grabbed".into())
 }
 
 /// The card's "Copy image instead" after Grab Text.

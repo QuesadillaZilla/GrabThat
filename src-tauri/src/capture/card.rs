@@ -154,15 +154,54 @@ fn report(app: &AppHandle, kind: &'static str, e: String) {
 }
 
 /// `GRABTHAT_FAKE_CAPTURES=3` puts that many made-up captures on the card, one and a half
-/// seconds apart, without looking at the screen or touching the clipboard. Dev builds only.
+/// seconds apart (or `GRABTHAT_FAKE_GAP` ms), without looking at the screen or touching the
+/// clipboard. `GRABTHAT_FAKE_KIND` is for the card's other faces. Dev builds only.
 #[cfg(debug_assertions)]
 pub fn fake_captures(app: &AppHandle) {
     let Some(n) = std::env::var("GRABTHAT_FAKE_CAPTURES").ok().and_then(|n| n.parse::<u8>().ok()) else { return };
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(3));
+        let gap = std::env::var("GRABTHAT_FAKE_GAP").ok().and_then(|g| g.parse().ok()).unwrap_or(1500);
         for i in 0..n {
             let Ok((d, _)) = display_under_cursor() else { return };
+            let note = |kind, text: Option<&str>, problem: Option<&str>| CaptureDone {
+                width: 600,
+                height: 372,
+                app: "Safari".into(),
+                total_ms: 0,
+                kind,
+                text: text.map(String::from),
+                lines: 6,
+                marks: (0..5).map(|i| [0.06, 0.08 + 0.18 * i as f64, 0.5 + 0.08 * (i % 3) as f64, 0.09]).collect(),
+                id: 0,
+                scale: 2.0,
+                problem: problem.map(String::from),
+            };
+            let note = match std::env::var("GRABTHAT_FAKE_KIND").as_deref() {
+                Ok("text") => Some(note("text", Some("Agree the scope\nDraft the release notes for everyone\nRecord a short demo\nTest on a clean Mac"), None)),
+                Ok("none") => Some(note("text", Some(""), None)),
+                Ok("failed") => Some(note("failed", None, Some("The window closed before it could be captured"))),
+                Ok("error") => Some(note("error", None, Some("The capture is in your Library, but the editor didn't open: the window couldn't be made in time"))),
+                _ => None,
+            };
+            if let Some(note) = note {
+                // Grabbed text has its picture, and a failure something to try again.
+                *app.state::<CaptureState>().grabbed.lock().unwrap() = Some(Arc::new(RgbaImage::from_fn(600, 372, |x, y| {
+                    let ink = (0..5).any(|i| y / 4 % 2 == 0 && y > 30 + 67 * i && y < 63 + 67 * i) && x > 36 && x < 380 && x / 7 % 3 != 0;
+                    image::Rgba(if ink { [40, 40, 44, 255] } else { [250, 250, 252, 255] })
+                })));
+                if note.kind == "failed" {
+                    let what: Attempt = Arc::new(|app| {
+                        report_error(app, "Tried again".into());
+                        Ok(())
+                    });
+                    report_failed(&app, note.problem.unwrap_or_default(), what);
+                    return;
+                }
+                show_card(&app, &d, &note, None);
+                return;
+            }
             let (w, h) = [(1440, 900), (390, 844), (1200, 5400), (1400, 64)][i as usize % 4];
             let image = Arc::new(RgbaImage::from_fn(w, h, |_, y| {
                 if y / 24 % 3 == 0 { image::Rgba([255, 255, 255, 255]) } else { image::Rgba([40 + i * 60, 110, 200 - i * 50, 255]) }
@@ -175,7 +214,7 @@ pub fn fake_captures(app: &AppHandle) {
             let done =
                 CaptureDone { width: w, height: h, app: "Test".into(), total_ms: 0, kind: "region", text: None, lines: 0, marks: vec![], id, scale: 2.0, problem: None };
             show_card(&app, &d, &done, Some(last));
-            std::thread::sleep(Duration::from_millis(1500));
+            std::thread::sleep(Duration::from_millis(gap));
         }
     });
 }
@@ -215,6 +254,10 @@ pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone, 
         burst.shown += 1;
         // Told before the next one can be: two captures may finish at the same moment.
         let show = Show { done: done.clone(), joins, shown: burst.shown };
+        #[cfg(target_os = "macos")]
+        if crate::rust_card::on() {
+            return crate::rust_card::show(app, show.done, joins, show.shown, at);
+        }
         let _ = app.emit_to(CARD_LABEL, "card:show", show.clone());
         burst.showing = Some((show, at));
         (joins, burst.shown)
@@ -354,8 +397,8 @@ fn watch_card(app: &AppHandle, shown: u64, pile: bool) {
                 return;
             }
             let at = pointer_in(&app, &card);
-            let over = at.is_some_and(|p| inside(CARD_AT, p) || (pile && inside(PILE_AT, p)));
-            let on_pile = at.is_some_and(|p| pile && inside(PILE, p));
+            let over = at.is_some_and(|p| over_card(p, pile));
+            let on_pile = at.is_some_and(|p| pile && over_pile(p));
             if was_pile != Some(on_pile) {
                 let _ = card.emit("card:pile", on_pile);
                 was_pile = Some(on_pile);
@@ -391,6 +434,16 @@ fn pointer_in(app: &AppHandle, w: &tauri::WebviewWindow) -> Option<(f64, f64)> {
     Some(((c.x - p.x as f64) / s, (c.y - p.y as f64) / s))
 }
 
+/// Whether a point in the card's window is on the card, or on the `pile` standing out of it.
+pub fn over_card(p: (f64, f64), pile: bool) -> bool {
+    inside(CARD_AT, p) || (pile && inside(PILE_AT, p))
+}
+
+/// Whether it's on the pile, down to the front picture's tilted corner.
+pub fn over_pile(p: (f64, f64)) -> bool {
+    inside(PILE, p)
+}
+
 fn inside((x, y, w, h): (f64, f64, f64, f64), (px, py): (f64, f64)) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
 }
@@ -418,6 +471,10 @@ pub fn dismiss_card(app: &AppHandle, shown: u64) {
         burst.end();
     }
     card_keys(app, false);
+    #[cfg(target_os = "macos")]
+    if crate::rust_card::on() {
+        return crate::rust_card::dismiss(app, shown);
+    }
     let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
     #[cfg(target_os = "macos")]
     {
@@ -458,6 +515,10 @@ pub fn dealt_with(app: &AppHandle, id: u64) {
 /// been hidden since, so it leaves the card.
 pub fn edited(app: &AppHandle, id: u64) {
     if app.state::<CaptureState>().burst.lock().unwrap().edited(id) {
+        #[cfg(target_os = "macos")]
+        if crate::rust_card::on() {
+            return crate::rust_card::edited(app, id);
+        }
         let _ = app.emit_to(CARD_LABEL, "card:edited", id);
     }
 }
@@ -500,6 +561,11 @@ pub fn card_keys(app: &AppHandle, on: bool) {
 /// Passes on an arrow key pressed while the card has them.
 pub fn card_key(app: &AppHandle, pressed: &Shortcut) -> bool {
     let Some((_, name)) = ARROWS.iter().find(|(code, _)| *pressed == Shortcut::new(None, *code)) else { return false };
+    #[cfg(target_os = "macos")]
+    if crate::rust_card::on() {
+        crate::rust_card::key(app, name);
+        return true;
+    }
     let _ = app.emit_to(CARD_LABEL, "card:key", name);
     true
 }
@@ -515,11 +581,15 @@ pub fn last_thumbnail(app: &AppHandle) -> Result<Vec<u8>, String> {
 /// A capture for a pile's card, at twice the size it's drawn (pile.ts): of a very tall or very
 /// wide one only the start, which is all that shows, so it's still sharp.
 pub fn pile_picture(img: &RgbaImage) -> Result<Vec<u8>, String> {
+    encode_png_fast(&pile_small(img))
+}
+
+/// The same, not yet a PNG.
+pub fn pile_small(img: &RgbaImage) -> RgbaImage {
     let (w, h) = start_of(img.width(), img.height());
     let start = image::imageops::crop_imm(img, 0, 0, w, h);
     let (tw, th) = fit(w, h, 440, 440);
-    let small = if (tw, th) == (w, h) { start.to_image() } else { image::imageops::thumbnail(&*start, tw, th) };
-    encode_png_fast(&small)
+    if (tw, th) == (w, h) { start.to_image() } else { image::imageops::thumbnail(&*start, tw, th) }
 }
 
 /// How much of a capture a card can show. Its page puts a tall one's top at 55% of the card's

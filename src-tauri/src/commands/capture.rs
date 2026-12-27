@@ -191,6 +191,16 @@ pub fn card_dismiss(app: AppHandle, shown: u64) {
     capture::dismiss_card(&app, shown);
 }
 
+/// Whether panels are solid instead of see-through (Settings), for the Rust card. The choice is
+/// kept by the pages, which each say so as they load.
+#[tauri::command]
+pub fn panels_solid(on: bool) {
+    #[cfg(target_os = "macos")]
+    crate::rust_card::solid(on);
+    #[cfg(not(target_os = "macos"))]
+    let _ = on;
+}
+
 /// Try Again on a failed capture.
 #[tauri::command]
 pub fn card_try_again(app: AppHandle, shown: u64) {

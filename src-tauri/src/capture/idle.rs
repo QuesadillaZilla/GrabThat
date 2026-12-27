@@ -26,7 +26,7 @@ pub fn rest_later(app: &AppHandle) {
                 return;
             }
             // The card may still want what's on it.
-            let card = app.get_webview_window(CARD_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false));
+            let card = card_up(&app);
             if !card && !capturing(&app) {
                 break;
             }
@@ -38,6 +38,14 @@ pub fn rest_later(app: &AppHandle) {
         }
         crate::windows::fresh_overlay(&app);
     });
+}
+
+fn card_up(app: &AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    if crate::rust_card::on() {
+        return crate::rust_card::up();
+    }
+    app.get_webview_window(CARD_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
 impl CaptureState {

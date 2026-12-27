@@ -1,7 +1,7 @@
 // @ts-nocheck: node runs this directly; the app's type checker has no node types.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dotAt, inBand, inBloom, isNews, nextDelay, polar, waits } from "../src/lib/menuPanel.ts";
+import { dotAt, inBand, inBloom, isNews, kindAt, nextDelay, polar, waits } from "../src/lib/menuPanel.ts";
 
 test("the delay goes round, and an unknown one starts over", () => {
   assert.deepEqual([0, 3, 5, 10].map(nextDelay), [3, 5, 10, 0]);
@@ -37,4 +37,12 @@ test("only a capture taken since the last look, in the last 10 minutes, is news"
   assert.equal(isNews(shot(6, 2), 7, now), false, "the newest was deleted");
   assert.equal(isNews(shot(8, 2), null, now), false, "just started");
   assert.equal(isNews(undefined, 7, now), false, "nothing there");
+});
+
+test("the arrow keys stop at the top and bottom dots; scrolling goes around", () => {
+  assert.equal(kindAt(-1, 5, false), 0, "Up on the top dot stays there");
+  assert.equal(kindAt(5, 5, false), 4, "Down on the bottom dot stays there");
+  assert.equal(kindAt(2, 5, false), 2);
+  assert.equal(kindAt(-1, 5, true), 4);
+  assert.equal(kindAt(5, 5, true), 0);
 });

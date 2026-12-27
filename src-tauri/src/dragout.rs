@@ -210,6 +210,19 @@ pub fn begin(app: &AppHandle, window: WebviewWindow, files: Vec<String>) -> Resu
     rx.recv().map_err(err)?
 }
 
+/// The same from the Rust card (rust_card/). Main thread; `ended` is told whether another place
+/// took them.
+#[cfg(target_os = "macos")]
+pub fn begin_from_card<W: raw_window_handle::HasWindowHandle>(card: &W, files: Vec<String>, ended: impl Fn(bool) + Send + 'static) -> Result<bool, String> {
+    if !crate::macos::left_button_down() {
+        return Ok(false);
+    }
+    let paths = checked(files)?;
+    let preview = preview(&paths[0], paths.len())?;
+    let done = move |result, _| ended(matches!(result, drag::DragResult::Dropped));
+    drag::start_drag(card, drag::DragItem::Files(paths), drag::Image::Raw(preview), done, drag::Options::default()).map(|_| true).map_err(err)
+}
+
 /// Whether a point on screen (points, from the top left) is over the window.
 fn over(window: &WebviewWindow, x: f64, y: f64) -> bool {
     let (Ok(scale), Ok(pos), Ok(size)) = (window.scale_factor(), window.outer_position(), window.outer_size()) else { return false };

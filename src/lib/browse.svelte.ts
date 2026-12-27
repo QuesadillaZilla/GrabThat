@@ -134,7 +134,8 @@ export class Browse {
   }
 
   key(e: KeyboardEvent): boolean {
-    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, End: Infinity, Home: -Infinity }[e.key];
+    // The older cards lie up and to the right, behind the front one.
+    const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, End: Infinity, Home: -Infinity }[e.key];
     if (!by || e.metaKey || e.ctrlKey || e.altKey) return false;
     e.preventDefault();
     this.nudge(by);

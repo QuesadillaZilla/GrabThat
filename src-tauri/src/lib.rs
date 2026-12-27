@@ -28,6 +28,8 @@ mod menu;
 mod ocr;
 mod pasted;
 #[cfg(target_os = "macos")]
+mod rust_card;
+#[cfg(target_os = "macos")]
 mod sck;
 #[cfg(target_os = "macos")]
 mod scroll;
@@ -186,6 +188,7 @@ pub fn run() {
             commands::capture::card_taken,
             commands::capture::page_pong,
             commands::capture::card_try_again,
+            commands::capture::panels_solid,
             commands::library::library_start,
             commands::panel::panel_seen,
             commands::capture::card_action,

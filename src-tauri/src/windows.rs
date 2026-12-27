@@ -128,7 +128,16 @@ pub fn show_settings_on(app: &AppHandle, page: &str) -> Result<(), String> {
 pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
     make_overlay(app.handle())?;
 
-    make_card(app.handle())?;
+    #[cfg(target_os = "macos")]
+    let page = !crate::rust_card::on();
+    #[cfg(not(target_os = "macos"))]
+    let page = true;
+    if page {
+        make_card(app.handle())?;
+    } else {
+        #[cfg(target_os = "macos")]
+        crate::rust_card::make(app.handle());
+    }
 
     // The panel under the menu bar icon.
     floating_panel(app.handle(), panel::LABEL, panel::SIZE, |b| b.accept_first_mouse(true))?;

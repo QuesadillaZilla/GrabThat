@@ -11,7 +11,7 @@ const texts = (dir) =>
 const found = new Map();
 
 const args = ["metadata", "--locked", "--format-version", "1", "--manifest-path", "src-tauri/Cargo.toml"];
-for (const t of ["aarch64-apple-darwin", "x86_64-apple-darwin"]) args.push("--filter-platform", t);
+args.push("--filter-platform", "aarch64-apple-darwin");
 const meta = JSON.parse(execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 1 << 28 }));
 const used = new Set(meta.resolve.nodes.map((n) => n.id));
 for (const p of meta.packages)

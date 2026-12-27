@@ -3,6 +3,7 @@
 // kept in localStorage and sent to every open window when it changes. Capture tools (countdown,
 // frame, scrolling bar, pins) float over other apps and always stay dark; the after-capture card
 // and the capture overlay's mode bar and hints follow the choice.
+import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -20,6 +21,7 @@ export function savedGlass(): boolean {
 function applyGlass(on: boolean) {
   if (on) delete document.documentElement.dataset.solid;
   else document.documentElement.dataset.solid = "";
+  invoke("panels_solid", { on: !on }).catch(() => {}); // the corner card, if it isn't a page
 }
 
 /** Saves the transparency choice and applies it in every window. */

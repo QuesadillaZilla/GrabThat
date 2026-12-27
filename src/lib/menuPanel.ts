@@ -34,3 +34,7 @@ export function dotAt(p: Polar): number {
 /** Whether the menu points out its newest capture: it's newer than the newest there was when the
  *  menu was last open (`seen`, null before the first look), and at most 10 minutes old. */
 export const isNews = (c: { id: number; taken: number } | undefined, seen: number | null, now: number): boolean => !!c && seen !== null && c.id > seen && now - c.taken <= 600_000;
+
+/** Which of `n` kinds a step lands on. Scrolling goes `around` from one end to the other; the arrow
+ *  keys stop there, or Up on the top dot would jump down to the bottom one. */
+export const kindAt = (i: number, n: number, around: boolean) => (around ? (i + n) % n : Math.max(0, Math.min(n - 1, i)));

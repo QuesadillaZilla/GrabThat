@@ -15,11 +15,15 @@ pub const LABEL: &str = "menu";
 /// The window is bigger than the panel drawn in it, which leaves room for the panel's shadow.
 /// The page has the same numbers.
 const PANEL_W: f64 = 384.0;
-const PANEL_H: f64 = 216.0;
+const PANEL_H: f64 = 202.0;
 const SIDE: f64 = 48.0;
-const TOP: f64 = 6.0;
+const TOP: f64 = 12.0;
 const BOTTOM: f64 = 66.0;
 pub const SIZE: (f64, f64) = (PANEL_W + 2.0 * SIDE, TOP + PANEL_H + BOTTOM);
+/// Where macOS puts a popover's body under a menu bar icon: 13 below the icon's button, which is 22
+/// tall in the middle of the menu bar. The arrow's tip then reaches a little into a tall menu bar.
+const BUTTON: f64 = 22.0;
+const BELOW: f64 = 13.0;
 /// The least room between the panel and the screen's sides.
 const EDGE: f64 = 8.0;
 
@@ -94,7 +98,7 @@ fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
     }
     ghost(app, false);
     w.set_position(LogicalPosition::new(x, y)).map_err(crate::util::err)?;
-    let _ = w.emit_to(LABEL, "menu:open", at.x + size.width / 2.0 - x - SIDE); // grows from the icon
+    let _ = w.emit_to(LABEL, "menu:open", at.x + size.width / 2.0 - x - SIDE); // the arrow points at the icon
     w.show().map_err(crate::util::err)?;
     let _ = w.set_focus();
     #[cfg(target_os = "macos")]
@@ -119,7 +123,7 @@ fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
 fn place(icon: (f64, f64, f64, f64), screen: (f64, f64)) -> (f64, f64) {
     let x = icon.0 + icon.2 / 2.0 - PANEL_W / 2.0;
     let last = screen.0 + screen.1 - PANEL_W - EDGE;
-    (x.min(last).max(screen.0 + EDGE) - SIDE, icon.1 + icon.3)
+    (x.min(last).max(screen.0 + EDGE) - SIDE, icon.1 + ((icon.3 + BUTTON) / 2.0 + BELOW).ceil() - TOP)
 }
 
 /// Whether a point in the window is on the panel drawn in it, not on the room for its shadow.
@@ -284,7 +288,9 @@ mod tests {
     #[test]
     fn the_panel_sits_under_the_icon_and_stays_on_its_screen() {
         // Centered under an icon in the middle.
-        assert_eq!(place((700.0, 0.0, 30.0, 24.0), (0.0, 1440.0)), (715.0 - PANEL_W / 2.0 - SIDE, 24.0));
+        assert_eq!(place((700.0, 0.0, 30.0, 24.0), (0.0, 1440.0)), (715.0 - PANEL_W / 2.0 - SIDE, 36.0 - TOP));
+        // A notched Mac's taller menu bar.
+        assert_eq!(place((700.0, 0.0, 30.0, 33.0), (0.0, 1440.0)).1, 41.0 - TOP);
         // An icon near the right edge.
         assert_eq!(place((1400.0, 0.0, 30.0, 24.0), (0.0, 1440.0)).0, 1440.0 - PANEL_W - EDGE - SIDE);
         // The left edge of a second screen, to the left of the main one.
