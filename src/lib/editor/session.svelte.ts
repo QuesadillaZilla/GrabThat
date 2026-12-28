@@ -2,15 +2,23 @@
 // here, so each one is an undo step (or, for a slider drag, one step for the whole drag) and
 // bumps `rev`, which says "the document changed" without comparing it.
 
-import { emptyDoc, Histories, History, inkOn, insertAnn, moveAnn, reorderAnns, newId, raiseBlur, upgradeDoc, type Ann, type Doc } from "./doc";
-import { POINT_FIELDS, SIDES, type EffectPreset } from "./effects";
-import { calloutTextHeight } from "./render";
+import { neverClear, solid } from "./color";
+import type { Adjust } from "./adjust";
+import { reshade, type OwnShadow, type Shadow } from "./shadow";
+import { DIM, emptyDoc, Histories, History, inkOn, insertAnn, moveAnn, reorderAnns, newId, raiseBlur, shareDim, upgradeDoc, type Ann, type Doc } from "./doc";
+import { KEPT, POINT_FIELDS, SIDES, type EffectPreset } from "./effects";
+import { alignMoves, around, spaceMoves, type AlignTo } from "./lineup";
+import { calloutTextHeight, lineBox, textSize } from "./render";
+import { copies, kindOf, mates, sharedKey, tidyGroups, unitsOf } from "./several";
+import { canFollow, fromRows, ROOM } from "./region";
+import type { FollowTool } from "./state.svelte";
 import type { StyledTool } from "./styles";
 import { LEN, toolOf } from "./tools";
+import { hasAngle, sameTurn, setAngle, turnBy, turnDoc, turnRect, type TurnOp } from "./turn";
 import type { Ed } from "./ed.svelte";
 
 /** Fields that move or resize an annotation. */
-const PLACE = ["x", "y", "w", "h", "x1", "y1", "x2", "y2", "points", "tails", "size", "sr"];
+const PLACE = ["x", "y", "w", "h", "x1", "y1", "x2", "y2", "points", "tails", "size", "sr", "rotation"];
 
 export function patchAnn(d: Doc, id: string, patch: Record<string, unknown>) {
   const a = d.anns.find((x) => x.id === id);
@@ -18,6 +26,7 @@ export function patchAnn(d: Doc, id: string, patch: Record<string, unknown>) {
   Object.assign(a, patch);
   // Moved or resized: no longer something the crop cut off.
   if (d.cropped.includes(id) && PLACE.some((k) => k in patch)) d.cropped = d.cropped.filter((c) => c !== id);
+  if (a.type === "spotlight" && DIM.some((k) => k in patch)) shareDim(d.anns, a);
   if (a.type === "blur" && ("x" in patch || "w" in patch)) raiseBlur(d.anns, id);
   if (a.type === "callout") {
     // Keep the body tall enough for its text.
@@ -76,6 +85,7 @@ export class Session {
   commit(mutate: (d: Doc) => void, then: "follow" | "fit" = "follow") {
     const follow = then === "follow" ? this.ed.view.followPage() : null;
     this.#history.push(this.snap());
+    this.ed.st.sinceToast++;
     mutate(this.doc);
     this.rev++;
     this.histTick++;
@@ -85,23 +95,35 @@ export class Session {
 
   undo() {
     const prev = this.#history.undo(this.snap());
-    if (prev) this.#restore(prev);
+    if (!prev) return;
+    this.ed.st.sinceToast--;
+    this.#restore(prev);
   }
   redo() {
     const next = this.#history.redo(this.snap());
-    if (next) this.#restore(next);
+    if (!next) return;
+    this.ed.st.sinceToast++;
+    this.#restore(next);
   }
   #restore(s: string) {
     const { st, view } = this.ed;
-    const frame = (d: Doc) => JSON.stringify([d.crop, d.canvas.padding, d.cuts.length]);
+    const turned = $state.snapshot(this.doc.turn);
+    const frame = (d: Doc) => JSON.stringify([d.turn, d.crop, d.canvas.padding, d.cuts.length]);
     const before = frame(this.doc);
+    const zoom = st.zoom;
     const follow = view.followPage();
     this.replace(upgradeDoc(JSON.parse(s)));
+    if (!sameTurn(turned, this.doc.turn)) {
+      this.#dropMarks();
+      st.cropStart = $state.snapshot(this.doc.crop);
+    }
     if (st.selectedIds.some((id) => !this.doc.anns.some((a) => a.id === id))) st.selectedIds = st.selectedIds.filter((id) => this.doc.anns.some((a) => a.id === id));
     this.histTick++;
     // The crop, padding or cuts changed: frame the picture again (which redraws it too).
     if (frame(this.doc) !== before) view.fit();
     else follow();
+    const op = (["left", "right", "side", "down"] as const).find((o) => sameTurn(turnBy(turned, o), this.doc.turn));
+    if (op) view.swing(op, zoom);
   }
 
   // ---- Live edits ----------------------------------------------------------------------------
@@ -128,9 +150,21 @@ export class Session {
     // Only a real change is an undo step.
     if (was && was !== this.snap()) {
       this.#history.push(was);
+      this.ed.st.sinceToast++;
       this.histTick++;
       follow?.();
     }
+  };
+  /** Takes back everything since the live edit began. */
+  cancelLive = () => {
+    const was = this.#liveSnap;
+    const follow = this.#liveFollow;
+    if (!was) return;
+    if (was !== this.snap()) {
+      this.replace(upgradeDoc(JSON.parse(was)));
+      follow?.();
+    }
+    this.endLive();
   };
   /** A change in the middle of a live edit: no undo step of its own, and no redraw. */
   live(mutate: (d: Doc) => void) {
@@ -148,7 +182,11 @@ export class Session {
   /** Adds an annotation, selected unless `select` is false. */
   addAnn(a: Ann, select = true) {
     // Selected first, so the one redraw after the change shows its handles.
-    if (select) this.ed.st.selectedId = a.id;
+    if (select) {
+      this.ed.st.selectedId = a.id;
+      // Its properties, even if the Image settings were showing.
+      this.ed.st.panelTab = "tool";
+    }
     this.commit((d) => insertAnn(d.anns, a));
   }
 
@@ -170,20 +208,94 @@ export class Session {
     const { st } = this.ed;
     if (!st.selected) return;
     const off = 16 * st.px;
-    const copies = JSON.parse(JSON.stringify($state.snapshot(st.picked))) as Ann[];
-    for (const copy of copies) Object.assign(copy, moveAnn(copy, off, off), { id: newId() });
-    st.selectedIds = copies.map((c) => c.id);
-    this.commit((d) => d.anns.push(...copies));
+    const more = copies($state.snapshot(st.picked) as Ann[]);
+    for (const a of more) Object.assign(a, moveAnn(a, off, off));
+    st.selectedIds = more.map((a) => a.id);
+    this.commit((d) => d.anns.push(...more));
   }
 
   /** Moves annotations together, as one undo step. */
   move(ids: string[], dx: number, dy: number) {
+    this.#moveEach(ids.map((id) => ({ id, dx, dy })));
+  }
+
+  /** What's locked stays where it is. */
+  #moveEach(all: { id: string; dx: number; dy: number }[]) {
+    const moves = all.filter((m) => !this.doc.anns.find((a) => a.id === m.id)?.locked);
+    if (!moves.length) return;
     this.commit((d) => {
-      for (const id of ids) {
+      for (const { id, dx, dy } of moves) {
         const a = d.anns.find((x) => x.id === id);
         if (a) patchAnn(d, id, moveAnn(a, dx, dy));
       }
     });
+  }
+
+  /** Lines the selection up along an edge or its middle, or spaces it evenly across or down. A
+   *  group goes as one, unless it's all that's selected: then it's what's in it. */
+  lineUp(to: AlignTo | "across" | "down") {
+    const { picked, px, grouped } = this.ed.st;
+    const units = grouped ? picked.map((a) => [a]) : unitsOf(picked);
+    const boxes = units.map((u) => around(u.map((a) => lineBox(a, px))));
+    const by = to === "across" ? spaceMoves(boxes, "x") : to === "down" ? spaceMoves(boxes, "y") : alignMoves(boxes, to);
+    const moves = units.flatMap((u, i) => u.map((a) => ({ id: a.id, ...by[i] }))).filter((m) => Math.hypot(m.dx, m.dy) > 0.001);
+    if (moves.length) this.#moveEach(moves); // already lined up: nothing to undo
+  }
+
+  /** Changes several, each its own way, as one undo step. */
+  updateEach(patches: (readonly [string, Record<string, unknown>])[]) {
+    if (patches.length) this.commit((d) => patches.forEach(([id, p]) => patchAnn(d, id, p)));
+  }
+
+  // ---- Groups and locks --------------------------------------------------------------------------
+
+  /** ⌘G: the selection becomes one group. Groups in it are taken up into it. */
+  group = () => {
+    const { st } = this.ed;
+    if (!st.canGroup) return;
+    const ids = st.selectedIds;
+    const g = newId();
+    this.commit((d) => {
+      for (const a of d.anns) if (ids.includes(a.id)) a.group = g;
+      tidyGroups(d.anns);
+    });
+    st.flash("Grouped. Double-click to reach one item inside", 2600);
+  };
+
+  /** ⇧⌘G: takes the selected groups apart. */
+  ungroup = () => {
+    const { st } = this.ed;
+    const groups = new Set(st.picked.flatMap((a) => a.group ?? []));
+    if (!groups.size) return;
+    const ids = this.doc.anns.filter((a) => a.group && groups.has(a.group)).map((a) => a.id);
+    st.selectedIds = [...new Set([...st.selectedIds, ...ids])];
+    this.commit((d) => d.anns.forEach((a) => a.group && groups.has(a.group) && delete a.group));
+    st.flash("Ungrouped");
+  };
+
+  /** ⌘L: locks the selection, or unlocks it if it all is. A group is locked as one. */
+  toggleLock = () => {
+    const { st } = this.ed;
+    if (!st.selected) return;
+    const lock = st.loose.length > 0;
+    const ids = new Set(st.selectedIds.flatMap((id) => mates(this.doc.anns, id)));
+    if (lock) st.selectedIds = [];
+    this.commit((d) => {
+      for (const a of d.anns)
+        if (ids.has(a.id)) {
+          if (lock) a.locked = true;
+          else delete a.locked;
+        }
+    });
+    st.flash(lock ? "Locked. Clicks go through it. Right-click to reach it" : "Unlocked", lock ? 3000 : 1800);
+  };
+
+  /** Selects everything of the same kind as `a`, wherever it is, except what's locked. */
+  selectKind(a: Ann) {
+    const { st, scene } = this.ed;
+    const kind = kindOf(a);
+    st.selectedIds = this.doc.anns.filter((x) => !x.locked && kindOf(x) === kind).map((x) => x.id);
+    scene.renderUi();
   }
 
   /** ⌘A: everything drawn on the picture. */
@@ -223,16 +335,65 @@ export class Session {
     const { px, many } = this.ed.st;
     if (mixed && key === "color") {
       // In a mix, "color" is each one's main color. A callout's is its fill.
-      if (a.type === "callout") return { fill: value, textColor: inkOn(String(value)) };
-      if (a.type === "blur") return null;
+      if (a.type === "callout") return { fill: solid(String(value)), textColor: inkOn(String(value)) };
     }
-    if (many && !(key in a) && !(key === "shape" && a.type === "highlight")) return null;
+    if (mixed && !sharedKey(a, key)) return null;
+    if (many && !(key in a) && !(key === "shape" && (a.type === "highlight" || a.type === "blur"))) return null;
+    // A polygon is drawn: one of these without corners can't become one.
+    if (key === "shape" && value === "polygon" && (a.type === "highlight" || a.type === "blur" || a.type === "spotlight") && !a.pts) return null;
+    if (typeof value === "string" && value.length === 9 && value[0] === "#" && neverClear(a.type)) value = solid(value);
     const patch: Record<string, unknown> = { [key]: LEN.has(key) && typeof value === "number" ? value * px : value };
     if (key === "shape" && a.type === "shape" && value === "polygon" && a.points.length === 0) {
       const { x, y, w, h } = a;
       patch.points = [x, y, x + w, y, x + w, y + h, x, y + h];
     }
+    // Strips are straight or rounded: any other shape covers the whole box.
+    if (key === "shape" && "rows" in a && !canFollow(value)) patch.rows = undefined;
     return patch;
+  }
+
+  /** The shape of a highlight, blur or spotlight. A polygon is drawn, so picking that lets go of
+   *  the selection and the panel shows the tool again. */
+  pickShape = (id: string) => {
+    const { st } = this.ed;
+    if (id === "polygon" && st.selected && st.tool !== "select") {
+      st.selectedId = null;
+      this.ed.scene.renderUi();
+    }
+    this.setProp("shape", id);
+  };
+
+  /** Whether "Follow the text" is on: for the mark selected, or else the tool. */
+  get followOn() {
+    const { st } = this.ed;
+    return st.selected ? "rows" in st.selected && !!st.selected.rows : !!st.follows;
+  }
+
+  /** Turns following the text on or off. A mark that's selected changes along: to strips over the
+   *  words in its box, or back to all of it. */
+  async flipFollow() {
+    const { st, words } = this.ed;
+    const t = st.panelTool as FollowTool;
+    const on = !this.followOn;
+    st.follow[t] = on;
+    const a = st.single;
+    if (a && (a.type === "highlight" || a.type === "blur" || a.type === "spotlight")) {
+      if (!on) return this.update(a.id, { rows: undefined });
+      await words.read();
+      if (st.single?.id !== a.id) return;
+      const found = words.follower(ROOM[t])?.within(a);
+      if (!found) return st.flash("No words in there");
+      this.update(a.id, { shape: canFollow(a.shape) ? a.shape : "rect", pts: undefined, ...fromRows(found) });
+    } else if (on) {
+      if (t === "highlighter" && st.styles.highlighter.draw !== "shape") this.pickMark("shape");
+      if (!canFollow(st.styles[t].shape)) this.setProp("shape", "rect");
+    }
+  }
+
+  /** A polygon that's half drawn goes when the tool no longer draws polygons. */
+  #dropCorners() {
+    const { st, ptr } = this.ed;
+    if (st.polyPts && !st.corners) ptr.cancelPoly();
   }
 
   /** Changes a property: on the selection if there is one, and as the tool's default. */
@@ -241,6 +402,7 @@ export class Session {
     const t = st.panelTool;
     if (t && key in st.styles[t]) {
       (st.styles[t] as Record<string, unknown>)[key] = v;
+      this.#dropCorners();
     }
     const patches = st.picked.map((a) => [a.id, this.#patchFor(a, key, v, !t)] as const);
     if (!patches.some(([, p]) => p)) return;
@@ -251,9 +413,25 @@ export class Session {
     } else this.commit(apply);
   };
 
+  /** Changes some settings of the shadow, on everything selected that has one on, and as the
+   *  tool's default. Each keeps its other settings. */
+  setShadow(to: Partial<OwnShadow>, live = false) {
+    const { st } = this.ed;
+    const t = st.panelTool;
+    if (t && "shadow" in st.styles[t]) st.styles[t].shadow = reshade(st.vals.shadow as Shadow, to);
+    const change = st.picked.flatMap((a) => ("shadow" in a && a.shadow ? [[a.id, { shadow: reshade(a.shadow, to) }] as const] : []));
+    if (!change.length) return;
+    const apply = (d: Doc) => change.forEach(([id, p]) => patchAnn(d, id, p));
+    if (live) {
+      this.live(apply);
+      this.ed.scene.render();
+    } else this.commit(apply);
+  }
+
   applyQuick(t: StyledTool, style: Record<string, unknown>) {
     const { st } = this.ed;
     Object.assign(st.styles[t], style);
+    this.#dropCorners();
     const patches = st.picked
       .filter((a) => toolOf(a) === t)
       .map((a) => {
@@ -261,6 +439,43 @@ export class Session {
         return [a.id, Object.assign({}, ...keys.map(([k, v]) => this.#patchFor(a, k, v))) as Record<string, unknown>] as const;
       });
     if (patches.length) this.commit((d) => patches.forEach(([id, p]) => patchAnn(d, id, p)));
+    st.applied = { ...st.applied, [t]: st.lookOf(t) };
+  }
+
+  /** The angle of the one selected, in degrees, around its middle. */
+  setAngle(deg: number, live = false) {
+    const a = this.ed.st.single;
+    if (!a || a.locked || !hasAngle(a)) return;
+    const patch = setAngle(a, deg, textSize);
+    if (live) {
+      this.live((d) => patchAnn(d, a.id, patch));
+      this.ed.scene.render();
+    } else this.update(a.id, patch);
+  }
+
+  // ---- Turning the picture -----------------------------------------------------------------------
+
+  /** What's marked but not yet done belongs to the picture as it was. */
+  #dropMarks() {
+    const { st, ptr } = this.ed;
+    if (st.polyPts) ptr.cancelPoly();
+    st.area = st.cropDraft = null;
+    st.redact.items = null;
+  }
+
+  /** Turns or flips the picture with everything on it, as one undo step. */
+  turn(op: TurnOp) {
+    const { st, text, scene } = this.ed;
+    if (st.textEdit) text.finish(true);
+    this.endLive();
+    scene.syncBase();
+    const orig = scene.origCanvas;
+    if (!orig) return;
+    this.#dropMarks();
+    if (st.cropStart) st.cropStart = turnRect(op, { w: st.imgW, h: st.imgH }, st.cropStart);
+    const zoom = st.zoom;
+    this.commit((d) => turnDoc(d, op, { w: orig.width, h: orig.height }, textSize), "fit");
+    this.ed.view.swing(op, zoom);
   }
 
   // ---- Canvas (the Image tab) ------------------------------------------------------------------
@@ -272,16 +487,27 @@ export class Session {
     } else this.commit((d) => ((d.canvas as Record<string, unknown>)[key] = v), "fit");
   };
 
-  /** The output scale, while its slider moves: it changes no pixels, only the size given. */
-  setScaleLive(v: number) {
-    this.live((d) => (d.canvas.scale = v));
+  /** Changes the picture's colors: some of the adjustments, or all of them. */
+  setAdjust(to: Partial<Adjust>, live = false) {
+    const change = (d: Doc) => void Object.assign(d.adjust, to);
+    if (live) {
+      this.live(change);
+      this.ed.scene.render();
+    } else this.commit(change);
   }
 
-  /** Applies an effect preset (sizes in points), keeping the output scale. */
+  /** Shows the picture as it was taken, or as it's been changed again. */
+  peek(on: boolean) {
+    if (this.ed.st.peek === on) return;
+    this.ed.st.peek = on;
+    this.ed.scene.render();
+  }
+
+  /** Applies an effect preset (sizes in points), keeping the output size. */
   applyEffect(p: EffectPreset) {
     const px = this.ed.st.px;
     this.commit((d) => {
-      const next = { ...emptyDoc().canvas, scale: d.canvas.scale, beyond: d.canvas.beyond, ...p.canvas };
+      const next = { ...emptyDoc().canvas, ...p.canvas, ...Object.fromEntries(KEPT.map((k) => [k, d.canvas[k]])) };
       for (const k of POINT_FIELDS) next[k] = (next[k] as number) * px;
       d.canvas = next;
     }, "fit");

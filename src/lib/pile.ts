@@ -6,7 +6,7 @@
 export type Pose = readonly [number, number, number, number, number];
 
 /** In order: scrolled past, front, the three behind it, hidden. */
-export const MENU_POSES: readonly Pose[] = [[-22, 78, -20, 1.04, 0], [0, 0, -9, 1, 1], [5, -10, -4, 0.95, 1], [9, -19, 1, 0.9, 1], [12, -27, 5, 0.84, 1], [12, -27, 5, 0.7, 0]];
+export const MENU_POSES: readonly Pose[] = [[-22, 78, -16, 1.04, 0], [0, 0, -5, 1, 1], [0, -9, -2, 0.95, 1], [1, -17, 1, 0.9, 1], [2, -24, 4, 0.84, 1], [2, -24, 4, 0.7, 0]];
 export const CARD_POSES: readonly Pose[] = [[-20, 74, -22, 1, 0], [0, 0, -9, 1, 1], [6, -10, -4, 0.95, 1], [11, -19, 1, 0.9, 1], [14, -27, 5, 0.84, 1], [14, -27, 5, 0.7, 0]];
 
 /** A card's place when it's `rel` cards behind the front one: 0 is the front, -1 has gone, and

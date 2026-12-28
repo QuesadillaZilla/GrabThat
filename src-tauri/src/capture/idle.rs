@@ -12,6 +12,10 @@ use super::*;
 /// How long after the last capture was taken, called off or opened.
 const IDLE: Duration = Duration::from_secs(3 * 60);
 
+/// How long after the capture screen closed its page is replaced: long enough not to get in the way
+/// of several captures in a row.
+const SWAP: Duration = Duration::from_secs(10);
+
 /// Bumped each time, so only the newest wait counts.
 static TURN: AtomicU64 = AtomicU64::new(0);
 
@@ -35,6 +39,26 @@ pub fn rest_later(app: &AppHandle) {
         // The open capture stays loaded while its window is there.
         if app.get_webview_window(crate::editor::EDITOR_LABEL).is_none() {
             crate::editor::rest(&app);
+        }
+    });
+}
+
+/// Call when the capture screen has closed. Until its page is replaced it keeps some 50 to 95 MB and
+/// wakes the Mac 20 times a second (tools/measure/BASELINE.md).
+pub fn swap_later(app: &AppHandle) {
+    static TURN: AtomicU64 = AtomicU64::new(0);
+    let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(SWAP);
+            if TURN.load(Ordering::SeqCst) != turn {
+                return;
+            }
+            // A countdown or a scrolling capture goes on after the screen has closed.
+            if !capturing(&app) {
+                break;
+            }
         }
         crate::windows::fresh_overlay(&app);
     });

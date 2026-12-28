@@ -2,46 +2,51 @@
   // A button that opens a floating menu under it (above it if there's no room below). The
   // menu is fixed-position so the panel's scrolling doesn't clip it; it closes on a click
   // outside, Escape, or scrolling.
-  import { getContext, tick, type Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
+  import { inPanel } from "../../menuSize";
 
   let {
     label,
     cls = "",
     width = 220,
+    updown = false,
+    within,
     face,
     menu,
   }: {
     label: string;
     cls?: string;
     width?: number;
+    /** Arrows both ways, as on a Mac pop-up button. */
+    updown?: boolean;
+    /** The menu is as wide as this (a selector) around the button, instead of `width`. */
+    within?: string;
     face: Snippet;
     menu: Snippet<[() => void]>;
   } = $props();
 
-  /** In the slim strip the menu opens to the left, clear of the buttons under this one. */
-  const beside = getContext<boolean>("menus-beside") ?? false;
   let open = $state(false);
   let btn = $state<HTMLButtonElement>();
   let pop = $state<HTMLDivElement>();
-  let pos = $state({ x: 0, y: 0, max: 0 });
+  let pos = $state({ x: 0, y: 0, w: 0, max: 0 });
 
   /** Keeps the menu between the top and bottom bars, which are in front of it. One that's too
    *  long for that scrolls. */
   function place() {
     if (!btn) return;
-    const r = btn.getBoundingClientRect();
-    const room = btn.closest(".body")?.getBoundingClientRect() ?? new DOMRect(0, 0, window.innerWidth, window.innerHeight);
+    const own = inPanel(btn);
+    const r = own(btn.getBoundingClientRect());
+    const room = own(btn.closest(".body")!.getBoundingClientRect());
     const top = room.top + 8;
     const bottom = room.bottom - 8;
     const h = Math.min(pop ? pop.scrollHeight + 2 : 200, bottom - top); // 2: its border
-    const within = (y: number) => Math.max(top, Math.min(y, bottom - h));
-    if (beside) {
-      pos = { x: Math.max(8, r.left - width - 18), y: within(r.top - 8), max: bottom - top };
-      return;
-    }
-    const x = Math.min(Math.max(8, r.left + r.width / 2 - width / 2), window.innerWidth - width - 8);
+    const inside = (y: number) => Math.max(top, Math.min(y, bottom - h));
+    const box = within && btn.closest(within);
+    const row = box && own(box.getBoundingClientRect());
+    const w = row ? row.width + 8 : width;
+    const x = Math.min(Math.max(room.left + 8, row ? row.left - 4 : r.left + r.width / 2 - w / 2), room.right - w - 8);
     const up = r.bottom + 6 + h > bottom && r.top - 6 - h > top;
-    pos = { x, y: within(up ? r.top - 6 - h : r.bottom + 6), max: bottom - top };
+    pos = { x, y: inside(up ? r.top - 6 - h : r.bottom + 6), w, max: bottom - top };
   }
 
   function toggle() {
@@ -56,7 +61,7 @@
   $effect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
-      const t = e.target as Node;
+      const t = e.target as Element;
       if (!pop?.contains(t) && !btn?.contains(t)) close();
     };
     const key = (e: KeyboardEvent) => {
@@ -85,17 +90,19 @@
 
 <button bind:this={btn} class={["dd", cls, { open }]} aria-label={label} aria-haspopup="true" aria-expanded={open} title={label} onclick={toggle}>
   {@render face()}
-  <svg class="caret" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5L4 5.5L7 2.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+  {#if updown}
+    <svg class="caret" width="9" height="13" viewBox="0 0 9 13" fill="currentColor" aria-hidden="true"><path d="M4.5 0L8 4.5H1zM4.5 13L1 8.5h7z" /></svg>
+  {/if}
 </button>
 {#if open}
-  <div bind:this={pop} class="pop" role="menu" aria-label={label} style:left="{pos.x}px" style:top="{pos.y}px" style:width="{width}px" style:max-height="{pos.max}px">
+  <div bind:this={pop} class="pop" role="menu" aria-label={label} style:left="{pos.x}px" style:top="{pos.y}px" style:width="{pos.w}px" style:max-height="{pos.max}px">
     {@render menu(close)}
   </div>
 {/if}
 
 <style>
   /* Plain buttons: these components sit outside the editor's own button reset. */
-  button {
+  :where(button) {
     border: 0;
     padding: 0;
     background: none;
@@ -110,16 +117,11 @@
     gap: 4px;
     color: var(--text-2);
     border-radius: 8px;
-    border: 1px solid light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
-    background: var(--bg-raised);
     cursor: default;
   }
-  .dd:hover,
-  .dd.open {
-    background: var(--bg-raised-2);
-  }
-  .dd.open {
-    border-color: rgba(30, 140, 255, 0.8);
+  .dd:focus-visible {
+    outline: 2px solid var(--azure);
+    outline-offset: 1px;
   }
   .caret {
     flex-shrink: 0;

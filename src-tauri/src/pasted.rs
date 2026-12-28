@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::library::{self, Library};
@@ -162,6 +162,64 @@ pub fn paste_new(app: &AppHandle) -> Result<library::Imported, String> {
     done
 }
 
+/// Longest side, and most pixels, of a new picture. Matches `size.ts`.
+const NEW_SIDE: u32 = 20_000;
+const NEW_PIXELS: u64 = 90_000_000;
+
+/// A picture in one color ("#RRGGBB"), or see-through.
+fn blank(w: u32, h: u32, color: Option<&str>) -> Result<RgbaImage, String> {
+    if w == 0 || h == 0 || w.max(h) > NEW_SIDE || w as u64 * h as u64 > NEW_PIXELS {
+        return Err("That size is too big".into());
+    }
+    let fill = match color {
+        None => [0; 4],
+        Some(c) => {
+            let hex = c.strip_prefix('#').filter(|h| h.len() == 6).ok_or("not a color")?;
+            let [_, r, g, b] = u32::from_str_radix(hex, 16).map_err(err)?.to_be_bytes();
+            [r, g, b, 255]
+        }
+    };
+    Ok(RgbaImage::from_pixel(w, h, image::Rgba(fill)))
+}
+
+/// A blank picture in the library (PRD ED-34). Returns its id.
+pub fn new_blank(app: &AppHandle, w: u32, h: u32, color: Option<&str>) -> Result<i64, String> {
+    let id = add_made(app, blank(w, h, color)?)?;
+    let _ = app.emit("library:changed", 0);
+    Ok(id)
+}
+
+/// What's on the clipboard, as new pictures in the library. Returns the id of the first.
+pub fn new_from_clipboard(app: &AppHandle) -> Result<i64, String> {
+    let mut first = None;
+    for img in from_clipboard(app)? {
+        let id = add_made(app, img)?;
+        first.get_or_insert(id);
+    }
+    let _ = app.emit("library:changed", 0);
+    first.ok_or_else(|| NONE.into())
+}
+
+/// Adds a picture made in GrabThat to the library, like a capture of its own.
+fn add_made(app: &AppHandle, img: RgbaImage) -> Result<i64, String> {
+    let lib = library::get(app)?;
+    let path = crate::capture::library_path(app, "png")?;
+    let from = crate::capture::Source { app: "GrabThat".into(), ..Default::default() };
+    let added = crate::capture::encode_png_fast(&img)
+        .and_then(|png| std::fs::write(&path, png).map_err(err))
+        .and_then(|_| lib.add(&path, &from, chrono::Local::now(), img.width(), img.height(), 1.0));
+    match added {
+        Ok(id) => {
+            lib.saved(id, std::sync::Arc::new(img));
+            Ok(id)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            Err(e)
+        }
+    }
+}
+
 pub fn image(app: &AppHandle, id: &str) -> Result<RgbaImage, String> {
     open(&path(app, id)?)
 }
@@ -219,6 +277,16 @@ mod tests {
         }
         assert!(valid(&new_id()));
         assert_ne!(new_id(), new_id());
+    }
+
+    #[test]
+    fn a_blank_picture_has_its_color_or_none() {
+        let blue = blank(12, 8, Some("#0A84FF")).unwrap();
+        assert_eq!((blue.dimensions(), blue.get_pixel(11, 7).0), ((12, 8), [10, 132, 255, 255]));
+        assert_eq!(blank(3, 3, None).unwrap().get_pixel(1, 1).0, [0; 4]);
+        for (w, h, c) in [(0, 5, None), (30_000, 5, None), (19_000, 19_000, None), (5, 5, Some("red")), (5, 5, Some("#12345é"))] {
+            assert!(blank(w, h, c).is_err(), "{w} x {h} {c:?}");
+        }
     }
 
     #[test]

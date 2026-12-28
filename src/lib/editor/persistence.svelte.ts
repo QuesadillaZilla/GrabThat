@@ -6,7 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { untrack } from "svelte";
 import { free, freeBuffer } from "./canvasStore";
-import { emptyDoc, upgradeDoc, type Doc } from "./doc";
+import { emptyDoc, upgradeDoc, type CanvasStyle, type Doc } from "./doc";
 import { forgetOthers, loadById, loadPictures } from "./pictures";
 import { rgbaCanvas } from "./rgba";
 import type { Info } from "./state.svelte";
@@ -16,6 +16,9 @@ import type { Ed } from "./ed.svelte";
 const BLANK = JSON.stringify(emptyDoc());
 /** Captures that aren't in the library (opened projects): saved with ⌘S, not as you go. */
 export const isSession = (id: number) => id >= 2 ** 40;
+
+/** What was set about the finished size, for the file. */
+type Sized = Pick<CanvasStyle, "ppi" | "exact">;
 
 export class Persistence {
   ed: Ed;
@@ -291,7 +294,7 @@ export class Persistence {
     if (!st.info) return;
     if (st.textEdit) text.finish(true);
     try {
-      const path = await this.#exportImage(scene.flatten(), action, st.px);
+      const path = await this.#exportImage(scene.flatten(), action, st.px, st.doc.canvas);
       if (action === "copy") st.flash("Copied to the clipboard");
       else if (path) st.flash("Image saved");
     } catch (e) {
@@ -300,10 +303,11 @@ export class Persistence {
   };
 
   /** `id` says which capture it is when it isn't the open one. Uses up `img`. */
-  #exportImage = async (img: ImageData, action: string, scale: number, id = this.ed.st.info?.id ?? 0) => {
+  #exportImage = async (img: ImageData, action: string, scale: number, { ppi, exact }: Sized, id = this.ed.st.info?.id ?? 0) => {
+    const sized = { ...(ppi && { "x-ppi": String(ppi) }), ...(exact && { "x-exact": "1" }) };
     try {
       return await invoke<string | null>("editor_export", new Uint8Array(img.data.buffer), {
-        headers: { "x-width": String(img.width), "x-height": String(img.height), "x-action": action, "x-scale": String(scale), "x-id": String(id) },
+        headers: { "x-width": String(img.width), "x-height": String(img.height), "x-action": action, "x-scale": String(scale), "x-id": String(id), ...sized },
       });
     } finally {
       freeBuffer(img.data.buffer);
@@ -323,12 +327,12 @@ export class Persistence {
   }
 
   /** The finished image of any library capture, or null if it has no edits. */
-  async finished(id: number): Promise<{ img: ImageData; scale: number } | null> {
+  async finished(id: number): Promise<{ img: ImageData; scale: number; sized: Sized } | null> {
     const { st, s, scene, text } = this.ed;
     if (st.info?.id === id && st.textEdit) text.finish(true);
     const snap = await this.#docFor(id);
     if (!snap) return null;
-    if (st.info?.id === id) return { img: scene.flatten(), scale: st.px };
+    if (st.info?.id === id) return { img: scene.flatten(), scale: st.px, sized: st.doc.canvas };
     const [buf, scale] = await Promise.all([invoke<ArrayBuffer>("library_image", { id }), invoke<number>("library_scale", { id })]);
     const orig = rgbaCanvas(buf);
     await loadPictures(JSON.parse(snap), this.fetchPicture);
@@ -336,39 +340,40 @@ export class Persistence {
     // Draw it with this editor, then put everything back before the browser paints. The
     // finished image is drawn off screen, so the canvas needn't be drawn again after.
     const was = { info: st.info, doc: s.doc, imgW: st.imgW, imgH: st.imgH };
-    const pic = { origCanvas: scene.origCanvas, cutCanvas: scene.cutCanvas, baseCanvas: scene.baseCanvas, baseKey: scene.baseKey };
+    const pic = { origCanvas: scene.origCanvas, origTurn: scene.origTurn, cutCanvas: scene.cutCanvas, baseCanvas: scene.baseCanvas, baseKey: scene.baseKey };
     try {
       st.info = { id, width: orig.width, height: orig.height, scale, app: "", taken: "", project: null, doc: null, saved: null };
       s.doc = JSON.parse(snap);
       scene.origCanvas = orig;
+      scene.origTurn = { q: 0, flip: false };
       scene.cutCanvas = scene.baseCanvas = null;
       scene.baseKey = "";
       scene.syncBase();
-      return { img: scene.flatten(), scale };
+      return { img: scene.flatten(), scale, sized: s.doc.canvas };
     } finally {
       ({ info: st.info, doc: s.doc, imgW: st.imgW, imgH: st.imgH } = was);
-      const made = new Set([orig, scene.cutCanvas, scene.baseCanvas]);
+      const made = new Set([orig, scene.origCanvas, scene.cutCanvas, scene.baseCanvas]);
       Object.assign(scene, pic);
-      for (const c of made) if (c && c !== pic.baseCanvas && c !== pic.cutCanvas) free(c);
+      for (const c of made) if (c && c !== pic.origCanvas && c !== pic.baseCanvas && c !== pic.cutCanvas) free(c);
     }
   }
 
   async copyCapture(id: number) {
     const done = await this.finished(id);
-    if (done) await this.#exportImage(done.img, "copy", done.scale);
+    if (done) await this.#exportImage(done.img, "copy", done.scale, done.sized);
     else await invoke("library_copy", { id });
   }
 
   async pinCapture(id: number) {
     const done = await this.finished(id);
-    if (done) await this.#exportImage(done.img, "pin", done.scale, id);
+    if (done) await this.#exportImage(done.img, "pin", done.scale, done.sized, id);
     else await invoke("library_pin", { id });
   }
 
   /** Writes any capture to a file to drag: the finished image, so what was redacted stays so. */
   async dragFile(id: number): Promise<string> {
     const done = await this.finished(id);
-    return done ? (await this.#exportImage(done.img, "drag", done.scale, id))! : invoke<string>("capture_drag", { id });
+    return done ? (await this.#exportImage(done.img, "drag", done.scale, done.sized, id))! : invoke<string>("capture_drag", { id });
   }
 
   /** Files on disk are the untouched captures: say so when this one has edits. */

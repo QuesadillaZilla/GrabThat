@@ -1,17 +1,20 @@
 <script lang="ts">
-  // GrabThat's About window: the splash artwork edge to edge, light or dark with the app, with
-  // the version and where people look next along its empty bottom edge.
+  // About GrabThat: the splash artwork edge to edge, light or dark with the app, with the version
+  // and where people look next along its empty bottom edge. It's a window of its own from the app
+  // menu, and a page over Settings with a way back.
   import { getVersion } from "@tauri-apps/api/app";
   import { invoke } from "@tauri-apps/api/core";
   import splashDark from "$lib/assets/splash-dark.jpg";
   import splashLight from "$lib/assets/splash-light.jpg";
+
+  let { onback }: { onback?: () => void } = $props();
 
   let version = $state("");
   getVersion().then((v) => (version = v), () => {});
   const ask = (cmd: string, args?: Record<string, unknown>) => invoke(cmd, args).catch((e) => console.error(`${cmd} failed`, e));
 </script>
 
-<div class="about" data-tauri-drag-region>
+<div class={["about", { inside: onback }]} data-tauri-drag-region>
   <!-- The Appearance setting sets the window's theme too, so the media query follows it. -->
   <h1>
     <picture>
@@ -19,6 +22,13 @@
       <img src={splashLight} alt="GrabThat. Grab that. Mark it up. Find it later." draggable="false" />
     </picture>
   </h1>
+  {#if onback}
+    <!-- svelte-ignore a11y_autofocus -->
+    <button class="back" onclick={onback} title="Back to Settings  esc" autofocus>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+      Settings
+    </button>
+  {/if}
   <footer data-tauri-drag-region>
     <p data-tauri-drag-region>{version ? `Version ${version}` : ""}</p>
     <button onclick={() => ask("open_github")} title="Open GitHub in your browser">
@@ -55,6 +65,30 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  /* In Settings the window can be any shape: the whole artwork, fading into its own colors. */
+  .inside {
+    background: linear-gradient(135deg, light-dark(#ffffff, #2b2a2f), light-dark(#f2f2f5, #1c1c1e) 50%, light-dark(#e8e7ec, #141415));
+  }
+  .inside img {
+    object-fit: contain;
+  }
+  .inside h1 {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(100vw, 160vh);
+    height: min(100vh, 62.5vw);
+    mask:
+      linear-gradient(transparent, #000 20%, #000 80%, transparent),
+      linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+    mask-composite: intersect;
+  }
+  /* Beside the window buttons, in line with them. */
+  .back {
+    position: absolute;
+    left: 88px;
+    top: 5px;
   }
   footer {
     position: absolute;

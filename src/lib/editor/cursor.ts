@@ -1,0 +1,92 @@
+// Which pointer shows over the picture: the tool's own on an empty part, Move over an item that a
+// drag would move, and their own on handles. The drawings are in ../cursors.ts.
+import Konva from "konva";
+import { cursorCss, savedCursors, watchCursors, type CursorName, type CursorStyle } from "../cursors";
+import type { Ed } from "./ed.svelte";
+import { stepLabel } from "./render";
+import { inMask } from "./selection";
+
+/** The way a transformer's handle pulls, in degrees, before the item is turned. */
+const WAY: Record<string, number> = { "middle-left": 0, "middle-right": 0, "top-left": 45, "bottom-right": 45, "top-center": 90, "bottom-center": 90, "top-right": 135, "bottom-left": 135 };
+
+export type Does = "item" | "resize" | "turn";
+
+export class Cursor {
+  ed: Ed;
+  style: CursorStyle = savedCursors();
+  #css = "";
+  #waiting = false;
+  /** It's over the picture. */
+  #here = false;
+
+  constructor(ed: Ed) {
+    this.ed = ed;
+  }
+
+  /** Follows the choice made in Settings. */
+  watch = () =>
+    watchCursors((style) => {
+      this.style = style;
+      this.update();
+    });
+
+  moved = () => {
+    this.#here = true;
+    this.update();
+  };
+  left = () => (this.#here = false);
+
+  /** What's under the pointer may have changed: looked at once, before the next frame. */
+  update = () => {
+    if (this.#waiting) return;
+    this.#waiting = true;
+    requestAnimationFrame(() => {
+      this.#waiting = false;
+      this.#look();
+    });
+  };
+
+  #look() {
+    const { scene, st, ptr, areaTool } = this.ed;
+    if (!scene.stage) return;
+    // What's being dragged or drawn keeps the pointer it started with.
+    if (ptr.drawing || areaTool.lift || Konva.isDragging() || Konva.isTransforming()) return;
+    const at = this.#here ? scene.stage.getPointerPosition() : null;
+    const css = !st.info ? "" : at ? this.#over(scene.stage.getIntersection(at)) : st.tool === "words" ? "" : this.#draw(st.tool);
+    if (css === this.#css) return;
+    this.#css = css;
+    // Read by the style in Editor.svelte, over what Konva sets for its handles.
+    scene.stage.container().style.setProperty("--cursor", css || "default");
+  }
+
+  #over(node: Konva.Shape | null): string {
+    const { ed } = this;
+    const { st, scene, ptr } = ed;
+    if (st.spaceHeld) return this.#draw("hand");
+    const tool = st.tool;
+    if (tool === "words") return ed.words.cursor(ptr.pointer());
+    if (node?.getLayer() === scene.uiLayer) {
+      const does: Does | undefined = node.getAttr("does");
+      if (does) return this.#draw(does, 0);
+      const name = node.name().split(" ")[0];
+      if (name === "rotater") return this.#draw("turn");
+      if (name in WAY) return this.#draw("resize", WAY[name] + scene.tr.rotation());
+    }
+    // These work on the whole picture, and a shape's corners go anywhere.
+    if (tool === "crop" || tool === "cut" || st.polyPts) return this.#draw(tool);
+    const p = ptr.pointer();
+    if (tool === "area" && st.area && inMask(st.area, st.area.mask, p.x, p.y)) return this.#draw("item");
+    return this.#draw(node && ptr.annAt(node, p) ? "item" : tool);
+  }
+
+  #draw(name: CursorName, angle?: number): string {
+    return cursorCss(this.style, name, { angle, step: name === "step" ? this.#next() : undefined });
+  }
+
+  /** What the next step will say. */
+  #next(): string {
+    let n = 0;
+    for (const a of this.ed.st.doc.anns) if (a.type === "step") n = a.restart ? 1 : n + 1;
+    return stepLabel(this.ed.st.styles.step.seq, n + 1);
+  }
+}

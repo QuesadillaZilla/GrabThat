@@ -3,11 +3,12 @@
 // from the images made here, never straight from the capture.
 
 import Konva from "konva";
-import { isPixels, overlaps, type Ann, type BlurAnn, type PieceAnn, type PictureAnn, type Rect, type ShapeAnn } from "./doc";
+import { isPixels, overlaps, type Ann, type BlurAnn, type PieceAnn, type PictureAnn, type Rect, type ShapeAnn, turnedBox } from "./doc";
 import { scramble } from "./noise";
 import { picture } from "./pictures";
 import { CanvasStore } from "./canvasStore";
 import { maskedPiece } from "./selection";
+import { isShaped, trace } from "./region";
 
 function blank(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement("canvas");
@@ -28,7 +29,7 @@ function makePatch(src: HTMLCanvasElement, a: BlurAnn, px: number): HTMLCanvasEl
   if (a.mode === "solid") {
     ctx.fillStyle = a.color;
     ctx.fillRect(0, 0, c.width, c.height);
-    return c;
+    return cutTo(ctx, a, px);
   }
   ctx.drawImage(src, a.x, a.y, a.w, a.h, 0, 0, c.width, c.height);
   const img = ctx.getImageData(0, 0, c.width, c.height);
@@ -37,7 +38,20 @@ function makePatch(src: HTMLCanvasElement, a: BlurAnn, px: number): HTMLCanvasEl
   else if (a.mode === "pixelate") filter(Konva.Filters.Pixelate, { pixelSize: () => block }, img);
   else filter(Konva.Filters.Blur, { blurRadius: () => Math.max(4, Math.round(a.intensity * 2.2 * px)) }, img);
   ctx.putImageData(img, 0, 0);
-  return c;
+  return cutTo(ctx, a, px);
+}
+
+/** Only the part of a cover that's in its shape. */
+function cutTo(ctx: CanvasRenderingContext2D, a: BlurAnn, px: number) {
+  const { canvas } = ctx;
+  if (isShaped(a)) {
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.fillStyle = "#000000";
+    ctx.beginPath();
+    trace(ctx, a, canvas.width, canvas.height, px);
+    ctx.fill();
+  }
+  return canvas;
 }
 
 /** The redaction itself: what covers the box `a` over `src`, at full resolution. */
@@ -45,10 +59,19 @@ export const redactPatch = (src: HTMLCanvasElement, a: BlurAnn, px: number) =>
   patches.get(src, px + JSON.stringify(a), () => makePatch(src, a, px));
 
 /** Replaces the box on `ctx` with its cover, out to whole pixels so no edge shows through. */
-function drawRedaction(ctx: CanvasRenderingContext2D, cover: HTMLCanvasElement, a: BlurAnn) {
+function drawRedaction(ctx: CanvasRenderingContext2D, cover: HTMLCanvasElement, a: BlurAnn, px: number) {
   const [x, y] = [Math.floor(a.x), Math.floor(a.y)];
   const [w, h] = [Math.ceil(a.x + a.w) - x, Math.ceil(a.y + a.h) - y];
+  ctx.save();
+  if (isShaped(a)) {
+    ctx.translate(x, y);
+    ctx.beginPath();
+    trace(ctx, a, w, h, px);
+    ctx.clip();
+    ctx.translate(-x, -y);
+  }
   ctx.clearRect(x, y, w, h);
+  ctx.restore();
   ctx.drawImage(cover, x, y, w, h);
 }
 
@@ -59,17 +82,24 @@ export function pieceSource(pixels: HTMLCanvasElement, a: PieceAnn, px: number):
   return layers.get(pixels, `piece${px}${JSON.stringify(hide)}`, () => {
     const [c, ctx] = blank(pixels.width, pixels.height);
     ctx.drawImage(pixels, 0, 0);
-    for (const b of hide) drawRedaction(ctx, makePatch(c, b, px), b);
+    for (const b of hide) drawRedaction(ctx, makePatch(c, b, px), b, px);
     return c;
   });
+}
+
+/** Draws in the box of a turned item, as if it were level at 0, 0. */
+function inBox(ctx: CanvasRenderingContext2D, a: PieceAnn | PictureAnn) {
+  ctx.globalAlpha = a.opacity;
+  ctx.translate(a.x, a.y);
+  if (a.rotation) ctx.rotate((a.rotation * Math.PI) / 180);
 }
 
 function drawPiece(ctx: CanvasRenderingContext2D, pixels: HTMLCanvasElement, a: PieceAnn, px: number) {
   const src = pieceSource(pixels, a, px);
   ctx.save();
-  ctx.globalAlpha = a.opacity;
-  if (a.mask) ctx.drawImage(maskedPiece(src, a.src, a.mask), a.x, a.y, a.w, a.h);
-  else ctx.drawImage(src, a.src.x, a.src.y, a.src.w, a.src.h, a.x, a.y, a.w, a.h);
+  inBox(ctx, a);
+  if (a.mask) ctx.drawImage(maskedPiece(src, a.src, a.mask), 0, 0, a.w, a.h);
+  else ctx.drawImage(src, a.src.x, a.src.y, a.src.w, a.src.h, 0, 0, a.w, a.h);
   ctx.restore();
 }
 
@@ -77,8 +107,9 @@ function drawPicture(ctx: CanvasRenderingContext2D, a: PictureAnn) {
   const img = picture(a.picture);
   if (!img) return;
   ctx.save();
-  ctx.globalAlpha = a.opacity;
-  ctx.drawImage(img, a.x, a.y, a.w, a.h);
+  inBox(ctx, a);
+  if (a.flip) ctx.transform(-1, 0, 0, 1, a.w, 0);
+  ctx.drawImage(img, 0, 0, a.w, a.h);
   ctx.restore();
 }
 
@@ -123,7 +154,7 @@ function compose(base: HTMLCanvasElement, pixels: HTMLCanvasElement, anns: Ann[]
       if (a.type === "piece") drawPiece(ctx, pixels, a, px);
       else if (a.type === "picture") drawPicture(ctx, a);
       else if (a.type === "shape") drawFill(ctx, a);
-      else if (a.type === "blur") drawRedaction(ctx, makePatch(c, { ...a, x: a.x - paper.x, y: a.y - paper.y }, px), a);
+      else if (a.type === "blur") drawRedaction(ctx, makePatch(c, { ...a, x: a.x - paper.x, y: a.y - paper.y }, px), a, px);
     }
     return c;
   });
@@ -176,7 +207,7 @@ function idOf(c: HTMLCanvasElement): number {
 export function beneath(base: HTMLCanvasElement, pixels: HTMLCanvasElement, anns: Ann[], i: number, px: number, paper: Paper): HTMLCanvasElement {
   const a = anns[i];
   const near = a?.type === "blur" ? a : null;
-  return compose(base, pixels, anns.slice(0, i).filter((b) => (b.type === "blur" || isPixels(b)) && (!near || overlaps(b, near))), px, paper);
+  return compose(base, pixels, anns.slice(0, i).filter((b) => (b.type === "blur" || isPixels(b)) && (!near || overlaps(isPixels(b) ? turnedBox(b) : b, near))), px, paper);
 }
 
 /** What a magnified view shows: every piece, redaction and filled shape, whatever the order, so

@@ -106,6 +106,7 @@ pub fn show_settings_on(app: &AppHandle, page: &str) -> Result<(), String> {
             .title("GrabThat Settings")
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(20.0, 21.0)) // as in the editor
             .background_color(tauri::window::Color(30, 30, 32, 255))
             .inner_size(780.0, 600.0)
             .min_inner_size(700.0, 480.0)

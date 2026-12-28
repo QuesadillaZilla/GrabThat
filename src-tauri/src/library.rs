@@ -26,7 +26,14 @@ use crate::util::err;
 
 pub const THUMB_W: u32 = 480;
 pub const THUMB_H: u32 = 300;
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
+/// `captures.ocr` is 0 until a capture's text is read, then 1, or 2 if that failed. This one was
+/// read and came back empty, and will be read once more.
+const READ_AGAIN: i64 = 3;
+
+fn to_read(ocr: i64) -> bool {
+    ocr == 0 || ocr == READ_AGAIN
+}
 /// How much of a grabbed text its slip can show, in characters.
 pub const SLIP: usize = 400;
 /// Images the library lists. Other formats are converted to PNG when imported.
@@ -98,7 +105,7 @@ pub struct Item {
     pub edited: bool,
     /// The file at `path` isn't there any more.
     pub missing: bool,
-    /// 0 waiting for text recognition, 1 done, 2 failed.
+    /// 0 waiting for text recognition, 1 done, 2 failed, 3 to be read once more (`READ_AGAIN`).
     pub ocr: i64,
     pub tags: Vec<String>,
     /// The start of the text, if this is grabbed text. It's shown as a slip and has no picture.
@@ -804,6 +811,20 @@ fn migrate_to(conn: &Connection, to: i64) -> Result<(), String> {
             ",
         )?;
     }
+    if version < 9 && to >= 9 {
+        // v9: reading could miss all the text in a wide picture with little on it. Captures that
+        // came back empty are read once more. Not 0, which the Library shows as still being read,
+        // for good if the file is missing.
+        step(
+            conn,
+            &format!(
+                "
+                UPDATE captures SET ocr = {READ_AGAIN} WHERE ocr = 1 AND kind != 'text' AND trim(text, ' ' || char(9, 10)) = '';
+                PRAGMA user_version = 9;
+                "
+            ),
+        )?;
+    }
     Ok(())
 }
 
@@ -889,6 +910,19 @@ fn stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// A preview's file: on white where it's see-through.
+fn preview_jpeg(small: &image::RgbaImage) -> Result<Vec<u8>, String> {
+    crate::settings::encode_jpeg(small, 75, 72.0)
+}
+
+/// Whether a preview has black in it, as see-through parts had before 0.4.
+fn has_black(thumb: &Path) -> bool {
+    image::open(thumb).is_ok_and(|i| {
+        let i = i.to_rgb8();
+        i.pixels().filter(|p| p.0.iter().all(|&c| c < 3)).count() * 100 > i.pixels().len()
+    })
+}
+
 /// Background job: thumbnail first (so the grid fills in), then the text.
 fn process(app: &AppHandle, job: &Job) -> Result<(), String> {
     let lib = get(app)?;
@@ -904,11 +938,10 @@ fn process(app: &AppHandle, job: &Job) -> Result<(), String> {
     if !thumb.exists() {
         let (tw, th) = crate::util::fit(image.width(), image.height(), THUMB_W, THUMB_H);
         let small = image::imageops::thumbnail(image.as_ref(), tw, th);
-        let rgb = image::DynamicImage::ImageRgba8(small).to_rgb8();
-        rgb.save_with_format(&thumb, image::ImageFormat::Jpeg).map_err(err)?;
+        std::fs::write(&thumb, preview_jpeg(&small)?).map_err(err)?;
         let _ = app.emit("library:changed", job.id);
     }
-    if item.ocr == 0 {
+    if to_read(item.ocr) {
         let t = std::time::Instant::now();
         let (text, state) = match crate::ocr::recognize(&image, crate::ocr::For::Library) {
             Ok(lines) => (crate::ocr::layout(&lines), 1),
@@ -990,6 +1023,9 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
     };
     let mut changed = false;
     let mut queue = Vec::new();
+    // Once: previews that may show see-through parts as black are made again.
+    let on_white = lib.thumbs.join("on-white");
+    let look = !on_white.exists();
     let known_paths: std::collections::HashSet<String> = known.iter().map(|(_, p, ..)| p.clone()).collect();
     let total = known.len();
     let mut lost = Vec::new();
@@ -1003,9 +1039,18 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
             let _ = std::fs::remove_file(&path);
             lib.forget(row.id);
             changed = true;
-        } else if !text && (ocr == 0 || !lib.thumb_path(row.id).exists()) {
-            queue.push(row.id);
+        } else if !text {
+            let thumb = lib.thumb_path(row.id);
+            if look && has_black(&thumb) {
+                let _ = std::fs::remove_file(&thumb);
+            }
+            if to_read(ocr) || !thumb.exists() {
+                queue.push(row.id);
+            }
         }
+    }
+    if look {
+        let _ = std::fs::write(&on_white, "");
     }
     if let Ok(entries) = std::fs::read_dir(&dir) {
         let mut new: Vec<PathBuf> = entries
@@ -1248,6 +1293,35 @@ mod tests {
     }
 
     #[test]
+    fn captures_without_text_are_read_once_more() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_to(&conn, 8).unwrap();
+        let add = |id: i64, text: &str, ocr: i64, kind: &str| {
+            conn.execute(
+                "INSERT INTO captures (id, path, name, app, taken, text, ocr, kind) VALUES (?1, ?1, '', '', 1, ?2, ?3, ?4)",
+                params![id, text, ocr, kind],
+            )
+            .unwrap();
+        };
+        add(1, "", 1, "image");
+        add(2, "\n ", 1, "image");
+        add(3, "Hello", 1, "image");
+        add(4, "", 0, "image");
+        add(5, "", 1, "text");
+        let states = || -> Vec<i64> {
+            let mut s = conn.prepare("SELECT ocr FROM captures ORDER BY id").unwrap();
+            s.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap()
+        };
+        migrate(&conn).unwrap();
+        assert_eq!(states(), [READ_AGAIN, READ_AGAIN, 1, 0, 1]);
+        assert!(to_read(READ_AGAIN) && to_read(0) && !to_read(1) && !to_read(2));
+        // Still empty after that: left alone from then on.
+        conn.execute("UPDATE captures SET ocr = 1 WHERE id = 1", []).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(states()[0], 1);
+    }
+
+    #[test]
     fn search_finds_words_and_prefixes() {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
@@ -1468,6 +1542,19 @@ mod tests {
         assert_eq!((f.total, f.texts, f.pending), (2, 1, 1));
         let found = lib.list(&Query { text: Some("4471".into()), ..Default::default() }).unwrap();
         assert_eq!(found[0].id, text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn see_through_previews_are_white() {
+        let (_lib, dir) = scratch("clear");
+        let clear = image::RgbaImage::new(60, 40);
+        let file = dir.join("t.jpg");
+        image::DynamicImage::ImageRgba8(clear.clone()).to_rgb8().save(&file).unwrap();
+        assert!(has_black(&file), "as it was before");
+        std::fs::write(&file, preview_jpeg(&clear).unwrap()).unwrap();
+        assert!(!has_black(&file));
+        assert!(image::open(&file).unwrap().to_rgb8().pixels().all(|p| p.0.iter().all(|&c| c > 250)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

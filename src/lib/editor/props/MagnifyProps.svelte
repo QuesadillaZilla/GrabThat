@@ -1,21 +1,21 @@
 <script lang="ts">
-  import Check from "./Check.svelte";
-  import Color from "./Color.svelte";
-  import Num from "./Num.svelte";
-  import Pick from "./Pick.svelte";
-  import Shadow from "./Shadow.svelte";
-  import { MAGS } from "./choices";
+  import Bar from "./Bar.svelte";
+  import Seg from "./Seg.svelte";
+  import SwitchLine from "./SwitchLine.svelte";
+  import Tiles from "./Tiles.svelte";
+  import { LENSES } from "./choices";
+  import { colorOf } from "./colors";
   import type { Ed } from "../ed.svelte";
 
-  let { ed }: { ed: Ed } = $props();
+  let { ed, part }: { ed: Ed; part?: string } = $props();
+  const on = $derived(!!ed.st.vals.connect);
+  const shape = $derived({ label: "Shape", value: ed.st.vals.shape as string, options: LENSES, mixed: ed.st.mixed("shape"), pick: (id: string) => ed.s.setProp("shape", id) });
 </script>
 
-<div class="tiles">
-  <Color {ed} label="Outline" key="color" />
-  <Pick {ed} tile label="Shape" key="shape" options={MAGS} />
-  <Shadow {ed} />
-</div>
-<Num {ed} label="Zoom" key="zoom" min={1.25} max={6} step={0.25} unit="×" />
-<Num {ed} label="Outline" key="width" min={0} max={12} step={0.5} unit="pt" />
-<div class="checks"><Check {ed} label="Connecting lines" key="connect" /></div>
-{#if ed.st.single}<p class="note">Drag the white handle to move the magnified area, the yellow one to resize it, and the view to place it.</p>{/if}
+{#if !part || part === "colors"}<Tiles {ed} items={[colorOf(ed, "color", "Outline")]} pics={part ? [] : [shape]} shadow />{/if}
+{#if part === "zoom"}<Seg {ed} named label="Shape" key="shape" options={LENSES} />{/if}
+{#if !part || part === "zoom"}
+  <Bar {ed} label="Zoom" key="zoom" min={1.25} max={6} step={0.25} unit="×" />
+  <Bar {ed} label="Outline width" key="width" min={0} max={12} step={0.5} unit="pt" />
+  <SwitchLine label="Connecting lines" {on} onflip={() => ed.s.setProp("connect", !on)} />
+{/if}

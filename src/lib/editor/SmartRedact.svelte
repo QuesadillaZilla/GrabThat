@@ -10,21 +10,16 @@
   const clear = () => clearRedact(ed);
 </script>
 
-<div class="redact">
-  <div class="redact-head">
-    <strong>Smart redact</strong>
-    <span class="muted">Emails, phones, cards, IPs, keys</span>
-  </div>
   {#if redact.busy}
     <p class="note">Reading the text…</p>
   {:else if redact.error}
     <p class="note err">{redact.error}</p>
-    <button class="btn wide" onclick={scan}>Try again</button>
+    <button class="btn" onclick={scan}>Try again</button>
   {:else if redact.items === null}
-    <button class="btn wide" onclick={scan} title={keys("Find sensitive info  ⇧⌘R")}>Find sensitive info</button>
+    <button class="btn" onclick={scan} title={keys("Emails, phone numbers, cards, IP addresses and keys  ⇧⌘R")}>Find sensitive info</button>
   {:else if redact.items.length === 0}
     <p class="note">Nothing sensitive found. Blur anything else by dragging over it.</p>
-    <button class="btn wide" onclick={clear}>Done</button>
+    <button class="btn" onclick={clear}>Done</button>
   {:else}
     <ul class="found">
       {#each redact.items as f, i (i)}
@@ -38,7 +33,7 @@
         </li>
       {/each}
     </ul>
-    <div class="btns">
+    <div class="pair">
       <button class="btn primary" disabled={!redact.items.some((f) => f.on)} onclick={() => applyRedact(ed)}>
         Hide {redact.items.filter((f) => f.on).length} selected
       </button>
@@ -46,31 +41,8 @@
     </div>
     <p class="note">Check the image too: text the app can't read (handwriting, tiny print) isn't found.</p>
   {/if}
-</div>
 
 <style>
-  .redact {
-    margin: 6px 10px 4px;
-    padding: 10px 0 4px;
-    border-top: 1px solid light-dark(rgba(0, 0, 0, 0.056), rgba(255, 255, 255, 0.08));
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .redact .btn.wide,
-  .redact .btns {
-    margin: 0 2px;
-  }
-  .redact-head {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 0 2px;
-  }
-  .redact-head .muted {
-    font-size: 11px;
-    color: var(--text-5);
-  }
   .note.err {
     color: light-dark(#d70015, #ff6961);
   }

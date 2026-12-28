@@ -113,9 +113,67 @@ pub fn find(text: &str) -> Vec<Hit> {
     hits
 }
 
+static WEB: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(?:https?://|www\.)[^\s<>]+",
+        r"|\b(?:\w[\w\-]*\.)+(?:com|org|net|io|dev|co|gov|edu|uk|de|fr|es|it|eu|ca|au|nl|ch|se|us|jp|in|br|app|ai|me|info|shop|store)\b(?:/[^\s<>]*)?",
+    ))
+    .unwrap()
+});
+static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}[\-./]\d\d?[\-./]\d\d?\b").unwrap());
+/// Ends that are as likely to be a file or a word when there's nothing after them.
+const UNSURE: [&str; 6] = [".app", ".ai", ".me", ".in", ".it", ".us"];
+
+/// Web addresses, emails and phone numbers in one line, each with the link it makes.
+pub fn links(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut out: Vec<(Range<usize>, String)> = Vec::new();
+    for hit in find(text) {
+        let s = &text[hit.range.clone()];
+        match hit.kind {
+            Kind::Email => out.push((hit.range, format!("mailto:{s}"))),
+            // A date and the hour after it have as many digits as a phone number.
+            Kind::Phone if !DATE.is_match(s) => {
+                let number: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
+                out.push((hit.range, format!("tel:{number}")));
+            }
+            _ => {}
+        }
+    }
+    for m in WEB.find_iter(text) {
+        // What ends the sentence isn't part of it, nor is a bracket it stands in.
+        let mut s = m.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '"', '”', '’', '…']);
+        while s.ends_with([')', ']']) && s.matches(['(', '[']).count() < s.matches([')', ']']).count() {
+            s = &s[..s.len() - 1];
+        }
+        let lower = s.to_lowercase();
+        let whole = lower.starts_with("http://") || lower.starts_with("https://");
+        if !whole && !lower.starts_with("www.") && UNSURE.iter().any(|e| lower.ends_with(e)) {
+            continue;
+        }
+        let range = m.start()..m.start() + s.len();
+        if out.iter().any(|(r, _)| r.start < range.end && range.start < r.end) {
+            continue;
+        }
+        out.push((range, if whole { s.to_string() } else { format!("https://{s}") }));
+    }
+    out.sort_by_key(|(r, _)| r.start);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_what_can_be_clicked() {
+        let urls = |s: &str| links(s).into_iter().map(|(_, u)| u).collect::<Vec<_>>();
+        assert_eq!(urls("Email hello@harborcafe.com or call (555) 010-0142."), ["mailto:hello@harborcafe.com", "tel:5550100142"]);
+        assert_eq!(urls("The menu (harborcafe.com/menu) is on www.example.org."), ["https://harborcafe.com/menu", "https://www.example.org"]);
+        assert_eq!(urls("See https://example.com/a_(b)?c=d, please"), ["https://example.com/a_(b)?c=d"]);
+        assert_eq!(urls("café.example.com/menu"), ["https://café.example.com/menu"]);
+        assert!(urls("Open GrabThat.app, main.rs and notes.txt at 10.30").is_empty());
+        assert!(urls("2026-12-27 09:41, 4242 4242 4242 4242, 192.168.100.200").is_empty());
+    }
 
     fn kinds(text: &str) -> Vec<(Kind, &str)> {
         find(text).into_iter().map(|h| (h.kind, &text[h.range])).collect()

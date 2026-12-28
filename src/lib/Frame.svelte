@@ -69,9 +69,4 @@
       opacity: 0;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .area.fade {
-      animation: none;
-    }
-  }
 </style>

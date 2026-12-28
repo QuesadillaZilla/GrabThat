@@ -1,274 +1,360 @@
 <script lang="ts">
-  // The side panel when it's closed up: a slim strip with the settings you change most for the
-  // tool or the selection. Each opens its choices beside the strip; the rest are in the panel.
-  import { setContext } from "svelte";
-  import type { Snippet } from "svelte";
-  import ColorTile from "./panel/ColorTile.svelte";
-  import Dropdown from "./panel/Dropdown.svelte";
-  import type { Choice } from "./panel/icons";
-  import PictureSelect from "./panel/PictureSelect.svelte";
-  import { AREA_SHAPES, BLURS, CALLOUTS, DASHES, ENDS, HL_SHAPES, MAGS, MARKS, SHAPES, SPOTS, STARTS, STEP_SHAPES, TAILS } from "./props/choices";
-  import Num from "./props/Num.svelte";
-  import StampProps from "./props/StampProps.svelte";
+  // The side panel when it's closed up: a narrow strip with a tile for each part of the full menu.
+  // A tile shows what's chosen now, and opens that part beside the strip, one at a time.
+  import type { Component } from "svelte";
+  import { noAdjust } from "./adjust";
+  import CropPanel from "./CropPanel.svelte";
+  import CutPanel from "./CutPanel.svelte";
+  import EffectPicture from "./EffectPicture.svelte";
+  import ImageColors, { changedColors } from "./ImageColors.svelte";
+  import ImageEffects, { effectOf, NO_EFFECT } from "./ImageEffects.svelte";
+  import ImageRows from "./ImageRows.svelte";
+  import ImageSize from "./ImageSize.svelte";
+  import LineUp from "./LineUp.svelte";
+  import HeadIcon, { type HeadIconName } from "./panel/HeadIcon.svelte";
+  import { cutSvg, dashSvg, headSvg, shadowSvg, softShape, softSvg, type Choice } from "./panel/icons";
+  import Popout from "./panel/Popout.svelte";
+  import Swatch from "./panel/Swatch.svelte";
+  import { faint, quickSvg } from "./preview";
+  import { AREA_FILLS, AREA_SHAPES, BLURS, HL_SHAPES, MARKS, SPOTS } from "./props/choices";
+  import { shadowNow } from "./props/shadows";
+  import StampFace from "./props/StampFace.svelte";
   import QuickStyles from "./QuickStyles.svelte";
-  import { QUICK, type StyledTool } from "./styles";
+  import SaveStyle from "./SaveStyle.svelte";
+  import Shared from "./Shared.svelte";
+  import { STAMP_COLOR, takesColor } from "./stamps";
+  import { QUICK, type StyledTool, type Styles } from "./styles";
+  import { PROPS } from "./ToolPanel.svelte";
+  import { toolLabel } from "./tools";
+  import WordsPanel from "./WordsPanel.svelte";
   import type { Ed } from "./ed.svelte";
+  import type { Dash, Head, Tool } from "./doc";
 
   let { ed }: { ed: Ed } = $props();
   const st = $derived(ed.st);
   const t = $derived(st.panelTool);
   const v = $derived(st.vals);
-  setContext("menus-beside", true);
 
-  type ColorOf = { label: string; key: string; none?: boolean };
-  type PickOf = { label: string; key: string; options: Choice[] };
-  type NumOf = { label: string; key: string; min: number; max: number; step: number; unit?: string; pct?: boolean };
-  const one: ColorOf[] = [{ label: "Color", key: "color" }];
-  const COLORS: Partial<Record<StyledTool, ColorOf[]>> = {
-    arrow: one,
-    line: one,
-    pen: one,
-    highlighter: one,
-    step: one,
-    shape: [{ label: "Outline", key: "color" }, { label: "Fill", key: "fill", none: true }],
-    text: [{ label: "Text", key: "color" }, { label: "Fill", key: "bg", none: true }],
-    callout: [{ label: "Fill", key: "fill" }, { label: "Text", key: "textColor" }],
-    spotlight: [{ label: "Around", key: "dim" }],
-    magnify: [{ label: "Outline", key: "color" }],
-  };
-  const PICKS: Partial<Record<StyledTool, PickOf[]>> = {
-    arrow: [
-      { label: "Start", key: "start", options: STARTS },
-      { label: "Line", key: "dash", options: DASHES },
-      { label: "End", key: "end", options: ENDS },
-    ],
-    line: [{ label: "Line", key: "dash", options: DASHES }],
-    pen: [{ label: "Line", key: "dash", options: DASHES }],
-    shape: [{ label: "Shape", key: "shape", options: SHAPES }],
-    callout: [{ label: "Shape", key: "shape", options: CALLOUTS }, { label: "Tail", key: "tail", options: TAILS }],
-    step: [{ label: "Shape", key: "shape", options: STEP_SHAPES }],
-    blur: [{ label: "Type", key: "mode", options: BLURS }],
-    spotlight: [{ label: "Shape", key: "shape", options: SPOTS }],
-    magnify: [{ label: "Shape", key: "shape", options: MAGS }],
-  };
-  const width = { label: "Width", key: "width", min: 1, max: 24, step: 0.5, unit: "pt" };
-  const NUMS: Partial<Record<StyledTool, NumOf>> = {
-    arrow: width,
-    line: width,
-    pen: width,
-    shape: { ...width, min: 0 },
-    highlighter: { ...width, min: 4, max: 48, step: 1 },
-    text: { label: "Size", key: "size", min: 8, max: 120, step: 1, unit: "pt" },
-    callout: { label: "Size", key: "size", min: 8, max: 120, step: 1, unit: "pt" },
-    step: { label: "Size", key: "size", min: 8, max: 60, step: 1, unit: "pt" },
-    blur: { label: "Intensity", key: "intensity", min: 1, max: 10, step: 1 },
-    spotlight: { label: "Darkness", key: "dimOpacity", min: 0, max: 95, step: 5, pct: true },
-    magnify: { label: "Zoom", key: "zoom", min: 1.25, max: 6, step: 0.25, unit: "×" },
+  /** What a tile shows. */
+  type Face = { svg: string } | { icon: HeadIconName } | { text: string } | { colors: string[] } | { style: StyledTool } | { effect: true } | { stamp: string };
+  type Item = {
+    /** The part of the settings it opens (see PROPS). */
+    id: string;
+    name: string;
+    /** Over what it opens, if that says more than the name. */
+    title?: string;
+    face: Face;
+    /** What it opens, unless it's a part of the tool's settings. */
+    body?: Component<{ ed: Ed; part?: string }>;
+    /** Or what it does at once. */
+    act?: () => unknown;
+    on?: boolean;
+    off?: boolean;
   };
 
-  const colors = $derived<ColorOf[]>(
-    !t ? (st.picked.some((a) => "color" in a) ? one : []) : t === "blur" ? (v.mode === "solid" ? one : []) : (COLORS[t] ?? []),
+  const pic = (all: Choice[], id: unknown) => ({ svg: (all.find((c) => c.id === id) ?? all[0]).svg });
+  const x = (n: unknown) => Math.round((n as number) * 10) / 10;
+  const color = (...keys: string[]): Face => ({ colors: keys });
+
+  /** A tool's tiles, without its Quick Styles. */
+  function tiles(t: StyledTool): Item[] {
+    const line: Item = { id: "line", name: "Line", face: { svg: dashSvg(v.dash as Dash) } };
+    const one = (title: string): Item => ({ id: "colors", name: "Color", title, face: color("color") });
+    switch (t) {
+      case "arrow":
+      case "line": {
+        const head = v.end !== "none" ? headSvg(v.end as Head, "end") : v.start !== "none" ? headSvg(v.start as Head, "start") : null;
+        return [one("Color and shadow"), { ...line, title: "Line and ends", face: head && v.dash === "solid" ? { svg: head } : line.face }];
+      }
+      case "pen":
+        return [one("Color and shadow"), line];
+      case "text":
+        return [{ id: "colors", name: "Colors", face: color("color", "outline") }, { id: "font", name: "Font", face: { text: "Aa" } }];
+      case "callout":
+        return [
+          { id: "colors", name: "Colors", face: color("fill", "color", "textColor") },
+          { id: "shape", name: "Shape", title: "Shape and tail", face: { svg: softSvg(v.shape as string, v.tail as string) } },
+          { id: "font", name: "Font", face: { text: "Aa" } },
+        ];
+      case "shape":
+        return [{ id: "colors", name: "Colors", face: color("fill", "color") }, { id: "shape", name: "Shape", face: { svg: softShape(v.shape as string) } }];
+      case "step":
+        return [{ id: "colors", name: "Colors", face: color("color", "textColor") }, { id: "number", name: "Number", title: "Shape and number", face: { text: String(v.seq)[0] } }];
+      case "highlighter":
+        return [{ ...one("Color") }, { id: "draw", name: "Draw", title: "Draw with", face: v.draw === "shape" ? pic(HL_SHAPES, v.shape) : pic(MARKS, v.draw) }];
+      case "magnify":
+        return [one("Color and shadow"), { id: "zoom", name: "Zoom", title: "Shape and zoom", face: { text: `${x(v.zoom)}×` } }];
+      case "spotlight":
+        return [{ ...one("Surround"), face: color("dim") }, { id: "shape", name: "Shape", title: "Shape and darkness", face: pic(SPOTS, v.shape) }];
+      case "blur": {
+        const kind = BLURS.find((b) => b.id === v.mode) ?? BLURS[0];
+        return [{ id: "kind", name: kind.name ?? kind.label, title: "Blur", face: { svg: kind.svg } }, { id: "area", name: "Area", title: "Where to blur", face: pic(HL_SHAPES, v.shape) }];
+      }
+      case "stamp": {
+        const paint = takesColor(v.value);
+        return [
+          { id: "stamp", name: "Stamp", face: { stamp: v.value as string } },
+          paint ? one("Color and shadow") : { id: "colors", name: "Shadow", face: { svg: shadowSvg(dir) } },
+          { id: "size", name: "Size", title: "Size and opacity", face: { text: String(Math.round(v.size as number)) } },
+        ];
+      }
+      case "area": {
+        const shadow: Item = { id: "shadow", name: "Shadow", face: { svg: shadowSvg(dir) } };
+        if (st.selected) return [{ id: "shape", name: st.selected.type === "picture" ? "Picture" : "Piece", face: { icon: "image" } }, shadow];
+        const { shape, fill } = st.styles.area;
+        return [{ id: "shape", name: "Shape", face: pic(AREA_SHAPES, shape) }, { id: "hole", name: "Hole", face: pic(AREA_FILLS, fill) }, shadow];
+      }
+    }
+  }
+  const dir = $derived.by(() => {
+    const s = shadowNow(ed);
+    return !s.now || s.mixed("dir") ? 0 : s.now.dir;
+  });
+
+  const items = $derived.by<Item[]>(() => {
+    if (st.panelTab === "image")
+      return [
+        { id: "effects", name: "Effects", title: "Quick Effects", face: { effect: true }, body: ImageEffects },
+        { id: "image", name: "Image", face: { icon: "shared" }, body: ImageRows },
+        { id: "adjust", name: "Colors", face: { icon: "colors" }, body: ImageColors },
+        { id: "size", name: "Size", face: { text: String(st.outW) }, body: ImageSize },
+      ];
+    const lineup: Item[] = st.many ? [{ id: "lineup", name: "Line up", title: `Line up ${st.picked.length} items`, face: { icon: "lineup" }, body: LineUp }] : [];
+    if (t) return [...lineup, ...(QUICK[t].length ? [{ id: "styles", name: "Styles", title: "Quick Styles", face: { style: t } } satisfies Item] : []), ...tiles(t)];
+    if (st.many) return [...lineup, { id: "shared", name: "Shared", title: "What they share", face: st.shared("color").length ? color("color") : { icon: "shared" }, body: Shared }];
+    if (st.tool === "crop") {
+      const size: Item = { id: "size", name: "Size", face: { icon: "size" }, body: CropPanel };
+      return st.doc.crop
+        ? [{ id: "crop", name: "Crop", face: { icon: "done" }, act: () => ed.pickTool("select") }, { id: "cancel", name: "Cancel", face: { icon: "cancel" }, act: ed.cancelCrop }, size]
+        : [size];
+    }
+    if (st.tool === "cut") {
+      const { axis } = st.cutOpts;
+      return [
+        { id: "cut", name: axis === "y" ? "Rows" : "Columns", title: "Cut Out", face: { svg: cutSvg(axis) }, body: CutPanel },
+        { id: "cuts", name: "Cuts", face: { text: String(st.doc.cuts.length) }, body: CutPanel },
+      ];
+    }
+    if (st.tool === "words")
+      return [
+        { id: "words", name: "Words", title: "Selected words", face: { text: "Abc" }, body: WordsPanel },
+        { id: "copy", name: "Copy", face: { icon: "copy" }, act: ed.words.copy, off: !ed.words.selected },
+        { id: "copyall", name: "Copy all", face: { icon: "copyall" }, act: ed.words.copyAll, off: !ed.words.any },
+        { id: "done", name: "Done", face: { icon: "done" }, act: ed.words.toggle },
+      ];
+    return [{ id: "snap", name: "Snapping", face: { icon: "snap" }, act: () => (st.snap = !st.snap), on: st.snap }];
+  });
+
+  /** What it's for: the icon and name at the top. */
+  const head = $derived<{ icon?: HeadIconName; tool?: Tool; name: string }>(
+    st.panelTab === "image"
+      ? { icon: "image", name: "Image" }
+      : st.many && !t
+        ? { icon: "shared", name: `${st.picked.length} items` }
+        : st.tool === "words" && !t
+          ? { icon: "words", name: "Grab Text" }
+          : { tool: t ?? st.tool, name: toolLabel(t ?? st.tool) },
   );
-  const picks = $derived<PickOf[]>(
-    !t
-      ? []
-      : t === "highlighter"
-        ? v.draw === "shape"
-          ? [{ label: "Shape", key: "shape", options: HL_SHAPES }]
-          : []
-        : t === "area"
-          ? st.selected
-            ? []
-            : [{ label: "Shape", key: "shape", options: AREA_SHAPES }]
-          : (PICKS[t] ?? []),
-  );
-  const num = $derived<NumOf | null>(!t || (t === "highlighter" && v.draw === "shape") || (t === "blur" && v.mode === "solid") ? null : (NUMS[t] ?? null));
-  const rows = $derived(st.cutOpts.axis === "y");
-  const amount = $derived(num ? `${Math.round((v[num.key] as number) * (num.pct ? 100 : 1) * 10) / 10}${num.pct ? "%" : num.unit === "×" ? "×" : ""}` : "");
+
+  // ---- What's open -------------------------------------------------------------------------------
+
+  let open = $state<string | null>(null);
+  let btns = $state<Record<string, HTMLButtonElement | null>>({});
+  const now = $derived(items.find((i) => i.id === open && !i.act) ?? null);
+  const Body = $derived(now?.body ?? (t && PROPS[t]));
+  const at = $derived(open ? btns[open] : null);
+  /** It closes when the settings become another tool's. */
+  const whose = $derived(`${st.panelTab} ${t ?? st.tool} ${st.many}`);
+  $effect(() => {
+    void whose;
+    return () => (open = null);
+  });
+  const press = (i: Item) => (i.act ? i.act() : (open = open === i.id ? null : i.id));
+  const look = (t: StyledTool) => st.lookOf(t) as unknown as Styles[StyledTool];
 </script>
 
-{#snippet item(label: string, control: Snippet)}
-  <div class="item">{@render control()}<span aria-hidden="true">{label}</span></div>
+{#snippet face(f: Face)}
+  {#if "svg" in f}{@html f.svg}
+  {:else if "icon" in f}<HeadIcon name={f.icon} size={20} />
+  {:else if "text" in f}<b class={{ long: f.text.length > 3 }}>{f.text}</b>
+  {:else if "stamp" in f}<StampFace value={f.stamp} color={(v.color as string) ?? STAMP_COLOR} />
+  {:else if "effect" in f}<EffectPicture canvas={(effectOf(ed) ?? NO_EFFECT).canvas} />
+  {:else if "style" in f}<span class={["q", faint(f.style, look(f.style))]}>{@html quickSvg(f.style, look(f.style))}</span>
+  {:else}
+    <span class="stack">
+      {#each f.colors as key (key)}<Swatch look={f.colors.length > 1 ? "half" : "small"} value={(v[key] as string | null) ?? null} auto={key === "textColor" && t === "step"} mixed={st.mixed(key) ? (st.shared(key) as (string | null)[]) : undefined} open={false} />{/each}
+    </span>
+  {/if}
 {/snippet}
 
-{#snippet button(label: string, tip: string, d: string, act: () => unknown)}
-  <button class="tool" title={tip} aria-label={tip} onclick={act}>
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
-    <span aria-hidden="true">{label}</span>
-  </button>
-{/snippet}
-
-<div class="slim">
-  <button class="open" title="Show all settings" aria-label="Show all settings" onclick={() => ed.view.showPanel(true)}>
+<div class="strip">
+  <button class="full" title="Show the full menu" aria-label="Show the full menu" onclick={() => ed.view.showPanel(true)}>
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 5l-7 7 7 7M11 5l-7 7 7 7" /></svg>
   </button>
-
-  {#if t && QUICK[t].length}
-    {#snippet styles()}
-      <Dropdown label="Quick Styles" width={284}>
-        {#snippet face()}
-          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="7.5" r="4" fill="#ff3b30" /><circle cx="16.5" cy="7.5" r="4" fill="#ffd60a" /><circle cx="7.5" cy="16.5" r="4" fill="#0a84ff" /><circle cx="16.5" cy="16.5" r="4" fill="#30d158" /></svg>
-        {/snippet}
-        {#snippet menu()}<QuickStyles {ed} {t} />{/snippet}
-      </Dropdown>
-    {/snippet}
-    {@render item("Styles", styles)}
-  {/if}
-
-  {#if t === "highlighter" && (!st.selected || st.tool === "highlighter")}
-    {#snippet mark()}<PictureSelect label="Draw with" value={(v.draw as string) ?? "pen"} options={MARKS} onpick={ed.s.pickMark} width={170} />{/snippet}
-    {@render item("Draw", mark)}
-  {/if}
-
-  {#each colors as c (c.key)}
-    {#snippet color()}<ColorTile compact label={c.label} value={v[c.key] as string | null} allowNone={c.none} onpick={(x) => (c.none || x) && ed.s.setProp(c.key, x)} />{/snippet}
-    {@render item(c.label, color)}
+  <div class="whose"><HeadIcon name={head.icon} tool={head.tool} size={20} /><b>{head.name}</b></div>
+  <hr />
+  {#each items as i (i.id)}
+    <div class="item">
+      <button
+        bind:this={btns[i.id]}
+        class={{ open: open === i.id, on: i.on }}
+        title={i.title ?? i.name}
+        aria-label={i.title ?? i.name}
+        aria-haspopup={i.act ? undefined : "dialog"}
+        aria-expanded={i.act ? undefined : open === i.id}
+        aria-pressed={i.on}
+        disabled={i.off}
+        onclick={() => press(i)}>{@render face(i.face)}</button
+      >
+      <span aria-hidden="true">{i.name}</span>
+    </div>
   {/each}
-
-  {#each picks as p (p.key)}
-    {#snippet shape()}<PictureSelect label={p.label} value={v[p.key] as string} options={p.options} onpick={(id) => ed.s.setProp(p.key, id)} width={180} />{/snippet}
-    {@render item(p.label, shape)}
-  {/each}
-
-  {#if t === "stamp"}
-    {#snippet stamp()}
-      <Dropdown label="Stamp" width={284}>
-        {#snippet face()}
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" /></svg>
-        {/snippet}
-        {#snippet menu()}<StampProps {ed} />{/snippet}
-      </Dropdown>
-    {/snippet}
-    {@render item("Stamp", stamp)}
-  {/if}
-
-  {#each num ? [num] : [] as n (n.key)}
-    {#snippet size()}
-      <Dropdown label="{n.label}: {amount}" width={280}>
-        {#snippet face()}<span class="amount">{amount}</span>{/snippet}
-        {#snippet menu()}<Num {ed} {...n} />{/snippet}
-      </Dropdown>
-    {/snippet}
-    {@render item(n.label, size)}
-  {/each}
-
-  {#if st.tool === "crop" && st.doc.crop}
-    {@render button("Crop", "Crop to this part", "M5 12.5l4.5 4.5L19 7.5", () => ed.pickTool("select"))}
-    {@render button("Cancel", "Cancel cropping", "M6 6l12 12M18 6L6 18", ed.cancelCrop)}
-  {:else if st.tool === "cut"}
-    {@render button(rows ? "Rows" : "Columns", rows ? "Removing rows. Click for columns" : "Removing columns. Click for rows", rows ? "M3 9h18M3 15h18M4 4h16M4 20h16" : "M9 3v18M15 3v18M4 4v16M20 4v16", () => (st.cutOpts.axis = rows ? "x" : "y"))}
-  {/if}
-
-  {#if st.selected}
-    {@render button("Delete", st.many ? `Delete these ${st.picked.length}` : "Delete", "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3", () => ed.s.removeSelected())}
-  {/if}
 </div>
 
+{#snippet beside()}
+  {#if open === "styles" && t}<SaveStyle {ed} {t} />
+  {:else if open === "effects" && effectOf(ed) !== NO_EFFECT}<button class="link" title="Take every effect off" onclick={() => ed.s.applyEffect(NO_EFFECT)}>Remove</button>
+  {:else if open === "adjust" && changedColors(ed)}<button class="link" onclick={() => ed.s.setAdjust(noAdjust())}>Reset all</button>{/if}
+{/snippet}
+
+{#if now && at}
+  {#key now.id}
+    <Popout title={now.title ?? now.name} {at} action={beside} onclose={() => (open = null)}>
+      {#if now.id === "styles" && t}<QuickStyles {ed} {t} />
+      {:else if Body}<Body {ed} part={now.id} />{/if}
+    </Popout>
+  {/key}
+{/if}
+
 <style>
-  .slim {
+  .strip {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 8px;
     min-height: 0;
-    padding: 8px 0 10px;
+    padding: 4px 0 10px;
     overflow-y: auto;
     overflow-x: hidden;
     scrollbar-width: none;
   }
-  .slim::-webkit-scrollbar {
+  .strip::-webkit-scrollbar {
     display: none;
   }
-  .slim > * {
+  .strip > * {
     flex-shrink: 0;
   }
-  .item,
-  .tool {
-    width: 56px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-  }
-  .item > span,
-  .tool > span {
-    font-size: 10.5px;
-    line-height: 1.1;
-    color: var(--text-4);
-    white-space: nowrap;
-  }
-  .open,
-  .tool {
+  button {
     padding: 0;
     border: 0;
-    border-radius: 8px;
-    background: none;
     font: inherit;
-    color: var(--text-2);
     cursor: default;
   }
-  .open {
+  button:focus-visible {
+    outline: 2px solid var(--azure);
+    outline-offset: 1px;
+  }
+  .full {
     width: 40px;
-    height: 26px;
+    height: 24px;
+    border-radius: 7px;
     display: grid;
     place-items: center;
+    background: none;
     color: var(--text-4);
   }
-  .tool {
-    padding: 6px 0 5px;
+  .full:hover {
+    background: var(--tile-hover);
   }
-  .open:hover,
-  .tool:hover {
-    background: light-dark(rgba(0, 0, 0, 0.056), rgba(255, 255, 255, 0.08));
+  .whose {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    margin-top: -4px;
+    color: var(--text);
   }
-  .open:focus-visible,
-  .tool:focus-visible {
-    outline: 2px solid var(--azure);
-    outline-offset: -2px;
-  }
-  /* Every control is the same small square; the strip has no room for their arrows. */
-  .item :global(button.dd.dd) {
-    flex: none;
-    width: 40px;
-    height: 34px;
-    padding: 0;
-  }
-  .item :global(button.dd > .caret) {
-    display: none;
-  }
-  .item :global(button.dd > .face svg) {
-    max-width: 28px;
-    height: auto;
-  }
-  .amount {
-    font-size: 13px;
+  .whose b {
+    font-size: 11px;
     font-weight: 600;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  hr {
+    width: 40px;
+    height: 1px;
+    margin: 0;
+    border: 0;
+    background: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12));
+  }
+  .item {
+    display: grid;
+    justify-items: center;
+    gap: 3px;
+    font-size: 11px;
+    line-height: 13px;
+    white-space: nowrap;
+    color: var(--text-3);
+  }
+  .item button {
+    width: 46px;
+    height: 42px;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+    background: var(--tile);
+    color: var(--text);
+  }
+  .item button:hover:not(:disabled) {
+    background: var(--tile-hover);
+  }
+  .item button.on {
+    background: var(--chosen);
+  }
+  .item button.open {
+    box-shadow: 0 0 0 2px var(--azure);
+  }
+  .item button:disabled {
+    opacity: 0.4;
+  }
+  .strip :global(svg) {
+    margin: 0;
+  }
+  .item :global(svg:not([width="20"], [width="30"])) {
+    width: 34px;
+    height: 24px;
+    overflow: visible;
+  }
+  .item b {
+    font-size: 15px;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
-  /* A short window: the names are in their tips, then everything gets a little smaller, so the
-     most a tool has (Arrow, with one selected) fits without scrolling. */
-  @media (max-height: 720px) {
-    .item > span,
-    .tool > span {
+  .item b.long {
+    font-size: 13px;
+  }
+  .q {
+    display: contents;
+  }
+  .stack {
+    display: flex;
+  }
+  .stack > :global(* + *) {
+    margin-left: -8px;
+  }
+  /* A short window: the names are in their tips, then everything gets a little smaller, so all of
+     a tool's tiles fit without scrolling. */
+  @media (max-height: 560px) {
+    .item > span:last-child {
       display: none;
-    }
-    .slim {
-      gap: 6px;
     }
   }
   @media (max-height: 520px) {
-    .slim {
-      gap: 3px;
-      padding: 4px 0;
+    .strip {
+      gap: 4px;
+      padding-bottom: 6px;
     }
-    .open {
-      height: 20px;
-    }
-    .item :global(button.dd.dd) {
-      height: 26px;
-    }
-    .tool {
-      padding: 4px 0;
+    .item button {
+      height: 32px;
     }
   }
 </style>

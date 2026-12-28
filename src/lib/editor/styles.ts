@@ -1,9 +1,11 @@
 // Tool defaults and Quick Styles (Snagit-style preset galleries, PRD ED-18).
 // Sizes here are in points; the editor multiplies them by the capture's scale.
 
-import type { CalloutShape, Dash, FontId, Head, Shadow, StepSeq, StepShape, TailKind, Tool } from "./doc";
+import type { AreaShape } from "./region";
+import { freeName, NAME_MAX, styleName } from "./styleNames";
+import type { Align, CalloutShape, Dash, FontId, Head, Shadow, StepSeq, StepShape, TailKind, Tool } from "./doc";
 
-export type LineStyle = { color: string; width: number; dash: Dash; start: Head; end: Head; headSize: number; taper: boolean; opacity: number; shadow: Shadow };
+export type LineStyle = { color: string; width: number; dash: Dash; start: Head; end: Head; /** Each end's head has its own size. */ startSize: number; headSize: number; taper: boolean; opacity: number; shadow: Shadow };
 export type ShapeStyle = { shape: "rect" | "rounded" | "ellipse" | "polygon"; color: string; fill: string | null; width: number; dash: Dash; opacity: number; shadow: Shadow };
 export type TextToolStyle = {
   color: string;
@@ -15,7 +17,9 @@ export type TextToolStyle = {
   bold: boolean;
   italic: boolean;
   underline: boolean;
-  align: "left" | "center" | "right";
+  strike: boolean;
+  spacing: number;
+  align: Align;
   opacity: number;
   shadow: Shadow;
 };
@@ -34,19 +38,21 @@ export type CalloutStyle = {
   bold: boolean;
   italic: boolean;
   underline: boolean;
-  align: "left" | "center" | "right";
+  strike: boolean;
+  spacing: number;
+  align: Align;
   opacity: number;
   shadow: Shadow;
 };
 export type StepStyle = { color: string; textColor: string | null; size: number; shape: StepShape; seq: StepSeq; opacity: number; shadow: Shadow };
-export type StampStyle = { value: string; size: number; opacity: number; shadow: Shadow };
+export type StampStyle = { value: string; color: string; size: number; opacity: number; shadow: Shadow };
 export type PenStyle = { color: string; width: number; dash: Dash; opacity: number; shadow: Shadow };
 /** How a highlight is drawn: freehand with a pen, a straight line, or a dragged-out `shape`. */
-export type HighlightShape = "rect" | "rounded" | "ellipse";
+export type HighlightShape = AreaShape;
 export type HighlightDraw = "pen" | "line" | "shape";
 export type HighlighterStyle = { color: string; width: number; draw: HighlightDraw; shape: HighlightShape };
-export type BlurStyle = { mode: "pixelate" | "blur" | "solid" | "noise"; color: string; intensity: number };
-export type SpotlightStyle = { shape: "rect" | "rounded" | "ellipse"; dim: string; dimOpacity: number; blur: number };
+export type BlurStyle = { shape: AreaShape; mode: "pixelate" | "blur" | "solid" | "noise"; color: string; intensity: number };
+export type SpotlightStyle = { shape: AreaShape; dim: string; dimOpacity: number; blur: number };
 export type AreaStyle = { shape: "rect" | "ellipse" | "free"; fill: "auto" | "clear" | "color"; color: string; opacity: number; shadow: Shadow };
 export type MagnifyStyle = { zoom: number; shape: "circle" | "square"; color: string; width: number; connect: boolean; shadow: Shadow };
 
@@ -67,11 +73,11 @@ export type Styles = {
 };
 
 export type StyledTool = keyof Styles;
-export const isStyled = (t: Tool): t is StyledTool => t !== "select" && t !== "crop" && t !== "cut";
+export const isStyled = (t: Tool): t is StyledTool => t !== "select" && t !== "crop" && t !== "cut" && t !== "words";
 
 export const defaultStyles = (): Styles => ({
-  arrow: { color: "#FF3B30", width: 5, dash: "solid", start: "none", end: "arrow", headSize: 1, taper: false, opacity: 1, shadow: true },
-  line: { color: "#FF3B30", width: 4, dash: "solid", start: "none", end: "none", headSize: 1, taper: false, opacity: 1, shadow: false },
+  arrow: { color: "#FF3B30", width: 5, dash: "solid", start: "none", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: true },
+  line: { color: "#FF3B30", width: 4, dash: "solid", start: "none", end: "none", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false },
   shape: { shape: "rounded", color: "#FF3B30", fill: null, width: 4, dash: "solid", opacity: 1, shadow: true },
   text: {
     color: "#FF3B30",
@@ -83,6 +89,8 @@ export const defaultStyles = (): Styles => ({
     bold: true,
     italic: false,
     underline: false,
+    strike: false,
+    spacing: 1.2,
     align: "left",
     opacity: 1,
     shadow: true,
@@ -102,16 +110,18 @@ export const defaultStyles = (): Styles => ({
     bold: true,
     italic: false,
     underline: false,
+    strike: false,
+    spacing: 1.25,
     align: "center",
     opacity: 1,
     shadow: true,
   },
   step: { color: "#FF3B30", textColor: null, size: 18, shape: "circle", seq: "123", opacity: 1, shadow: true },
-  stamp: { value: "icon:check", size: 44, opacity: 1, shadow: true },
+  stamp: { value: "icon:check", color: "#FF3B30", size: 44, opacity: 1, shadow: true },
   pen: { color: "#FF3B30", width: 4, dash: "solid", opacity: 1, shadow: false },
   highlighter: { color: "#FFD60A", width: 18, draw: "pen", shape: "rect" },
   // Scramble, not pixelate: pixelated short text (a card number) can be matched back.
-  blur: { mode: "noise", color: "#1C1C1E", intensity: 5 },
+  blur: { shape: "rect", mode: "noise", color: "#1C1C1E", intensity: 5 },
   spotlight: { shape: "rounded", dim: "#000000", dimOpacity: 0.6, blur: 0 },
   magnify: { zoom: 2, shape: "circle", color: "#FFFFFF", width: 4, connect: true, shadow: true },
   area: { shape: "rect", fill: "clear", color: "#FFFFFF", opacity: 1, shadow: false },
@@ -126,76 +136,84 @@ const P = "#BF5AF2";
 const K = "#1C1C1E";
 const W = "#FFFFFF";
 
-export type Quick<S> = { name: string; style: Partial<S> };
+const C = "#64D2FF";
+const M = "#FF6FD8";
 
-/** Preset galleries. Each applies on top of the tool's current style. */
+/** `short`: the name under its picture, if the full one doesn't fit. */
+export type Quick<S> = { name: string; short?: string; style: Partial<S> };
+
+/** Preset galleries. Each applies on top of the tool's current style. No two of a tool's have the
+ *  same color, so they're easy to tell apart (Spotlight's only darken). */
 export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
   arrow: [
-    ...[R, Y, G, B, P, K].map((c) => ({ name: "Arrow", style: { color: c, end: "arrow" as Head, start: "none" as Head, taper: false, dash: "solid" as Dash, width: 5 } })),
-    ...[R, B].map((c) => ({ name: "Tapered", style: { color: c, end: "arrow" as Head, start: "none" as Head, taper: true, dash: "solid" as Dash, width: 9 } })),
+    { name: "Arrow", style: { color: R, start: "none", end: "arrow", taper: false, dash: "solid", width: 5 } },
+    { name: "Tapered", style: { color: O, start: "none", end: "arrow", taper: true, dash: "solid", width: 9 } },
     { name: "Double", style: { color: K, start: "arrow", end: "arrow", taper: false, dash: "solid", width: 4 } },
-    { name: "Dashed", style: { color: R, start: "none", end: "open", taper: false, dash: "dash", width: 4 } },
+    { name: "Dashed", style: { color: G, start: "none", end: "open", taper: false, dash: "dash", width: 4 } },
     { name: "Dotted", style: { color: B, start: "circle", end: "triangle", taper: false, dash: "dot", width: 4 } },
     { name: "Pointer", style: { color: W, start: "circle", end: "arrow", taper: false, dash: "solid", width: 5, shadow: true } },
   ],
   line: [
-    ...[R, Y, G, B, K, W].map((c) => ({ name: "Line", style: { color: c, start: "none" as Head, end: "none" as Head, dash: "solid" as Dash } })),
-    { name: "Dashed", style: { color: R, dash: "dash", start: "none", end: "none" } },
-    { name: "Dotted", style: { color: K, dash: "dot", start: "none", end: "none" } },
+    { name: "Line", style: { color: R, start: "none", end: "none", dash: "solid" } },
+    { name: "Dashed", style: { color: G, dash: "dash", start: "none", end: "none" } },
+    { name: "Dotted", style: { color: O, dash: "dot", start: "none", end: "none" } },
     { name: "Measure", style: { color: B, dash: "solid", start: "bar", end: "bar", width: 3 } },
-    { name: "Dots", style: { color: R, dash: "solid", start: "circle", end: "circle", width: 3 } },
+    { name: "Dots", style: { color: K, dash: "solid", start: "circle", end: "circle", width: 3 } },
   ],
   shape: [
-    ...[R, Y, G, B, P, K].map((c) => ({ name: "Frame", style: { shape: "rounded" as const, color: c, fill: null, dash: "solid" as Dash, width: 4 } })),
-    { name: "Ellipse", style: { shape: "ellipse", color: R, fill: null, dash: "solid", width: 4 } },
+    { name: "Frame", style: { shape: "rounded", color: R, fill: null, dash: "solid", width: 4 } },
+    { name: "Ellipse", style: { shape: "ellipse", color: P, fill: null, dash: "solid", width: 4 } },
     { name: "Dashed", style: { shape: "rect", color: B, fill: null, dash: "dash", width: 3 } },
-    { name: "Filled", style: { shape: "rounded", color: R, fill: R + "40", dash: "solid", width: 3 } },
+    { name: "Filled", style: { shape: "rounded", color: O, fill: O + "40", dash: "solid", width: 3 } },
     { name: "Block", style: { shape: "rect", color: K, fill: K, dash: "solid", width: 0 } },
     { name: "Box", style: { shape: "rect", color: W, fill: W, dash: "solid", width: 0 } },
     { name: "Polygon", style: { shape: "polygon", color: G, fill: G + "33", dash: "solid", width: 3 } },
   ],
   text: [
     { name: "Red", style: { color: R, outline: W, outlineWidth: 0, bg: null, font: "system", bold: true, shadow: true } },
-    { name: "Outlined", style: { color: W, outline: K, outlineWidth: 3, bg: null, font: "system", bold: true, shadow: false } },
+    { name: "Outlined", style: { color: G, outline: K, outlineWidth: 3, bg: null, font: "system", bold: true, shadow: false } },
     { name: "Black", style: { color: K, outline: null, outlineWidth: 0, bg: null, font: "system", bold: true, shadow: false } },
-    { name: "Label", style: { color: W, outline: null, outlineWidth: 0, bg: K, font: "system", bold: true, shadow: true } },
+    { name: "Label", style: { color: K, outline: null, outlineWidth: 0, bg: O, font: "system", bold: true, shadow: true } },
     { name: "Tag", style: { color: K, outline: null, outlineWidth: 0, bg: Y, font: "rounded", bold: true, shadow: true } },
-    { name: "Note", style: { color: R, outline: null, outlineWidth: 0, bg: null, font: "marker", bold: false, shadow: false } },
+    { name: "Note", style: { color: P, outline: null, outlineWidth: 0, bg: null, font: "marker", bold: false, shadow: false } },
     { name: "Hand", style: { color: B, outline: null, outlineWidth: 0, bg: null, font: "hand", bold: true, shadow: false } },
     { name: "Meme", style: { color: W, outline: K, outlineWidth: 4, bg: null, font: "impact", bold: false, shadow: false } },
   ],
   callout: [
-    ...[R, P, G, O].map((c) => ({ name: "Bubble", style: { fill: c, textColor: W, color: W, width: 0, shape: "rounded" as const, tail: "wedge" as const } })),
-    ...[R, P, G, O].map((c) => ({ name: "Outline", style: { fill: W, textColor: K, color: c, width: 3, shape: "rounded" as const, tail: "wedge" as const } })),
-    { name: "Arrow tail", style: { fill: B, textColor: W, color: B, width: 0, shape: "rounded", tail: "line", head: "arrow" } },
+    { name: "Bubble", style: { fill: R, textColor: W, color: W, width: 0, shape: "rounded", tail: "wedge" } },
+    { name: "Outline", style: { fill: W, textColor: K, color: P, width: 3, shape: "rounded", tail: "wedge" } },
+    { name: "Arrow tail", short: "Arrow", style: { fill: B, textColor: W, color: B, width: 0, shape: "rounded", tail: "line", head: "arrow" } },
     { name: "Pill", style: { fill: K, textColor: W, color: K, width: 0, shape: "pill", tail: "line", head: "circle" } },
     { name: "Thought", style: { fill: W, textColor: K, color: K, width: 2, shape: "oval", tail: "bubbles" } },
     { name: "Sticky", style: { fill: Y, textColor: K, color: K, width: 0, shape: "rect", tail: "wedge", font: "marker", bold: false } },
-    { name: "Label, no tail", style: { fill: R, textColor: W, color: W, width: 0, shape: "rounded", tail: "none" } },
-    { name: "Outlined label, no tail", style: { fill: W, textColor: K, color: B, width: 3, shape: "rounded", tail: "none" } },
-    { name: "Pill, no tail", style: { fill: K, textColor: W, color: K, width: 0, shape: "pill", tail: "none" } },
-    { name: "Sticky, no tail", style: { fill: Y, textColor: K, color: K, width: 0, shape: "rect", tail: "none", font: "marker", bold: false } },
+    { name: "Label, no tail", short: "Label", style: { fill: G, textColor: K, color: W, width: 0, shape: "rounded", tail: "none" } },
+    { name: "Outlined label, no tail", short: "Outlined", style: { fill: W, textColor: K, color: M, width: 3, shape: "rounded", tail: "none" } },
+    { name: "Pill, no tail", short: "Capsule", style: { fill: C, textColor: K, color: C, width: 0, shape: "pill", tail: "none" } },
+    { name: "Sticky, no tail", short: "Note", style: { fill: O, textColor: K, color: K, width: 0, shape: "rect", tail: "none", font: "marker", bold: false } },
   ],
   step: [
-    ...[R, B, G, P, K].map((c) => ({ name: "Number", style: { color: c, shape: "circle" as const, seq: "123" as const } })),
+    { name: "Number", style: { color: R, shape: "circle", seq: "123" } },
     { name: "Letters", style: { color: O, shape: "circle", seq: "ABC" } },
     { name: "Square", style: { color: B, shape: "square", seq: "123" } },
-    { name: "Pin", style: { color: R, shape: "pin", seq: "123" } },
+    { name: "Pin", style: { color: P, shape: "pin", seq: "123" } },
   ],
   stamp: [],
-  pen: [...[R, Y, G, B, K, W].map((c) => ({ name: "Pen", style: { color: c, dash: "solid" as Dash } })), { name: "Dashed", style: { color: R, dash: "dash" } }],
+  pen: [
+    { name: "Pen", style: { color: R, dash: "solid" } },
+    { name: "Dashed", style: { color: B, dash: "dash" } },
+  ],
   highlighter: [
-    ...[Y, G, "#64D2FF", "#FF6FD8", O].map((c) => ({ name: "Pen", style: { color: c, draw: "pen" as const } })),
-    { name: "Line", style: { color: Y, draw: "line" as const } },
-    { name: "Box", style: { color: Y, draw: "shape" as const, shape: "rect" as const } },
-    { name: "Oval", style: { color: Y, draw: "shape" as const, shape: "ellipse" as const } },
+    { name: "Pen", style: { color: Y, draw: "pen" } },
+    { name: "Line", style: { color: G, draw: "line" } },
+    { name: "Box", style: { color: C, draw: "shape", shape: "rect" } },
+    { name: "Oval", style: { color: M, draw: "shape", shape: "ellipse" } },
   ],
   // Its few looks are just its settings, so it has no gallery.
   blur: [],
   spotlight: [
     { name: "Dim", style: { dim: "#000000", dimOpacity: 0.6, blur: 0, shape: "rounded" } },
     { name: "Dim + blur", style: { dim: "#000000", dimOpacity: 0.45, blur: 6, shape: "rounded" } },
-    { name: "Fade white", style: { dim: "#FFFFFF", dimOpacity: 0.7, blur: 0, shape: "rect" } },
+    { name: "Fade white", short: "White", style: { dim: "#FFFFFF", dimOpacity: 0.7, blur: 0, shape: "rect" } },
     { name: "Oval", style: { dim: "#000000", dimOpacity: 0.6, blur: 0, shape: "ellipse" } },
   ],
   magnify: [
@@ -206,15 +224,44 @@ export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
   area: [],
 };
 
+/** Whether a look has everything a Quick Style sets. */
+export function hasStyle(look: Look, style: Look): boolean {
+  const keys = Object.keys(style);
+  const upper = (l: Look) => Object.fromEntries(keys.map((k) => [k, typeof l[k] === "string" && l[k].startsWith("#") ? l[k].toUpperCase() : (l[k] ?? null)]));
+  return sameLook(upper(look), upper(style));
+}
+
+/** The Quick Style a look has, if any. */
+export const quickOf = (t: StyledTool, look: Look) => (QUICK[t] as Quick<Look>[]).find((q) => hasStyle(look, q.style)) ?? null;
+
+/** What a look's settings usually are: its Quick Style's, over how the tool starts. */
+export const usualLook = (t: StyledTool, look: Look): Look => ({ ...defaultStyles()[t], ...quickOf(t, look)?.style });
+
 // ---- Quick Styles saved by the user (kept by ./ownStyles.svelte.ts)
 
 /** A tool's settings, in points, as saved. */
 export type Look = Record<string, unknown>;
-export type Saved = Partial<Record<StyledTool, Look[]>>;
+/** A style of your own. In the file, the name sits among its settings. */
+export type Own = { name: string; look: Look };
+export type Saved = Partial<Record<StyledTool, Own[]>>;
 
 /** A tool's look with only the settings that tool has. */
 export function pickLook(t: StyledTool, from: Look, fallback: Look = {}): Look {
   return Object.fromEntries(Object.keys(defaultStyles()[t]).flatMap((k) => (from[k] !== undefined ? [[k, from[k]]] : fallback[k] !== undefined ? [[k, fallback[k]]] : [])));
+}
+
+/** The same look. Sizes of things on the picture may be a hair off, having gone to pixels and back. */
+export function sameLook(a: Look, b: Look): boolean {
+  const plain = (l: Look) => JSON.stringify(l, (_, v) => (typeof v === "number" ? Math.round(v * 100) / 100 : v));
+  return plain(a) === plain(b);
+}
+
+/** Whether a look is worth saving: not how the tool starts, one of its Quick Styles or one of
+ *  your own. A Quick Style leaves some settings as they were, so what it made (`applied`) counts too. */
+export function isNewLook(t: StyledTool, look: Look, own: Own[], applied?: Look): boolean {
+  const start = defaultStyles()[t] as Look;
+  const known = [start, ...(QUICK[t] as Quick<Look>[]).map((q) => pickLook(t, { ...start, ...q.style })), ...own.map((o) => o.look), ...(applied ? [applied] : [])];
+  return !known.some((k) => sameLook(k, look));
 }
 
 /** What the file says, without anything that isn't a look for a tool there is. */
@@ -223,8 +270,19 @@ export function readSaved(data: unknown): Saved {
   if (!data || typeof data !== "object") return out;
   for (const [t, looks] of Object.entries(data)) {
     if (!Object.hasOwn(defaultStyles(), t) || !Array.isArray(looks)) continue;
-    const good = looks.filter((l) => l && typeof l === "object" && !Array.isArray(l)).map((l) => pickLook(t as StyledTool, l as Look, defaultStyles()[t as StyledTool]));
+    const good: Own[] = [];
+    for (const l of looks) {
+      if (!l || typeof l !== "object" || Array.isArray(l)) continue;
+      // From before 0.4: both heads had the one size.
+      const look = pickLook(t as StyledTool, l as Look, { ...defaultStyles()[t as StyledTool], startSize: (l as Look).headSize ?? 1 });
+      const name = typeof l.name === "string" ? l.name.trim().slice(0, NAME_MAX) : "";
+      // From before 0.4, styles had no names.
+      good.push({ name: name || freeName(styleName(t as StyledTool, look), good.map((o) => o.name)), look });
+    }
     if (good.length) out[t as StyledTool] = good;
   }
   return out;
 }
+
+/** What goes in the file. */
+export const toSave = (saved: Saved) => Object.fromEntries(Object.entries(saved).map(([t, own]) => [t, own.map((o) => ({ ...o.look, name: o.name }))]));

@@ -2,6 +2,7 @@
 // preview while dragging and for the real thing on release.
 
 import { dragRect, snap45, type Ann, type CalloutAnn, type Rect, type Tool } from "./doc";
+import { fromRows } from "./region";
 import { fitCallout } from "./render";
 import type { Styles } from "./styles";
 
@@ -13,6 +14,8 @@ export type DraftEnv = {
   frame: Rect;
   /** Keeps a blur on the page. */
   clamp: (r: Rect) => Rect;
+  /** Strips over the words a drag goes over, when following the text and there are some. */
+  strips?: (p: P, q: P) => Rect[] | null;
 };
 
 type P = { x: number; y: number };
@@ -23,6 +26,10 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
   const id = "draft";
   const min = 3 * px;
   const L = (v: number) => v * px;
+  const lines = () => {
+    const found = Math.hypot(p.x - x0, p.y - y0) < min ? null : env.strips?.({ x: x0, y: y0 }, p);
+    return found && fromRows(found);
+  };
   switch (kind) {
     case "arrow":
     case "line": {
@@ -47,6 +54,8 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
         const e = shift ? snap45(x0, y0, p.x, p.y) : p;
         return Math.hypot(e.x - x0, e.y - y0) < min ? null : mark([x0, y0, e.x, e.y]);
       }
+      const f = lines();
+      if (f) return { id, type: "highlight", ...f, color: s.color, shape: s.shape };
       const r = dragRect(x0, y0, p.x, p.y);
       if (r.w < min || r.h < min) return null;
       return { id, type: "highlight", ...r, color: s.color, shape: s.shape };
@@ -56,11 +65,15 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
       return points && points.length >= 4 ? { id, type: "pen", points, ...s, width: L(s.width), highlight: false } : null;
     }
     case "blur": {
+      const f = lines();
+      if (f) return { id, type: "blur", ...f, ...styles.blur };
       const r = env.clamp(dragRect(x0, y0, p.x, p.y));
       if (r.w < min || r.h < min) return null;
       return { id, type: "blur", ...r, ...styles.blur };
     }
     case "spotlight": {
+      const f = lines();
+      if (f) return { id, type: "spotlight", ...f, ...styles.spotlight };
       const r = dragRect(x0, y0, p.x, p.y, shift);
       if (r.w < min || r.h < min) return null;
       return { id, type: "spotlight", ...r, ...styles.spotlight };

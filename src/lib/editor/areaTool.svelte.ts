@@ -4,25 +4,40 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import Konva from "konva";
-import { bounds, insertAnn, moveAnn, newId, redactionsOn, type Ann, type Fill, type PieceAnn, type PictureAnn } from "./doc";
+import { insertAnn, moveAnn, newId, redactionsOn, type Ann, type Fill, type PieceAnn, type PictureAnn, type Rect, type Turn } from "./doc";
 import { free } from "./canvasStore";
+import { around, placeMove } from "./lineup";
 import { loadPictures } from "./pictures";
 import { pieceSource } from "./redact";
-import { boxOf, buildNode, extent, stepLabel } from "./render";
+import { boxOf, buildNode, extent, stepLabel, textSize } from "./render";
 import { maskedPiece, patchCanvas, traceMask } from "./selection";
+import { copies } from "./several";
+import { eachStep, stepsBack, stepsTo, turnAnn, turnArea, turnRect, turnSize } from "./turn";
 import type { Sel } from "./state.svelte";
 import { keys } from "../platform";
 import type { Ed } from "./ed.svelte";
 
 type P = { x: number; y: number };
 /** What ⌘C copied with the Select tool, for ⌘V to paste as a new piece. */
-type Clip = { area?: Sel; anns?: Ann[]; from: number; count: number; pasted: number };
+type Clip = {
+  area?: Sel;
+  anns?: Ann[];
+  from: number;
+  /** How the picture was turned then. */
+  turn: Turn;
+  /** The part of that picture that showed, and where on it the picture on the clipboard was, for
+   *  pasting in place on another one. */
+  frame: Rect;
+  spot: Rect | null;
+  count: number;
+  pasted: number;
+};
 
 export class AreaTool {
   ed: Ed;
   /** A lift in progress: where it started, the area, and the piece following the pointer. */
   lift: { x0: number; y0: number; r: Sel; piece: Konva.Image; moved: boolean } | null = null;
-  clip: Clip | null = null;
+  clip = $state.raw<Clip | null>(null);
   /** A copy still on its way to the clipboard, so a quick ⌘V waits for it. */
   copying: Promise<void> | null = null;
   #pasting = false;
@@ -125,9 +140,9 @@ export class AreaTool {
     this.#placePiece(this.liftedPiece(r, x, y), r);
   }
 
-  /** Pastes the last copied area as a new piece, a little down and to the right. */
-  pasteClip(from: Sel) {
-    const off = 16 * this.ed.st.px;
+  /** Pastes the last copied area as a new piece: a little down and to the right, or in place. */
+  pasteClip(from: Sel, inPlace = false) {
+    const off = inPlace ? 0 : 16 * this.ed.st.px;
     this.#placePiece(this.liftedPiece(from, from.x + off, from.y + off));
   }
 
@@ -166,13 +181,16 @@ export class AreaTool {
     if (!st.area || !st.info) return;
     const r = st.area;
     const from = st.info.id;
+    const turn = $state.snapshot(st.doc.turn);
+    const frame = $state.snapshot(st.frame);
     const o = st.outer;
-    const k = st.doc.canvas.scale;
-    const canvas = scene.renderOut(k);
+    const canvas = scene.renderOut(st.doc.canvas.scale);
+    const k = canvas.width / o.w;
+    const ky = canvas.height / o.h;
     const x = Math.max(0, Math.round((r.x - o.x) * k));
-    const y = Math.max(0, Math.round((r.y - o.y) * k));
+    const y = Math.max(0, Math.round((r.y - o.y) * ky));
     const w = Math.min(canvas.width - x, Math.round(r.w * k));
-    const h = Math.min(canvas.height - y, Math.round(r.h * k));
+    const h = Math.min(canvas.height - y, Math.round(r.h * ky));
     if (w < 1 || h < 1) return;
     const cut = document.createElement("canvas");
     cut.width = w;
@@ -192,7 +210,8 @@ export class AreaTool {
       st.flash(`Couldn't copy: ${e}`, 5000);
       throw e;
     }
-    this.clip = { area: { ...r }, from, count: await invoke<number>("clipboard_count"), pasted: 0 };
+    const spot = { x: o.x + x / k, y: o.y + y / ky, w: w / k, h: h / ky };
+    this.clip = { area: { ...r }, from, turn, frame, spot, count: await invoke<number>("clipboard_count"), pasted: 0 };
     st.flash("Selection copied");
   };
 
@@ -208,6 +227,8 @@ export class AreaTool {
     const { st, scene } = this.ed;
     if (!st.selected || !st.info) return;
     const from = st.info.id;
+    const turn = $state.snapshot(st.doc.turn);
+    const frame = $state.snapshot(st.frame);
     const all = scene.anns();
     const anns = all.filter((a) => st.selectedIds.includes(a.id));
     try {
@@ -231,12 +252,31 @@ export class AreaTool {
         node.destroy();
       }
       if (parts.length) await this.#toClipboard(ctx.getImageData(0, 0, sheet.width, sheet.height));
-      this.clip = { anns, from, count: await invoke<number>("clipboard_count"), pasted: 0 };
+      const spot = parts.length ? { x: x0, y: y0, w: sheet.width, h: sheet.height } : null;
+      this.clip = { anns, from, turn, frame, spot, count: await invoke<number>("clipboard_count"), pasted: 0 };
       st.flash(keys(anns.length > 1 ? `Copied ${anns.length} elements. ⌘V pastes them again` : "Copied. ⌘V pastes another"));
     } catch (e) {
       st.flash(`Couldn't copy: ${e}`, 5000);
       throw e;
     }
+  }
+
+  /** Turns what was copied like the picture, if that was turned since. */
+  #turnClip(c: Clip) {
+    const { st } = this.ed;
+    const to = $state.snapshot(st.doc.turn);
+    const ops = [...stepsBack(c.turn), ...stepsTo(to)];
+    c.turn = to;
+    if (!ops.length) return;
+    let size = { w: st.imgW, h: st.imgH };
+    for (const op of ops) size = turnSize(op, size); // as it was then: turning is its own way back in size
+    c.anns = c.anns && (JSON.parse(JSON.stringify(c.anns)) as Ann[]);
+    eachStep(ops, size, (op, s) => {
+      if (c.area) c.area = turnArea(op, s, c.area);
+      if (c.spot) c.spot = turnRect(op, s, c.spot);
+      c.frame = turnRect(op, s, c.frame);
+      for (const a of c.anns ?? []) turnAnn(op, s, a, textSize);
+    });
   }
 
   /** ⌘C: the marquee, the selected element, or else the finished image. */
@@ -259,23 +299,25 @@ export class AreaTool {
   }
 
   /** Pastes the copied elements beside the last ones, or in the middle of the view on another
-   *  capture. */
-  async #pasteElements(c: Clip, copied: Ann[]) {
+   *  capture. In place, they go exactly where they were copied from. */
+  async #pasteElements(c: Clip, copied: Ann[], inPlace: boolean) {
     const { st, s, io, view } = this.ed;
     const id = st.info!.id;
-    const anns = JSON.parse(JSON.stringify(copied)) as Ann[];
+    const anns = copies(copied);
     await loadPictures({ anns }, io.fetchPicture);
     if (st.info?.id !== id) return;
     const px = st.px;
     let [dx, dy] = [16 * px * (c.pasted + 1), 16 * px * (c.pasted + 1)];
-    if (c.from !== id) {
-      const all = anns.map((a) => boxOf(a, px));
-      const b = bounds(all.flatMap((r) => [r.x, r.y, r.x + r.w, r.y + r.h]));
+    const b = around(anns.map((a) => boxOf(a, px)));
+    if (inPlace) {
+      const to = c.from === id ? { dx: 0, dy: 0 } : placeMove(b, c.frame, st.frame);
+      [dx, dy] = [to.dx, to.dy];
+    } else if (c.from !== id) {
       const v = view.inView();
       [dx, dy] = [v.x + v.w / 2 - b.x - b.w / 2 + dx, v.y + v.h / 2 - b.y - b.h / 2 + dy];
     }
-    for (const a of anns) Object.assign(a, moveAnn(a, dx, dy), { id: newId() });
-    c.pasted++;
+    for (const a of anns) Object.assign(a, moveAnn(a, dx, dy));
+    if (!inPlace) c.pasted++;
     st.area = null;
     this.ed.pickTool("select");
     st.selectedIds = anns.map((a) => a.id);
@@ -293,7 +335,12 @@ export class AreaTool {
 
   /** ⌘V: the element or area copied here, or else the clipboard's image. With
    *  nothing open, the image becomes a new capture. */
-  paste = async () => {
+  paste = () => this.#paste(false);
+
+  /** ⇧⌘V: the same, but exactly where it was copied from, on this capture or another. */
+  pasteInPlace = () => this.#paste(true);
+
+  async #paste(inPlace: boolean) {
     const { st, s, io, text } = this.ed;
     if (this.#pasting) return;
     this.#pasting = true;
@@ -308,15 +355,23 @@ export class AreaTool {
       }
       const id = st.info.id;
       await this.copying;
-      const clip = this.clip;
-      if (clip && clip.count === (await invoke<number>("clipboard_count")) && st.info?.id === id) {
+      const last = this.clip;
+      const clip = last && last.count === (await invoke<number>("clipboard_count")) ? last : null;
+      if (st.info?.id !== id) return;
+      if (clip) {
+        if (clip.from === id) this.#turnClip(clip);
         // Areas and lifted pieces are parts of their own capture; elsewhere they paste as images.
         const anns = clip.anns?.filter((a) => clip.from === id || a.type !== "piece");
-        if (anns?.length) return await this.#pasteElements(clip, anns);
-        if (clip.area && clip.from === id) return this.pasteClip(clip.area);
+        if (anns?.length) return await this.#pasteElements(clip, anns, inPlace);
+        if (clip.area && clip.from === id) return this.pasteClip(clip.area, inPlace);
       }
       const got = await invoke<{ id: string; width: number; height: number }[]>("picture_paste");
       const anns = got.map((p, i) => this.#placed(p, i));
+      // A picture of something copied here, part of its own capture: its spot is known.
+      if (inPlace && clip?.spot && anns.length === 1) {
+        const { dx, dy } = placeMove(clip.spot, clip.frame, st.frame);
+        Object.assign(anns[0], { x: clip.spot.x + dx, y: clip.spot.y + dy, w: clip.spot.w, h: clip.spot.h });
+      }
       const missing = await loadPictures({ anns }, io.fetchPicture);
       if (st.info?.id !== id) return; // switched away meanwhile
       if (missing) throw "the image couldn't be read";
@@ -331,5 +386,5 @@ export class AreaTool {
     } finally {
       this.#pasting = false;
     }
-  };
+  }
 }

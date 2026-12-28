@@ -92,10 +92,12 @@ export const EFFECT_PRESETS: EffectPreset[] = [
   { id: "shadow", name: "Shadow", canvas: { ...NONE, padding: 28, background: null, shadow: true, shadowBlur: 18, shadowOffset: 6, shadowOpacity: 0.4 } },
   { id: "card", name: "Card", canvas: { ...NONE, padding: 28, background: null, radius: 10, shadow: true, shadowBlur: 22, shadowOffset: 8, shadowOpacity: 0.35 } },
   { id: "border", name: "Border", canvas: { ...NONE, border: 2, borderColor: "#1C1C1E" } },
-  { id: "torn-bottom", name: "Torn bottom", canvas: { ...NONE, padding: 20, background: null, shadow: true, shadowBlur: 10, shadowOffset: 3, shadowOpacity: 0.35, tornSides: "b", tornSize: 7 } },
+  { id: "torn-bottom", name: "Torn edge", canvas: { ...NONE, padding: 20, background: null, shadow: true, shadowBlur: 10, shadowOffset: 3, shadowOpacity: 0.35, tornSides: "b", tornSize: 7 } },
   { id: "torn-all", name: "Torn paper", canvas: { ...NONE, padding: 20, background: null, shadow: true, shadowBlur: 10, shadowOffset: 3, shadowOpacity: 0.35, tornSides: "trbl", tornSize: 6 } },
   { id: "backdrop", name: "Backdrop", canvas: { ...NONE, padding: 48, background: "#5E5CE6", radius: 12, shadow: true, shadowBlur: 30, shadowOffset: 10, shadowOpacity: 0.45 } },
 ];
 
+/** What an effect leaves alone: the output's size, and what's beyond the picture. */
+export const KEPT = ["scale", "stretch", "exact", "ppi", "beyond"] as const;
 /** Point-sized fields of CanvasStyle, which the editor stores in image pixels. */
 export const POINT_FIELDS = ["padding", "border", "radius"] as const;

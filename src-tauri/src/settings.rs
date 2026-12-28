@@ -163,6 +163,19 @@ pub fn set_quick_styles(app: &AppHandle, styles: &serde_json::Map<String, serde_
     write_json(&quick_styles_path(app)?, styles)
 }
 
+fn colors_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(quick_styles_path(app)?.with_file_name("colors.json"))
+}
+
+/// The color picker's recent and saved colors (`colors.json`), or null if there are none.
+pub fn colors(app: &AppHandle) -> Result<serde_json::Value, String> {
+    read_saved(&colors_path(app)?)
+}
+
+pub fn set_colors(app: &AppHandle, colors: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    write_json(&colors_path(app)?, colors)
+}
+
 pub struct SettingsState {
     path: PathBuf,
     data: Mutex<Settings>,
@@ -247,9 +260,40 @@ pub fn file_stem(template: &str, app_name: &str, when: chrono::DateTime<chrono::
     if clean.is_empty() { "GrabThat".into() } else { clean }
 }
 
+/// How big a picture is meant to be, beyond its pixels (PRD ED-33).
+#[derive(Clone, Copy, Debug)]
+pub struct Sizing {
+    /// The capture's scale: 2 for Retina.
+    pub scale: f64,
+    /// Pixels per inch, if the user picked it. Then it's never halved, so it prints at the size
+    /// the panel says.
+    pub ppi: Option<f64>,
+    /// The user typed its size in pixels, so it's never halved.
+    pub exact: bool,
+}
+
+impl From<f64> for Sizing {
+    fn from(scale: f64) -> Self {
+        Self { scale, ppi: None, exact: false }
+    }
+}
+
+impl Sizing {
+    fn halves(&self, e: &Export) -> bool {
+        e.one_x && !self.exact && self.ppi.is_none()
+    }
+
+    /// The pixels per inch for the file. A capture shows at the size it had on screen, unless
+    /// the user picked something else.
+    pub fn ppi(&self, e: &Export) -> f64 {
+        self.ppi.unwrap_or(if self.halves(e) { 72.0 } else { 72.0 * self.scale.max(1.0) })
+    }
+}
+
 /// The image as it should leave the app: halved to 1x when asked and it came from Retina.
-pub fn output_image(img: &RgbaImage, scale: f64, e: &Export) -> Option<RgbaImage> {
-    if !e.one_x || scale <= 1.01 {
+pub fn output_image(img: &RgbaImage, size: Sizing, e: &Export) -> Option<RgbaImage> {
+    let scale = size.scale;
+    if !size.halves(e) || scale <= 1.01 {
         return None;
     }
     let w = ((img.width() as f64 / scale).round() as u32).max(1);
@@ -257,11 +301,11 @@ pub fn output_image(img: &RgbaImage, scale: f64, e: &Export) -> Option<RgbaImage
     Some(imageops::resize(img, w, h, imageops::FilterType::Lanczos3))
 }
 
-/// Encodes in the given format. `scale` sets a PDF page's size in points.
-pub fn encode(img: &RgbaImage, format: Format, e: &Export, scale: f64) -> Result<Vec<u8>, String> {
+/// Encodes in the given format, with its pixels per inch (a WebP has no place for them).
+pub fn encode(img: &RgbaImage, format: Format, e: &Export, ppi: f64) -> Result<Vec<u8>, String> {
     match format {
-        Format::Png => crate::capture::encode_png(img),
-        Format::Jpeg => encode_jpeg(img, e.jpeg_quality),
+        Format::Png => Ok(png_with_ppi(crate::capture::encode_png(img)?, ppi)),
+        Format::Jpeg => encode_jpeg(img, e.jpeg_quality, ppi),
         Format::Webp => {
             let mut out = Vec::new();
             image::codecs::webp::WebPEncoder::new_lossless(Cursor::new(&mut out))
@@ -270,16 +314,41 @@ pub fn encode(img: &RgbaImage, format: Format, e: &Export, scale: f64) -> Result
             Ok(out)
         }
         Format::Pdf => {
-            let jpeg = encode_jpeg(img, e.jpeg_quality.max(85))?;
-            // A 1x image is one point per pixel; a Retina one prints at its on-screen size.
-            let k = if e.one_x { 1.0 } else { scale.max(1.0) };
+            let jpeg = encode_jpeg(img, e.jpeg_quality.max(85), ppi)?;
+            let k = ppi / 72.0;
             Ok(pdf_with_jpeg(&jpeg, img.width(), img.height(), img.width() as f64 / k, img.height() as f64 / k))
         }
     }
 }
 
+/// Notes the pixels per inch in a PNG, in a `pHYs` chunk right after its header.
+pub fn png_with_ppi(png: Vec<u8>, ppi: f64) -> Vec<u8> {
+    /// The signature, then the header chunk: both always this long.
+    const HEADER: usize = 8 + 25;
+    if png.len() < HEADER {
+        return png;
+    }
+    let per_metre = ((ppi / 0.0254).round() as u32).to_be_bytes();
+    let mut chunk = b"pHYs".to_vec();
+    chunk.extend_from_slice(&per_metre);
+    chunk.extend_from_slice(&per_metre);
+    chunk.push(1); // the unit: metres
+    let mut out = Vec::with_capacity(png.len() + 21);
+    out.extend_from_slice(&png[..HEADER]);
+    out.extend_from_slice(&9u32.to_be_bytes());
+    out.extend_from_slice(&chunk);
+    out.extend_from_slice(&crc32(&chunk).to_be_bytes());
+    out.extend_from_slice(&png[HEADER..]);
+    out
+}
+
+/// The checksum PNG chunks end with.
+fn crc32(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(!0u32, |crc, b| (0..8).fold(crc ^ *b as u32, |c, _| if c & 1 == 1 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 }))
+}
+
 /// JPEG has no alpha: composite onto white first.
-pub fn encode_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
+pub fn encode_jpeg(img: &RgbaImage, quality: u8, ppi: f64) -> Result<Vec<u8>, String> {
     let rgb = RgbImage::from_fn(img.width(), img.height(), |x, y| {
         let p = img.get_pixel(x, y).0;
         let a = p[3] as u32;
@@ -287,7 +356,9 @@ pub fn encode_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
         image::Rgb([mix(p[0]), mix(p[1]), mix(p[2])])
     });
     let mut out = Vec::new();
-    JpegEncoder::new_with_quality(Cursor::new(&mut out), quality.clamp(1, 100))
+    let mut encoder = JpegEncoder::new_with_quality(Cursor::new(&mut out), quality.clamp(1, 100));
+    encoder.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(ppi.round().clamp(1.0, 65535.0) as u16));
+    encoder
         .write_image(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
         .map_err(err)?;
     Ok(out)
@@ -340,13 +411,13 @@ pub fn save_dialog(
     app: &AppHandle,
     title: &str,
     img: &RgbaImage,
-    scale: f64,
+    size: Sizing,
     app_name: &str,
     taken: chrono::DateTime<chrono::Local>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let e = export(app);
-    let resized = output_image(img, scale, &e);
+    let resized = output_image(img, size, &e);
     let out = resized.as_ref().unwrap_or(img);
     let stem = file_stem(&e.name_template, app_name, taken, out.width(), out.height());
     let mut dialog = app.dialog().file().set_title(title).set_file_name(format!("{stem}.{}", e.format.ext()));
@@ -362,7 +433,7 @@ pub fn save_dialog(
     }
     let Some(path) = dialog.blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
     let format = path.extension().and_then(|x| x.to_str()).and_then(Format::from_ext).unwrap_or(e.format);
-    std::fs::write(&path, encode(out, format, &e, scale)?).map_err(err)?;
+    std::fs::write(&path, encode(out, format, &e, size.ppi(&e))?).map_err(err)?;
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
@@ -402,10 +473,18 @@ mod tests {
     fn halves_retina_only_when_asked() {
         let img = RgbaImage::new(200, 100);
         let mut e = Export::default();
-        assert!(output_image(&img, 2.0, &e).is_none());
+        assert!(output_image(&img, 2.0.into(), &e).is_none());
+        assert_eq!(Sizing::from(2.0).ppi(&e), 144.0);
         e.one_x = true;
-        assert_eq!(output_image(&img, 2.0, &e).map(|i| i.dimensions()), Some((100, 50)));
-        assert!(output_image(&img, 1.0, &e).is_none());
+        assert_eq!(Sizing::from(2.0).ppi(&e), 72.0);
+        let typed = Sizing { scale: 2.0, ppi: Some(300.0), exact: true };
+        assert!(output_image(&img, typed, &e).is_none(), "a typed size is kept");
+        assert_eq!(typed.ppi(&e), 300.0);
+        let dense = Sizing { scale: 2.0, ppi: Some(144.0), exact: false };
+        assert!(output_image(&img, dense, &e).is_none(), "it prints at the size the panel says");
+        assert_eq!(dense.ppi(&e), 144.0);
+        assert_eq!(output_image(&img, 2.0.into(), &e).map(|i| i.dimensions()), Some((100, 50)));
+        assert!(output_image(&img, 1.0.into(), &e).is_none());
     }
 
     #[test]
@@ -428,7 +507,7 @@ mod tests {
         let img = RgbaImage::from_pixel(40, 30, image::Rgba([200, 30, 30, 255]));
         let e = Export::default();
         for f in Format::ALL {
-            let bytes = encode(&img, f, &e, 2.0).unwrap();
+            let bytes = encode(&img, f, &e, 144.0).unwrap();
             // Set GRABTHAT_OUT to a folder to keep the files (e.g. to open them in Preview).
             if let Ok(dir) = std::env::var("GRABTHAT_OUT") {
                 std::fs::write(std::path::Path::new(&dir).join(format!("sample.{}", f.ext())), &bytes).unwrap();
@@ -446,6 +525,12 @@ mod tests {
                     }
                 }
                 _ => {
+                    let ppi: &[u8] = match f {
+                        Format::Png => b"pHYs\0\0\x16\x25\0\0\x16\x25\x01", // 5669 per metre
+                        Format::Jpeg => b"JFIF\0\x01\x02\x01\0\x90\0\x90",
+                        _ => b"",
+                    };
+                    assert!(ppi.is_empty() || bytes.windows(ppi.len()).any(|w| w == ppi), "{} says 144 per inch", f.ext());
                     let back = image::load_from_memory(&bytes).unwrap();
                     assert_eq!((back.width(), back.height()), (40, 30));
                 }

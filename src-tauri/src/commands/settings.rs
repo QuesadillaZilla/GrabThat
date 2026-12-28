@@ -161,6 +161,17 @@ pub async fn quick_styles_set(app: AppHandle, styles: serde_json::Map<String, se
     settings::set_quick_styles(&app, &styles)
 }
 
+/// The color picker's recent and saved colors, as the page wrote them.
+#[tauri::command]
+pub async fn colors_get(app: AppHandle) -> Result<serde_json::Value, String> {
+    settings::colors(&app)
+}
+
+#[tauri::command]
+pub async fn colors_set(app: AppHandle, colors: serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    settings::set_colors(&app, &colors)
+}
+
 /// The stamps the user added, by id. Their pictures come from `picture_image`.
 #[tauri::command]
 pub async fn stamps_get(app: AppHandle) -> Result<Vec<String>, String> {

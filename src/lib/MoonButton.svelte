@@ -168,15 +168,4 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .ring .counting,
-    .shade.counting,
-    .pop {
-      animation: none;
-    }
-    .disc,
-    .shade {
-      transition: none;
-    }
-  }
 </style>

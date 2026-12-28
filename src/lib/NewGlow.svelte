@@ -42,9 +42,4 @@
         0 0 18px 7px rgba(236, 94, 23, 0.08);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    span {
-      animation: none;
-    }
-  }
 </style>

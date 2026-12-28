@@ -1,9 +1,21 @@
 // @ts-nocheck: node runs this directly; the app's type checker has no node types.
 // Redaction must not leak. Run with `npm test`.
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import test from "node:test";
-import { growPage, insertAnn, raiseBlur, redactionsOn, upgradeDoc, type Ann, type BlurAnn, type PieceAnn } from "../src/lib/editor/doc.ts";
-import { palette, scramble, type Pixels } from "../src/lib/editor/noise.ts";
+
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (e) {
+      if (specifier.startsWith(".") && !specifier.endsWith(".ts")) return next(specifier + ".ts", context);
+      throw e;
+    }
+  },
+});
+const { growPage, insertAnn, raiseBlur, redactionsOn, upgradeDoc } = await import("../src/lib/editor/doc.ts");
+const { palette, scramble } = await import("../src/lib/editor/noise.ts");
 
 const BLOCK = 4;
 /** An image of whole blocks, each "#" black and anything else white. */

@@ -7,7 +7,8 @@
   import Editor from "./Editor.svelte";
   import Library from "./Library.svelte";
   import { choose } from "./menu";
-  import { os } from "./platform";
+  import NewPicture from "./NewPicture.svelte";
+  import { cmd, os } from "./platform";
   import { ws } from "./viewState.svelte";
 
   /** The library is made the first time it's opened, and kept: a long one takes over 30 MB. */
@@ -32,6 +33,16 @@
   });
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    // On a Mac the menu bar has it as well.
+    if (!cmd(e) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "n") return;
+    e.preventDefault();
+    ws.newPicture = true;
+  }}
+/>
+
 <Editor />
 {#if opened}<Library hidden={ws.view !== "library"} />{/if}
 {#if ws.info !== null}<CaptureInfo id={ws.info} close={() => (ws.info = null)} />{/if}
+{#if ws.newPicture}<NewPicture close={() => (ws.newPicture = false)} />{/if}

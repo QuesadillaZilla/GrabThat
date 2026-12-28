@@ -1,4 +1,4 @@
-// Tiny SVG previews for the Quick Styles gallery (60×40 view box).
+// The pictures of the Quick Styles: most are drawn in a box of 60 by 40, trimmed to what's in it.
 
 import { fontCss, inkOn, type Head } from "./doc";
 import type { StyledTool, Styles } from "./styles";
@@ -59,7 +59,26 @@ function head(kind: Head, x: number, y: number, dir: 1 | -1, w: number, color: s
   return none;
 }
 
-const svg = (body: Raw) => m`<svg viewBox="0 0 60 40" width="60" height="40" aria-hidden="true">${body}</svg>`.html;
+/** The part of the box each tool's pictures take up. */
+const TRIM: Partial<Record<StyledTool, string>> = {
+  callout: "6 1 52 38",
+  shape: "5 4 50 32",
+  arrow: "5 9 50 22",
+  line: "5 9 50 22",
+  text: "8 6 44 28",
+  step: "8 5 44 34",
+  pen: "5 5 50 28",
+  highlighter: "3 8 54 24",
+};
+/** Tools whose styles are told by what they do to a picture: theirs are little scenes. */
+export const SCENES: readonly StyledTool[] = ["spotlight", "magnify"];
+
+let made = 0;
+/** A scene with round corners. `body` gets a name for its masks and filters that no other has. */
+function scene(w: number, h: number, body: (id: string) => Raw): string {
+  const id = `scene${++made}`;
+  return m`<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><defs><clipPath id="${id}"><rect width="${w}" height="${h}" rx="6"/></clipPath></defs><g clip-path="url(#${id})">${body(id)}</g></svg>`.html;
+}
 
 /** How bright a color is, from 0 (black) to 1 (white). */
 function brightness(hex: string): number {
@@ -87,6 +106,7 @@ export function faint(tool: StyledTool, s: Styles[StyledTool]): "pale" | "dark" 
 
 /** A Quick Style's preview: `s` is that tool's style (the Quick Style over the current one). */
 export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
+  const svg = (body: Raw) => m`<svg viewBox="${TRIM[tool] ?? "0 0 60 40"}" aria-hidden="true">${body}</svg>`.html;
   switch (tool) {
     case "area":
       return "";
@@ -99,7 +119,7 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
       const y = 20;
       const body = st.taper
         ? m`<path d="M${x1} ${y - w * 0.15} L${x2 - 8} ${y - w * 0.6} L${x2 - 8} ${y + w * 0.6} L${x1} ${y + w * 0.15}Z" fill="${st.color}"/>`
-        : m`<path d="M${x1 + (st.start !== "none" ? 3 : 0)} ${y} L${x2 - (st.end === "arrow" || st.end === "triangle" ? 6 : 0)} ${y}" stroke="${st.color}" stroke-width="${w}" ${dashAttr(st.dash, w)}/>`;
+        : m`<path d="M${x1 + (st.start !== "none" ? 3 : 0)} ${y} L${x2 - (st.end === "arrow" || st.end === "triangle" ? 6 : st.end === "bar" ? 1 : 0)} ${y}" stroke="${st.color}" stroke-width="${w}" ${dashAttr(st.dash, w)}/>`;
       return svg(cat(body, head(st.end, x2, y, 1, w, st.color), head(st.start, x1, y, -1, w, st.color)));
     }
     case "shape": {
@@ -115,7 +135,7 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
       const bg = st.bg ? m`<rect x="10" y="8" width="40" height="24" rx="5" fill="${st.bg}"/>` : none;
       const stroke = st.outline && st.outlineWidth > 0 ? m`stroke="${st.outline}" stroke-width="${Math.min(st.outlineWidth, 3)}" paint-order="stroke" stroke-linejoin="round"` : none;
       return svg(
-        m`${bg}<text x="30" y="27" text-anchor="middle" font-size="18" font-family="${fontCss(st.font)}" font-weight="${st.bold ? 700 : 400}" font-style="${st.italic ? "italic" : "normal"}" fill="${st.color}" ${stroke}>Aa</text>`,
+        m`${bg}<text x="30" y="27" text-anchor="middle" font-size="18" font-family="${fontCss(st.font)}" font-weight="${st.bold ? 700 : 400}" font-style="${st.italic ? "italic" : "normal"}" text-decoration="${st.strike ? "line-through" : "none"}" fill="${st.color}" ${stroke}>Aa</text>`,
       );
     }
     case "callout": {
@@ -161,23 +181,42 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
           ? m`<path d="M8 24 C20 18 34 28 52 20" fill="none" stroke="${st.color}" stroke-width="9" stroke-linecap="round" opacity="0.8"/>`
           : st.draw === "line"
             ? m`<path d="M8 21 L52 21" fill="none" stroke="${st.color}" stroke-width="9" stroke-linecap="round" opacity="0.8"/>`
-            : m`<rect x="6" y="13" width="48" height="14" fill="${st.color}" opacity="0.8"/>`;
+            : st.shape === "ellipse"
+              ? m`<ellipse cx="30" cy="20" rx="25" ry="10" fill="${st.color}" opacity="0.8"/>`
+              : m`<rect x="6" y="13" width="48" height="14" rx="${st.shape === "rounded" ? 4 : 0}" fill="${st.color}" opacity="0.8"/>`;
       return svg(m`${mark}<text x="30" y="24" text-anchor="middle" font-size="9" fill="#1C1C1E">Text</text>`);
     }
     case "spotlight": {
       const st = s as Styles["spotlight"];
-      const hole = st.shape === "ellipse" ? m`<ellipse cx="30" cy="20" rx="13" ry="9" fill="#C7C7CC"/>` : m`<rect x="18" y="11" width="24" height="18" rx="${st.shape === "rounded" ? 4 : 0}" fill="#C7C7CC"/>`;
-      return svg(m`<rect x="4" y="4" width="52" height="32" rx="3" fill="#C7C7CC"/><rect x="4" y="4" width="52" height="32" rx="3" fill="${st.dim}" opacity="${st.dimOpacity}"/>${hole}`);
+      const [w, h, x, y] = [126, 54, 63, 27];
+      const cards = cat(
+        m`<rect width="${w}" height="${h}" fill="#e9edf6"/>`,
+        ...["#ff9f0a", "#0a84ff", "#30b85a"].map(
+          (c, i) =>
+            m`<g transform="translate(${8 + i * 39} 11)"><rect width="32" height="32" rx="4" fill="#fff"/><rect x="5" y="5" width="22" height="13" rx="2" fill="${c}"/><rect x="5" y="22" width="22" height="2.5" rx="1.2" fill="#7b8396"/><rect x="5" y="26.5" width="14" height="2" rx="1" fill="#b4bac7"/></g>`,
+        ),
+      );
+      const hole = st.shape === "ellipse" ? m`<ellipse cx="${x}" cy="${y}" rx="27" ry="24"/>` : m`<rect x="${x - 21}" y="${y - 21}" width="42" height="42" rx="${st.shape === "rounded" ? 7 : 0}"/>`;
+      return scene(
+        w,
+        h,
+        (id) => m`<defs><clipPath id="${id}h">${hole}</clipPath><filter id="${id}b"><feGaussianBlur stdDeviation="${Math.min(st.blur, 12) * 0.3}"/></filter></defs><g${st.blur ? m` filter="url(#${id}b)"` : none}>${cards}</g><rect width="${w}" height="${h}" fill="${st.dim}" opacity="${st.dimOpacity}"/><g clip-path="url(#${id}h)">${cards}</g>`,
+      );
     }
     case "magnify": {
       const st = s as Styles["magnify"];
-      const view =
-        st.shape === "circle"
-          ? m`<circle cx="38" cy="20" r="13" fill="#C7C7CC" stroke="${st.color === "#FFFFFF" ? "#E5E5EA" : st.color}" stroke-width="2.4"/>`
-          : m`<rect x="25" y="7" width="26" height="26" rx="3" fill="#C7C7CC" stroke="${st.color}" stroke-width="2.4"/>`;
-      const src = m`<circle cx="13" cy="24" r="5" fill="none" stroke="#8E8E93" stroke-dasharray="2 2"/>`;
-      const lines = st.connect ? m`<path d="M14 19 L34 8 M15 29 L34 32" stroke="#8E8E93" stroke-width="0.8"/>` : none;
-      return svg(cat(src, lines, view, m`<text x="38" y="24" text-anchor="middle" font-size="11" font-weight="700" fill="#1C1C1E">${st.zoom}×</text>`));
+      const [w, h, x, y, r] = [82, 54, 54, 24, 19];
+      const [sx, sy, sr] = [18, h - 13, r / st.zoom];
+      const square = st.shape === "square";
+      const page = m`<rect width="${w}" height="${h}" fill="#f4f5f8"/><text x="18" y="${h - 9.5}" text-anchor="middle" font-size="10" font-weight="700" fill="#1c1c1e">Aa</text><rect x="8" y="8" width="26" height="4" rx="2" fill="#8d95a8"/><rect x="8" y="16" width="20" height="3" rx="1.5" fill="#b4bac7"/><rect x="32" y="${h - 9}" width="40" height="3" rx="1.5" fill="#b4bac7"/>`;
+      const at = (cx: number, cy: number, k: number, look: Raw) => (square ? m`<rect x="${cx - k}" y="${cy - k}" width="${2 * k}" height="${2 * k}" rx="${k * 0.16}" ${look}/>` : m`<circle cx="${cx}" cy="${cy}" r="${k}" ${look}/>`);
+      const lines = st.connect ? m`<path d="M${sx - 2} ${sy - sr}L${x - 8} ${y - r + 2}M${sx + 4} ${sy + sr - 1}L${x + 6} ${y + r - 1}" stroke="${st.color}" stroke-width="1.2"/>` : none;
+      return scene(
+        w,
+        h,
+        (id) =>
+          m`<defs><clipPath id="${id}v">${at(x, y, r, none)}</clipPath><filter id="${id}s" x="-40%" y="-40%" width="180%" height="200%"><feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#000" flood-opacity="0.45"/></filter></defs>${page}<rect width="${w}" height="${h}" fill="#20242e" opacity="0.22"/>${lines}${at(sx, sy, sr, m`fill="none" stroke="${st.color}" stroke-width="1.5"`)}<g clip-path="url(#${id}v)"><g transform="translate(${x} ${y}) scale(${st.zoom}) translate(${-sx} ${-sy})">${page}</g></g>${at(x, y, r, m`fill="none" stroke="${st.color}" stroke-width="3" filter="url(#${id}s)"`)}`,
+      );
     }
     case "blur":
     case "stamp":

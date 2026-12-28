@@ -159,6 +159,7 @@ pub fn build(app: &AppHandle, capture: &CaptureItems) -> tauri::Result<Menu<Wry>
     let file = sub(
         "File",
         &[
+            &page("new", "New Picture…", Some("Cmd+N"))?,
             &page("open", "Open…", Some("Cmd+O"))?,
             &page("import", "Import to Library…", Some("Cmd+Shift+I"))?,
             &sep()?,
@@ -185,9 +186,14 @@ pub fn build(app: &AppHandle, capture: &CaptureItems) -> tauri::Result<Menu<Wry>
             &page("cut", "Cut", Some("Cmd+X"))?,
             &page("copy", "Copy", Some("Cmd+C"))?,
             &page("paste", "Paste", Some("Cmd+V"))?,
+            &when(Needs::Capture, "paste-in-place", "Paste in Place", Some("Cmd+Shift+V"))?,
             &when(Needs::Element, "duplicate", "Duplicate", Some("Cmd+D"))?,
             &when(Needs::Element, "delete", "Delete", None)?,
             &page("select-all", "Select All", Some("Cmd+A"))?,
+            &sep()?,
+            &when(Needs::Element, "group", "Group", Some("Cmd+G"))?,
+            &when(Needs::Element, "ungroup", "Ungroup", Some("Cmd+Shift+G"))?,
+            &when(Needs::Element, "lock", "Lock or Unlock", Some("Cmd+L"))?,
             &sep()?,
             &when(Needs::Element, "forward", "Bring Forward", Some("Cmd+]"))?,
             &when(Needs::Element, "backward", "Send Backward", Some("Cmd+["))?,
@@ -298,6 +304,7 @@ pub fn chose(app: &AppHandle, id: &str) -> bool {
             });
             Ok(())
         }
+        "new" => editor::show_new(app),
         "find" => crate::windows::show_library(app),
         "editor" => editor::show_view(app, editor::View::Editor),
         _ => {

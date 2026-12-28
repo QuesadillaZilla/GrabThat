@@ -1,12 +1,17 @@
 <script lang="ts">
-  // Settings window (PRD SH-3 to SH-5): General, Shortcuts and Export. Changes apply at once.
+  // Settings window (PRD SH-3 to SH-5): General, Appearance, Shortcuts and Export. Changes apply at once.
   // Until Screen Recording is allowed it opens on a short welcome instead, since nothing else
   // works before that.
   import { invoke } from "@tauri-apps/api/core";
   import { rangeFill } from "$lib/range";
   import { savedAppearance, savedGlass, setAppearance, setGlass, type Appearance } from "$lib/appearance";
+  import { CURSOR_STYLES, cursorPicture, savedCursors, setCursors, type CursorName } from "$lib/cursors";
+  import About from "$lib/About.svelte";
+  import MenuSizeRow from "$lib/MenuSizeRow.svelte";
+  import { macStill, savedMotion, setMotion, still } from "$lib/motion";
   import { getVersion } from "@tauri-apps/api/app";
   import { onMount, tick } from "svelte";
+  import { cubicOut } from "svelte/easing";
   import { onEvent } from "$lib/events";
   import { pngUrl } from "$lib/blobUrl";
   import { keys } from "$lib/platform";
@@ -22,7 +27,7 @@
   type Format = "png" | "jpeg" | "webp" | "pdf";
   type Export = { format: Format; jpegQuality: number; folder: string | null; nameTemplate: string; oneX: boolean };
   type AfterCapture = "card" | "editor" | "copy";
-  type Pane = "general" | "shortcuts" | "export";
+  type Pane = "general" | "appearance" | "shortcuts" | "export";
 
   /** The capture screen's own keys, which can't be changed (Overlay.svelte). */
   const SCREEN_KEYS: [what: string, keys: string[]][] = [
@@ -37,6 +42,7 @@
 
   const PANES: { id: Pane; label: string }[] = [
     { id: "general", label: "General" },
+    { id: "appearance", label: "Appearance" },
     { id: "shortcuts", label: "Shortcuts" },
     { id: "export", label: "Export" },
   ];
@@ -51,6 +57,8 @@
     { id: "dark", label: "Dark" },
   ];
   let look = $state<Appearance>(savedAppearance());
+  let cursors = $state(savedCursors());
+  const SAMPLES: CursorName[] = ["arrow", "text", "step", "item"];
   const FORMATS: { id: Format; label: string; note: string }[] = [
     { id: "png", label: "PNG", note: "Exact quality. Best for screenshots." },
     { id: "jpeg", label: "JPEG", note: "Smaller files, slightly softer text." },
@@ -71,6 +79,15 @@
 
   // The page asked for by whatever opened the window (lib.rs show_settings_on).
   const pageNamed = (id?: string) => PANES.find((p) => p.id === id)?.id;
+  /** About GrabThat, over the settings. */
+  let about = $state(false);
+  let aboutBtn = $state<HTMLButtonElement>();
+  function leaveAbout() {
+    about = false;
+    tick().then(() => aboutBtn?.focus());
+  }
+  /** It comes in from the right, and goes back there. */
+  const slide = (_: Element) => ({ duration: still() ? 0 : 200, easing: cubicOut, css: (t: number) => `opacity: ${t}; transform: translateX(${(1 - t) * 24}px)` });
   let pane = $state<Pane>(pageNamed((window as { __GRABTHAT_PAGE__?: string }).__GRABTHAT_PAGE__) ?? "general");
   let exp = $state<Export | null>(null);
   let after = $state<AfterCapture>("card");
@@ -220,7 +237,7 @@
     const KEY = "grabthat.opened";
     if (localStorage.getItem(KEY)) return;
     localStorage.setItem(KEY, "1");
-    opening = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    opening = !still();
   }
 
   /** In the dev app only: the first run again, to look at it. */
@@ -376,6 +393,7 @@
       const page = pageNamed(p);
       if (!page) return;
       stopRecording();
+      about = false;
       pane = page;
     });
     const unTips = editorTips.watch((on) => (tips = on));
@@ -406,6 +424,7 @@
 
     const onKey = (e: KeyboardEvent) => {
       if (recording) onRecordKey(e);
+      else if (about && e.key === "Escape") leaveAbout();
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (recording) held = heldKeys(e);
@@ -447,6 +466,7 @@
 {#snippet icon(name: string, size = 16)}
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     {#if name === "general"}<path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" />
+    {:else if name === "appearance"}<circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" />
     {:else if name === "shortcuts"}<rect x="2.5" y="6" width="19" height="12.5" rx="2.5" /><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14.5h8" />
     {:else if name === "export"}<path d="M12 15V4M7.5 8L12 3.5 16.5 8" /><path d="M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5" />
     {:else if name === "region"}<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><path d="M12 9v6M9 12h6" />
@@ -590,7 +610,7 @@
     <Opening host={welcomeEl} icon={iconEl} done={() => (opening = false)} />
   {/if}
 {:else}
-  <div class="settings">
+  <div class="settings" inert={about}>
     <nav aria-label="Settings">
       <div class="lights" data-tauri-drag-region></div>
       {#each PANES as p (p.id)}
@@ -602,10 +622,11 @@
       {#if import.meta.env.DEV}
         <button class="link" onclick={replayOpening}>Play opening (dev)</button>
       {/if}
-      <div class="about">
+      <button class="nav about" bind:this={aboutBtn} onclick={() => { stopRecording(); about = true; }}>
         <img src={appIcon} alt="" width="30" height="30" draggable="false" />
-        <div><strong>GrabThat</strong><span>{version ? `Version ${version}` : ""}</span></div>
-      </div>
+        <span><strong>About GrabThat</strong>{version ? `Version ${version}` : ""}</span>
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+      </button>
     </nav>
 
     <main>
@@ -661,13 +682,6 @@
               </label>
               <label class="row">
                 <div class="label">
-                  <span>Capture tool tips</span>
-                  <p class="note">On the capture screen, pointing at a button shows its name and key.</p>
-                </div>
-                <input class="switch" type="checkbox" role="switch" checked={captureTips.saved()} onchange={(e) => captureTips.set(e.currentTarget.checked)} />
-              </label>
-              <label class="row">
-                <div class="label">
                   <span>Window shadow</span>
                   <p class="note">Window captures include the shadow around the window. Off keeps only the window. Either way the background is clear.</p>
                   {@render problem("shadow")}
@@ -705,28 +719,6 @@
           <section aria-labelledby="app-h">
             <h2 id="app-h">App</h2>
             <div class="group">
-              <div class="row">
-                <div class="label"><span id="look">Appearance</span><p class="note">Capture tools stay dark over other apps.</p></div>
-                <div class="seg" role="radiogroup" aria-labelledby="look">
-                  {#each LOOKS as l (l.id)}
-                    <label class={{ on: look === l.id }}><input type="radio" name="look" value={l.id} bind:group={look} onchange={() => setAppearance(look)} />{l.label}</label>
-                  {/each}
-                </div>
-              </div>
-              <label class="row">
-                <div class="label">
-                  <span>Transparency</span>
-                  <p class="note">See-through, blurred toolbar and panels in the editor and Library. Off makes them solid.</p>
-                </div>
-                <input class="switch" type="checkbox" role="switch" checked={savedGlass()} onchange={(e) => setGlass(e.currentTarget.checked)} />
-              </label>
-              <label class="row">
-                <div class="label">
-                  <span>Editor tool tips</span>
-                  <p class="note">A line under the picture in the editor, on how to use the tool you picked.</p>
-                </div>
-                <input class="switch" type="checkbox" role="switch" checked={tips} onchange={(e) => editorTips.set((tips = e.currentTarget.checked))} />
-              </label>
               <label class="row">
                 <div class="label">
                   <span>Open at login</span>
@@ -759,6 +751,80 @@
                   <span class="ok">{@render icon("check", 14)}Allowed</span>
                 </div>
               {/if}
+            </div>
+          </section>
+        {:else if pane === "appearance"}
+          <section aria-labelledby="windows-h">
+            <h2 id="windows-h">Windows</h2>
+            <div class="group">
+              <div class="row">
+                <div class="label"><span id="look">Light or dark</span><p class="note">Capture tools stay dark over other apps.</p></div>
+                <div class="seg" role="radiogroup" aria-labelledby="look">
+                  {#each LOOKS as l (l.id)}
+                    <label class={{ on: look === l.id }}><input type="radio" name="look" value={l.id} bind:group={look} onchange={() => setAppearance(look)} />{l.label}</label>
+                  {/each}
+                </div>
+              </div>
+              <label class="row">
+                <div class="label">
+                  <span>Transparency</span>
+                  <p class="note">See-through, blurred toolbar and panels in the editor and Library. Off makes them solid.</p>
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={savedGlass()} onchange={(e) => setGlass(e.currentTarget.checked)} />
+              </label>
+              <label class="row">
+                <div class="label">
+                  <span>Animations</span>
+                  <p class="note">{macStill() ? "Already off: Reduce Motion is on in your Mac's settings." : "Things slide, fade and settle into place. Off, they're just there."}</p>
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={savedMotion()} onchange={(e) => setMotion(e.currentTarget.checked)} />
+              </label>
+            </div>
+          </section>
+
+          <section aria-labelledby="menus-h">
+            <h2 id="menus-h">Side menus in the editor</h2>
+            <div class="group"><MenuSizeRow /></div>
+          </section>
+
+          <section aria-labelledby="cursor-h">
+            <h2 id="cursor-h">Pointer in the editor</h2>
+            <div class="choices two" role="radiogroup" aria-labelledby="cursor-h">
+              {#each CURSOR_STYLES as c (c.id)}
+                <label class={["choice", { on: cursors === c.id }]}>
+                  <input type="radio" name="cursors" value={c.id} bind:group={cursors} onchange={() => setCursors(cursors)} />
+                  <span class="pointers">
+                    {#if c.id === "mac"}
+                      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 6v17l4-3.8 2.600 6 2.900-1.200-2.600-6H23.500z" fill="#000" stroke="#fff" stroke-width="1.5" stroke-linejoin="round" /></svg>
+                    {:else}
+                      {#each SAMPLES as name (name)}<img src={cursorPicture(c.id, name)} alt="" width="30" height="30" draggable="false" />{/each}
+                    {/if}
+                  </span>
+                  <span class="name">{c.label}</span>
+                  <span class="note">{c.note}</span>
+                </label>
+              {/each}
+            </div>
+            <p class="under">{cursors === "mac" ? "The pointer stays the same whatever tool you're using." : "The pointer shows the tool you're using, and changes over anything you can move, resize or turn."}</p>
+          </section>
+
+          <section aria-labelledby="tips-h">
+            <h2 id="tips-h">Tips</h2>
+            <div class="group">
+              <label class="row">
+                <div class="label">
+                  <span>Editor tool tips</span>
+                  <p class="note">A line under the picture in the editor, on how to use the tool you picked.</p>
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={tips} onchange={(e) => editorTips.set((tips = e.currentTarget.checked))} />
+              </label>
+              <label class="row">
+                <div class="label">
+                  <span>Capture tool tips</span>
+                  <p class="note">On the capture screen, pointing at a button shows its name and key.</p>
+                </div>
+                <input class="switch" type="checkbox" role="switch" checked={captureTips.saved()} onchange={(e) => captureTips.set(e.currentTarget.checked)} />
+              </label>
             </div>
           </section>
         {:else if pane === "shortcuts"}
@@ -851,6 +917,9 @@
       </div>
     </main>
   </div>
+  {#if about}
+    <div class="over" transition:slide><About onback={leaveAbout} /></div>
+  {/if}
 {/if}
 
 <style>
@@ -937,20 +1006,26 @@
   }
   .about {
     margin-top: auto;
-    padding: 0 6px;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    font-size: 12px;
+    height: 44px;
+    padding: 0 8px 0 6px;
   }
-  .about strong,
-  .about span {
+  .about strong {
     display: block;
-    line-height: 1.3;
+    font-size: 12px;
+    color: var(--text);
   }
   .about span {
+    line-height: 1.3;
     color: var(--text-5);
     font-size: 11px;
+  }
+  .about svg {
+    color: var(--text-5);
+  }
+  .over {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
   }
 
   /* ---- Content ---- */
@@ -1112,6 +1187,9 @@
     grid-template-columns: repeat(3, 1fr);
     gap: 12px;
   }
+  .choices.two {
+    grid-template-columns: repeat(2, 1fr);
+  }
   .choice {
     display: flex;
     flex-direction: column;
@@ -1142,6 +1220,15 @@
     border-radius: 7px;
     overflow: hidden;
     line-height: 0;
+  }
+  /* On white and on dark, as they're made to show on both. */
+  .pointers {
+    height: 58px;
+    border-radius: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-evenly;
+    background: linear-gradient(90deg, #f2f3f6 50%, #3a4a68 50%);
   }
   .scene {
     width: 100%;
@@ -1444,14 +1531,5 @@
   }
   .link:hover {
     color: light-dark(#1d1d1f, #f2f2f7);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .caret {
-      animation: none;
-    }
-    .switch,
-    .switch::after {
-      transition: none;
-    }
   }
 </style>

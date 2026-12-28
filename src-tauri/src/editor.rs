@@ -77,6 +77,18 @@ pub enum View {
     Library,
 }
 
+/// Brings up the editor window with the New Picture sheet open (NewPicture.svelte).
+pub fn show_new(app: &AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window(EDITOR_LABEL) {
+        w.unminimize().and_then(|_| w.show()).and_then(|_| w.set_focus()).map_err(err)?;
+        return w.emit_to(EDITOR_LABEL, "menu", "new").map_err(err);
+    }
+    NEW.store(true, Ordering::Relaxed);
+    show_view(app, View::Editor)
+}
+/// The window being made starts with the New Picture sheet.
+static NEW: AtomicBool = AtomicBool::new(false);
+
 /// Brings up the editor window on a view, creating the window if needed. Showing the
 /// editor view also reloads it on the current capture.
 pub fn show_view(app: &AppHandle, view: View) -> Result<(), String> {
@@ -95,7 +107,7 @@ pub fn show_view(app: &AppHandle, view: View) -> Result<(), String> {
     // The first view is handed over before the page loads (a query string on the URL would
     // turn it into a path the app doesn't serve).
     let w = WebviewWindowBuilder::new(app, EDITOR_LABEL, WebviewUrl::App("index.html".into()))
-        .initialization_script(format!("window.__GRABTHAT_VIEW__ = {name:?};"))
+        .initialization_script(format!("window.__GRABTHAT_VIEW__ = {name:?}; window.__GRABTHAT_NEW__ = {};", NEW.swap(false, Ordering::Relaxed)))
         .title("GrabThat")
         .inner_size(1440.0, 900.0)
         .min_inner_size(520.0, 420.0)
@@ -408,15 +420,22 @@ pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, 
     let action = header(request, "x-action")?.to_string();
     let img = RgbaImage::from_raw(w, h, bytes.clone()).ok_or("image size does not match")?;
 
+    // The size and density set in the Image panel.
+    let sized = |scale: f64| crate::settings::Sizing {
+        scale,
+        ppi: header(request, "x-ppi").ok().and_then(|s| s.parse().ok()).filter(|p: &f64| (1.0..=10_000.0).contains(p)),
+        exact: header(request, "x-exact").is_ok(),
+    };
+
     match action.as_str() {
         "copy" => {
             // The library copies captures other than the open one, and says their scale.
             let given = header(request, "x-scale").ok().and_then(|s| s.parse().ok());
             let scale = given.or_else(|| details_of_current(app).map(|c| c.scale)).unwrap_or(1.0);
-            capture::copy_to_clipboard(app, &img, scale)?;
+            capture::copy_to_clipboard(app, &img, sized(scale))?;
             Ok(None)
         }
-        "save" => save_as(app, &img),
+        "save" => save_as(app, &img, sized),
         "pin" => {
             let id = header(request, "x-id")?.parse().map_err(err)?;
             let scale = header(request, "x-scale")?.parse().map_err(err)?;
@@ -426,19 +445,19 @@ pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, 
         "drag" => {
             let id = header(request, "x-id")?.parse().map_err(err)?;
             let (scale, name, taken) = details(app, id)?;
-            crate::dragout::prepare_edited(app, &img, scale, &name, taken).map(Some)
+            crate::dragout::prepare_edited(app, &img, sized(scale), &name, taken).map(Some)
         }
         other => Err(format!("unknown export action {other}")),
     }
 }
 
 /// Asks where to save, starting in the export folder with the default format and name.
-fn save_as(app: &AppHandle, img: &RgbaImage) -> Result<Option<String>, String> {
+fn save_as(app: &AppHandle, img: &RgbaImage, sized: impl Fn(f64) -> crate::settings::Sizing) -> Result<Option<String>, String> {
     let cur = details_of_current(app);
     let (scale, name, taken) = cur
         .map(|c| (c.scale, c.app_name, c.taken))
         .unwrap_or((1.0, String::new(), chrono::Local::now()));
-    crate::settings::save_dialog(app, "Export Image", img, scale, &name, taken)
+    crate::settings::save_dialog(app, "Export Image", img, sized(scale), &name, taken)
 }
 
 /// A capture's scale, app and time, without reading its image.
@@ -732,6 +751,32 @@ pub fn redact_scan(app: &AppHandle) -> Result<Vec<crate::ocr::Found>, String> {
     let found = crate::ocr::find_sensitive(&cur.image)?;
     log::info!("smart redact: {} matches in {} ms", found.len(), t.elapsed().as_millis());
     Ok(found)
+}
+
+/// The words in the open capture, with their places in image pixels (PRD OC-3).
+pub fn words(app: &AppHandle) -> Result<Vec<crate::ocr::Words>, String> {
+    let cur = current(app)?;
+    let t = std::time::Instant::now();
+    let lines = crate::ocr::words(&cur.image)?;
+    log::info!("text in the picture: {} lines in {} ms", lines.len(), t.elapsed().as_millis());
+    Ok(lines)
+}
+
+/// Asks before following something read in a picture, showing where it goes. Only web pages,
+/// emails and phone numbers.
+pub fn confirm_link(app: &AppHandle, url: &str) -> Result<bool, String> {
+    let (ask, go) = match url.split(':').next().map(str::to_ascii_lowercase).as_deref() {
+        Some("http" | "https") => ("Open this link?", "Open"),
+        Some("mailto") => ("Start an email?", "Start Email"),
+        Some("tel") => ("Call this number?", "Call"),
+        _ => return Err("GrabThat can't open that".into()),
+    };
+    Ok(app
+        .dialog()
+        .message(format!("It goes to:\n{url}\n\nIt was read from the picture, so check it's right."))
+        .title(ask)
+        .buttons(MessageDialogButtons::OkCancelCustom(go.into(), "Cancel".into()))
+        .blocking_show())
 }
 
 #[cfg(test)]

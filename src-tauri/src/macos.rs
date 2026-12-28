@@ -248,8 +248,12 @@ fn glide(window: &NSWindow, to: NSRect, alpha: f64, secs: f64) {
     }));
 }
 
-fn still() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+/// Animations are off in GrabThat's own settings. The pages keep the choice, and say so as they load.
+pub static MOTION_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Nothing should move: the Mac's Reduce Motion, or GrabThat's own switch.
+pub fn still() -> bool {
+    MOTION_OFF.load(std::sync::atomic::Ordering::Relaxed) || NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 /// The corner card comes up into the place it's been given; with `rising` false it's just

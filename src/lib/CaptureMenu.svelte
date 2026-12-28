@@ -215,13 +215,4 @@
     color: var(--text-5);
     letter-spacing: 0.04em;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .menu,
-    .menu.open,
-    button,
-    .open button {
-      transition: opacity 0.12s ease;
-      transform: none;
-    }
-  }
 </style>

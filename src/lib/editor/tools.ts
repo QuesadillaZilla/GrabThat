@@ -15,7 +15,7 @@ export const TOOLS: ToolInfo[] = [
   { id: "text", label: "Text", key: "T", icon: "M5 7V5h14v2M12 5v14M9 19h6" },
   { id: "callout", label: "Callout", key: "K", icon: "M5 4h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" },
   { id: "step", label: "Step", key: "N", icon: "M12 3.5a8.5 8.5 0 1 0 .01 0zM10.5 9l2-1.2V16" },
-  { id: "stamp", label: "Stamp", key: "I", icon: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4l-5.3 3 1.2-6-4.5-4.1 6-.7z" },
+  { id: "stamp", label: "Stamp", key: "E", icon: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4l-5.3 3 1.2-6-4.5-4.1 6-.7z" },
   { id: "pen", label: "Pen", key: "P", icon: "M3 17c2.5-5 5-5 6.5-2s3.5 3 5.5-1 4-5 6-3" },
   { id: "highlighter", label: "Highlight", key: "H", icon: "M4 20h8M14 4l6 6-9 9H5v-6z" },
   { id: "blur", label: "Blur", key: "B", icon: "M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z" },
@@ -29,7 +29,7 @@ export const TOOLS: ToolInfo[] = [
 export const LEN = new Set(["width", "size", "outlineWidth"]);
 
 export const HINTS: Partial<Record<Tool, string>> = {
-  select: "Click to select · ⇧-click or drag a box for several · drag to move · double-click text to edit",
+  select: "Click to select · ⇧-click or drag a box for several · drag to move, ⌘ to skip snapping · double-click text to edit",
   area: "Drag to select part of the image (⇧ for a square or circle) · drag inside to move it · ⌫ deletes · ⌘C copies",
   arrow: "Drag to draw · ⇧ snaps to 45° · drag the yellow handle to curve",
   line: "Drag to draw · ⇧ snaps to 45° · drag the yellow handle to curve",
@@ -45,12 +45,16 @@ export const HINTS: Partial<Record<Tool, string>> = {
   magnify: "Drag over a detail to magnify it, then move the magnified view",
   crop: "Drag over the part to keep · Return or another tool crops · esc cancels",
   cut: "Drag across the part to remove; the two sides join up",
+  words: "Drag over words to select them · double-click takes one · ⌘C copies · esc when you're done",
 };
 
 /** Shown instead of a tool's tip once you zoom in past the edges, until you move around. */
+export const CORNERS_HINT = "Click each corner · click the first one or press Return to close it · esc to cancel";
+/** Shown while the dropper is in hand. */
+export const DROP_HINT = "Click to pick a color · ⌥-click copies its code · esc cancels";
 export const PAN_HINT = "Hold Space and drag to move around the picture";
 
-export const toolLabel = (t: Tool) => TOOLS.find((x) => x.id === t)?.label ?? "";
+export const toolLabel = (t: Tool) => TOOLS.find((x) => x.id === t)?.label ?? (t === "words" ? "Grab Text" : "");
 
 /** Which tool's styles describe this annotation. */
 export function toolOf(a: Ann): StyledTool {

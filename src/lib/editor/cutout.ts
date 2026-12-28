@@ -3,7 +3,8 @@
 // are kept in the document (the original image is untouched) and applied in order; each one is
 // in the coordinates left by the cuts before it, the same space the annotations live in.
 
-import type { Ann, Doc, Rect } from "./doc";
+import { fromCorners, fromRows, rowsOf, type Form } from "./region";
+import { turnedBox, type Ann, type Doc, type Rect } from "./doc";
 
 export type Seam = "straight" | "wave" | "zigzag";
 export const SEAMS: [Seam, string][] = [["straight", "Straight"], ["wave", "Wave"], ["zigzag", "Zigzag"]];
@@ -19,6 +20,10 @@ export type Cut = {
   gap: number;
   /** Depth of the wave or zigzag teeth. */
   depth: number;
+  /** The picture was turned or flipped since: the teeth's two sides trade places, or run from
+   *  the seam's other end, so it looks the same as it did (turn.ts). */
+  swap?: boolean;
+  back?: boolean;
 };
 
 /** Teeth sizes for a styled seam, from the image's pixels per point. */
@@ -75,25 +80,57 @@ export function mapAnn(c: Cut, a: Ann, f = mapPos): boolean {
     return true;
   };
 
+  /** A highlight, blur or spotlight. A strip that's cut away waits at the seam, and is back over
+   *  all of the band when the cut is taken away, so what a blur hid never shows. */
+  const area = (b: Rect & Form) => {
+    const [rows, pts] = [rowsOf(b), b.pts?.map((v, i) => (i % 2 ? b.y + v * b.h : b.x + v * b.w))];
+    if (!box(b)) return false;
+    if (pts) {
+      for (let i = 0; i + 1 < pts.length; i += 2) [pts[i], pts[i + 1]] = pt(pts[i], pts[i + 1]);
+      Object.assign(b, fromCorners(pts));
+    }
+    if (b.rows)
+      Object.assign(
+        b,
+        fromRows(
+          rows.map((r) => {
+            const [lo, hi] = horiz ? [r.y, r.y + r.h] : [r.x, r.x + r.w];
+            const seam = c.at + c.gap / 2;
+            // Rounding aside: strips are kept as parts of a box.
+            const here = f === mapPos ? lo >= c.at && hi <= c.at + c.size : lo >= c.at - 0.01 && hi <= c.at + c.gap + 0.01;
+            if (!here) return mapRect(c, r, f) ?? r;
+            const [to, len] = f === mapPos ? [seam, 0] : [c.at, c.size];
+            return horiz ? { ...r, y: to, h: len } : { ...r, x: to, w: len };
+          }),
+        ),
+      );
+    return true;
+  };
+
+  /** Moves something with what it sits on, without squashing it. */
+  const shift = (b: Rect & { rotation?: number }) => {
+    const was = turnedBox(b);
+    const r = mapRect(c, was, f);
+    if (!r) return false;
+    b.x += r.x - was.x;
+    b.y += r.y - was.y;
+    return true;
+  };
+
   switch (a.type) {
     case "piece": {
-      if (!box(a)) return false;
+      if (!(a.rotation ? shift(a) : box(a))) return false;
       const r = mapRect(c, a.src, f);
       if (!r) return false;
       a.src = r;
       a.redact = a.redact?.flatMap((b) => {
-        const m = mapRect(c, b, f);
-        return m ? [{ ...b, x: m.x, y: m.y, w: m.w, h: m.h }] : [];
+        const m = { ...b };
+        return area(m) ? [m] : [];
       });
       return true;
     }
-    case "picture": {
-      // Moves with what it sits on, without being squashed.
-      const r = mapRect(c, a, f);
-      if (!r) return false;
-      [a.x, a.y] = [r.x, r.y];
-      return true;
-    }
+    case "picture":
+      return shift(a);
     case "line": {
       if (inBand(along(a.x1, a.y1)) && inBand(along(a.x2, a.y2))) return false;
       [a.x1, a.y1] = pt(a.x1, a.y1);
@@ -113,13 +150,13 @@ export function mapAnn(c: Cut, a: Ann, f = mapPos): boolean {
       pts(a.points);
       return true;
     case "callout":
-      if (!box(a)) return false;
+      if (!(a.rotation ? shift(a) : box(a))) return false;
       for (const t of a.tails) [t.x, t.y] = pt(t.x, t.y);
       return true;
     case "highlight":
     case "blur":
     case "spotlight":
-      return box(a);
+      return area(a);
     case "text":
     case "step":
     case "stamp":
@@ -201,13 +238,14 @@ export function cutImage(src: HTMLCanvasElement, cuts: Cut[]): HTMLCanvasElement
       }
       const period = c.depth * 3.2;
       const step = Math.max(1, c.depth / 4);
-      const off = (s: number) =>
-        side === 0 ? at - c.depth * tooth(c.seam, s, period) : at + c.gap + c.depth * (1 - tooth(c.seam, s, period));
+      const bite = (s: number) => (c.swap ? 1 - tooth(c.seam, s, period) : tooth(c.seam, s, period));
+      const off = (s: number) => (side === 0 ? at - c.depth * bite(s) : at + c.gap + c.depth * (1 - bite(s)));
+      const along = (s: number) => (c.back ? L - s : s);
       const P = (s: number, v: number) => (horiz ? ctx.lineTo(s, v) : ctx.lineTo(v, s));
       const far = side === 0 ? 0 : horiz ? out.height : out.width;
-      horiz ? ctx.moveTo(0, far) : ctx.moveTo(far, 0);
-      for (let s = 0; s <= L + step; s += step) P(Math.min(s, L), off(Math.min(s, L)));
-      P(L, far);
+      horiz ? ctx.moveTo(along(0), far) : ctx.moveTo(far, along(0));
+      for (let s = 0; s <= L + step; s += step) P(along(Math.min(s, L)), off(Math.min(s, L)));
+      P(along(L), far);
       ctx.closePath();
     };
 

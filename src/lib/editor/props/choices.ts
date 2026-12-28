@@ -1,42 +1,38 @@
-// The pictures in the properties panel's dropdowns.
+// The pictures the side panel's choices show.
 
-import { FONTS, HEADS } from "../doc";
-import { blurSvg, calloutSvg, dashSvg, headSvg, highlightSvg, hlShapeSvg, magnifySvg, seqSvg, shapeSvg, spotSvg, tailSvg, type Choice } from "../panel/icons";
+import { SEAMS } from "../cutout";
+import { HEADS } from "../doc";
+import { blurSvg, cutSvg, dashSvg, headSvg, highlightSvg, lens, marquee, seamSvg, softShape, softSvg, solidShape, spotShape, type Choice } from "../panel/icons";
+import type { Ed } from "../ed.svelte";
 
-const pics = (list: [string, string][], draw: (id: string) => string): Choice[] => list.map(([id, label]) => ({ id, label, svg: draw(id) }));
+const pics = (list: [id: string, label: string, name?: string][], draw: (id: string) => string): Choice[] => list.map(([id, label, name]) => ({ id, label, name, svg: draw(id) }));
 
-export const DASHES: Choice[] = [
-  { id: "solid", label: "Solid", svg: dashSvg("solid") },
-  { id: "dash", label: "Dashed", svg: dashSvg("dash") },
-  { id: "dot", label: "Dotted", svg: dashSvg("dot") },
-];
+export const DASHES = pics([["solid", "Solid"], ["dash", "Dashed"], ["dot", "Dotted"]], (id) => dashSvg(id as "solid"));
 export const STARTS: Choice[] = HEADS.map((h) => ({ id: h.id, label: h.label, svg: headSvg(h.id, "start") }));
 export const ENDS: Choice[] = HEADS.map((h) => ({ id: h.id, label: h.label, svg: headSvg(h.id, "end") }));
-export const SHAPES = pics([["rect", "Rectangle"], ["rounded", "Rounded rectangle"], ["ellipse", "Ellipse"], ["polygon", "Polygon"]], shapeSvg);
-export const CALLOUTS = pics([["rounded", "Rounded"], ["rect", "Square"], ["oval", "Oval"], ["pill", "Pill"]], calloutSvg);
-export const TAILS = pics([["none", "No tail"], ["wedge", "Wedge"], ["line", "Arrow"], ["bubbles", "Thought bubbles"]], tailSvg);
-export const STEP_SHAPES = pics([["circle", "Circle"], ["square", "Square"], ["pin", "Pin"]], shapeSvg);
-export const SEQS = pics([["123", "1, 2, 3"], ["ABC", "A, B, C"], ["abc", "a, b, c"]], seqSvg);
-export const BLURS = pics([["pixelate", "Pixelate"], ["blur", "Blur"], ["noise", "Scramble"], ["solid", "Solid color"]], blurSvg);
-export const SPOTS = pics([["rect", "Rectangle"], ["rounded", "Rounded"], ["ellipse", "Ellipse"]], spotSvg);
-export const MAGS = pics([["circle", "Circle"], ["square", "Square"]], magnifySvg);
-export const MARKS = pics([["pen", "Pen"], ["line", "Line"], ["shape", "Shape"]], highlightSvg);
-export const HL_SHAPES = pics([["rect", "Rectangle"], ["rounded", "Rounded"], ["ellipse", "Ellipse"]], hlShapeSvg);
 
-const marquee = (d: string) =>
-  `<svg width="30" height="22" viewBox="0 0 30 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2.2" stroke-linecap="round"><path d="${d}"/></svg>`;
-export const AREA_SHAPES: Choice[] = [
-  { id: "rect", label: "Rectangle", svg: marquee("M4 4h22v14H4z") },
-  { id: "ellipse", label: "Ellipse", svg: marquee("M15 4c6.1 0 11 3.1 11 7s-4.9 7-11 7S4 14.9 4 11s4.9-7 11-7z") },
-  { id: "free", label: "Freehand", svg: marquee("M6 6c4-3 9 0 13-2s8 2 6 6-1 7-6 7-6 2-10 0-7-7-3-11z") },
-];
+const FOUR: [string, string, string?][] = [["rect", "Rectangle"], ["rounded", "Rounded rectangle", "Rounded"], ["ellipse", "Ellipse"], ["polygon", "Polygon"]];
+export const SHAPES = pics(FOUR, softShape);
+export const SPOTS = pics(FOUR, spotShape);
+export const HL_SHAPES = pics(FOUR, solidShape);
+export const BLUR_SHAPES = HL_SHAPES.filter((s) => s.id !== "rounded");
+/** The shapes a highlight, blur or spotlight can have now. A polygon is drawn a corner at a time, so
+ *  it's offered while its tool is in hand. */
+export const canBe = (ed: Ed, all: Choice[]) => (ed.st.tool === "select" && ed.st.vals.shape !== "polygon" ? all.filter((o) => o.id !== "polygon") : all);
+
+export const CALLOUTS = pics([["rounded", "Rounded"], ["rect", "Square"], ["oval", "Oval"], ["pill", "Pill"]], (id) => softSvg(id));
+/** On the shape in use. */
+export const tails = (shape: string) => pics([["none", "No tail", "None"], ["wedge", "Wedge"], ["line", "Arrow"], ["bubbles", "Thought bubbles", "Bubbles"]], (id) => softSvg(shape, id));
+export const STEP_SHAPES = pics([["circle", "Circle"], ["square", "Square"], ["pin", "Pin"]], softShape);
+export const SEQS = pics([["123", "Numbers"], ["ABC", "Capitals"], ["abc", "Small letters"]], (id) => `<b class="seq">${[...id].join(" ")}</b>`);
+export const BLURS = pics([["pixelate", "Pixelate"], ["blur", "Blur"], ["noise", "Scramble"], ["solid", "Solid color", "Solid"]], blurSvg);
+export const LENSES = pics([["circle", "Circle"], ["square", "Square"]], lens);
+export const MARKS = pics([["pen", "Pen"], ["line", "Line"], ["shape", "Shape"]], highlightSvg);
+export const AXES = pics([["y", "Rows"], ["x", "Columns"]], cutSvg);
+export const CUTS = pics(SEAMS, seamSvg);
+export const AREA_SHAPES = pics([["rect", "Rectangle"], ["ellipse", "Ellipse"], ["free", "Freehand"]], marquee);
 export const AREA_FILLS: Choice[] = [
-  { id: "clear", label: "Transparent", svg: `<svg width="34" height="24" viewBox="0 0 34 24"><rect x="2" y="3" width="30" height="18" rx="3" fill="#8E8E93"/><g fill="#fff"><rect x="10" y="8" width="14" height="8"/></g><g fill="#C7C7CC"><rect x="10" y="8" width="3.5" height="4"/><rect x="17" y="8" width="3.5" height="4"/><rect x="13.5" y="12" width="3.5" height="4"/><rect x="20.5" y="12" width="3.5" height="4"/></g></svg>` },
-  { id: "auto", label: "Auto-fill (match surroundings)", svg: `<svg width="34" height="24" viewBox="0 0 34 24"><defs><linearGradient id="af" x1="0" x2="1"><stop offset="0" stop-color="#5E5CE6"/><stop offset="1" stop-color="#64D2FF"/></linearGradient></defs><rect x="2" y="3" width="30" height="18" rx="3" fill="url(#af)"/><rect x="10" y="8" width="14" height="8" fill="none" stroke="#fff" stroke-width="1.2" stroke-dasharray="2 1.6"/></svg>` },
+  { id: "clear", label: "See-through", svg: `<svg width="34" height="24" viewBox="0 0 34 24"><rect x="2" y="3" width="30" height="18" rx="3" fill="#8E8E93"/><g fill="#fff"><rect x="10" y="8" width="14" height="8"/></g><g fill="#C7C7CC"><rect x="10" y="8" width="3.5" height="4"/><rect x="17" y="8" width="3.5" height="4"/><rect x="13.5" y="12" width="3.5" height="4"/><rect x="20.5" y="12" width="3.5" height="4"/></g></svg>` },
+  { id: "auto", label: "Auto-fill (match surroundings)", name: "Auto-fill", svg: `<svg width="34" height="24" viewBox="0 0 34 24"><defs><linearGradient id="af" x1="0" x2="1"><stop offset="0" stop-color="#5E5CE6"/><stop offset="1" stop-color="#64D2FF"/></linearGradient></defs><rect x="2" y="3" width="30" height="18" rx="3" fill="url(#af)"/><rect x="10" y="8" width="14" height="8" fill="none" stroke="#fff" stroke-width="1.2" stroke-dasharray="2 1.6"/></svg>` },
   { id: "color", label: "Color", svg: `<svg width="34" height="24" viewBox="0 0 34 24"><rect x="2" y="3" width="30" height="18" rx="3" fill="#8E8E93"/><rect x="10" y="8" width="14" height="8" fill="#FFD60A"/></svg>` },
 ];
-export const FONT_CHOICES: Choice[] = FONTS.map((f) => ({
-  id: f.id,
-  label: f.label,
-  svg: `<span style="font: 15px ${f.css.replace(/"/g, "'")}; line-height: 1; white-space: nowrap">${f.label}</span>`,
-}));

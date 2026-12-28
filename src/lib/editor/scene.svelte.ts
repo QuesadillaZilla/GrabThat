@@ -4,16 +4,24 @@
 // up to be selected, moved and resized.
 
 import Konva from "konva";
-import { moveAnn, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type Rect } from "./doc";
+import { angle, moveAnn, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type PenAnn, type Rect, type Turn } from "./doc";
 import { free, newTurn, tidy } from "./canvasStore";
 import { cutImage, type Cut } from "./cutout";
+import { ItemsLayer } from "./itemsLayer";
+import { around, linesOf, snapMove, snapResize, type Guide, type Line } from "./lineup";
 import { MarksLayer } from "./marksLayer";
+import { resized } from "./several";
 import { tornOutline, traceOutline } from "./effects";
+import { outSize } from "./size";
 import { beneath, magnified } from "./redact";
-import { boxOf, buildNode, ctrlThrough, lineMid, stepLabel, type RenderCtx } from "./render";
+import { boxOf, buildNode, lineBox, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
 import { applyPatches, traceMask } from "./selection";
 import { redactBox } from "./redactScan.svelte";
-import { adds } from "../platform";
+import { eachStep, hasAngle, sameTurn, spin, stepsBack, stepsTo, turnImage, turnPoint, turnRect, turnSides } from "./turn";
+import type { Does } from "./cursor";
+import { adds, cmd } from "../platform";
+import { stepsFor } from "./adjust";
+import { adjusted } from "./adjustGpu";
 import type { Sel } from "./state.svelte";
 import type { Ed } from "./ed.svelte";
 
@@ -23,16 +31,23 @@ type P = { x: number; y: number };
  *  whether it's the whole image for cropping and cutting. */
 type Look = { exporting: boolean; cropping: boolean };
 
+/** How near something has to be to snap, in points on screen. */
+const SNAP = 6;
+/** The guides for the picture's own edges and middle. Those for other items are azure. */
+const PAGE_GUIDE = "#FF2D92";
+
 const NO_CLIP = { clipX: undefined, clipY: undefined, clipWidth: undefined, clipHeight: undefined };
 
 export class Scene {
   ed: Ed;
   stage!: Konva.Stage;
-  annLayer!: Konva.Layer;
+  annLayer!: ItemsLayer;
   uiLayer!: MarksLayer;
   tr!: Konva.Transformer;
-  /** The capture as loaded, and the same with the document's cuts applied (what's drawn). */
+  /** The capture, turned like the document says, and the same with its cuts applied (what's drawn). */
   origCanvas: HTMLCanvasElement | null = null;
+  /** How `origCanvas` is turned now. Turning loses nothing, so only one copy is kept. */
+  origTurn: Turn = { q: 0, flip: false };
   baseCanvas: HTMLCanvasElement | null = null;
   /** The image after cuts, before Select-tool patches: what lifted pieces show. */
   cutCanvas: HTMLCanvasElement | null = null;
@@ -45,6 +60,12 @@ export class Scene {
   /** The last snapshot of the annotations, reused until the document changes. */
   #snap: { rev: number; doc: Doc; anns: Ann[] } | null = null;
 
+  /** What the item being dragged or resized can snap to. */
+  #lines: Line[] = [];
+  /** The mouse move a resize is at: ⌘ places it freely. */
+  #pull: MouseEvent | null = null;
+  #guided = false;
+
   constructor(ed: Ed) {
     this.ed = ed;
   }
@@ -52,7 +73,7 @@ export class Scene {
   /** Makes the stage in `host`. */
   mount(host: HTMLDivElement) {
     this.stage = new Konva.Stage({ container: host, width: host.clientWidth, height: host.clientHeight });
-    this.annLayer = new Konva.Layer();
+    this.annLayer = new ItemsLayer();
     this.uiLayer = new MarksLayer();
     this.tr = new Konva.Transformer({
       rotateAnchorOffset: 22,
@@ -62,6 +83,17 @@ export class Scene {
       borderStroke: "#1E8CFF",
       ignoreStroke: true,
       flipEnabled: false,
+      // On a short text the side handles would sit on the corner ones: these stand beside it.
+      anchorStyleFunc: (h: Konva.Rect) => {
+        const side = h.hasName("middle-left") ? 1 : h.hasName("middle-right") ? -1 : 0;
+        if (!side || this.ed.st.single?.type !== "text" || this.tr.height() > 40) return;
+        h.setAttrs({ width: 6, height: 14, cornerRadius: 3, offsetX: 3 + side * 13, offsetY: 7 });
+      },
+      anchorDragBoundFunc: (_old, to, e) => {
+        this.#pull = e;
+        return to;
+      },
+      boundBoxFunc: (_old, box) => this.#snapBox(box),
     });
     this.uiLayer.add(this.tr);
     this.stage.add(this.annLayer, this.uiLayer);
@@ -71,6 +103,7 @@ export class Scene {
   setPicture(c: HTMLCanvasElement) {
     if (this.origCanvas) this.#old.push(this.origCanvas);
     this.origCanvas = c;
+    this.origTurn = { q: 0, flip: false };
     this.baseKey = "";
   }
 
@@ -93,6 +126,7 @@ export class Scene {
     this.#resting = on;
     if (!this.stage || (!on && !woken)) return;
     this.stage.listening(!on); // off, Konva lets go of the canvases it finds clicks with too
+    this.annLayer.release();
     this.annLayer.getCanvas().setSize(on ? 0 : this.stage.width(), on ? 0 : this.stage.height());
     this.annLayer.draw();
     this.uiLayer.resting = on;
@@ -150,6 +184,26 @@ export class Scene {
     return { fillPatternImage: this.checks() as unknown as HTMLImageElement, fillPatternScale: { x: 1 / zoom, y: 1 / zoom } };
   }
 
+  /** The picture was made here (New picture) and has see-through parts. Captures are left out:
+   *  a window's soft shadow is see-through too, and shows best on the plain canvas. */
+  #seeThrough(): boolean {
+    const { info, px } = this.ed.st;
+    const pic = this.origCanvas;
+    if (!pic || info?.app !== "GrabThat" || px !== 1) return false;
+    let clear = this.#clear.get(pic);
+    if (clear === undefined) {
+      const small = document.createElement("canvas");
+      small.width = small.height = 32;
+      const c = small.getContext("2d", { willReadFrequently: true })!;
+      c.drawImage(pic, 0, 0, 32, 32);
+      clear = c.getImageData(0, 0, 32, 32).data.some((v, i) => i % 4 === 3 && v < 250);
+      free(small);
+      this.#clear.set(pic, clear);
+    }
+    return clear;
+  }
+  #clear = new WeakMap<HTMLCanvasElement, boolean>();
+
   /** Background, shadow, image and border: the picture the annotations sit on. The image is
    *  cut to an outline (straight, rounded or torn) that the shadow and border follow too. */
   baseNodes({ exporting, cropping }: Look): Konva.Node[] {
@@ -161,7 +215,7 @@ export class Scene {
     const { imgW, imgH, px } = st;
     const f = cropping ? { x: 0, y: 0, w: imgW, h: imgH } : st.frame;
     const o = cropping ? f : st.outer;
-    const torn = cropping ? null : tornOutline(f, c.tornSides, c.tornSize * px, (st.info.id % 997) + 1);
+    const torn = cropping ? null : this.#torn(f, (st.info.id % 997) + 1);
     const r = cropping || torn ? 0 : c.radius;
     const outline = (ctx: Konva.Context) => traceOutline(ctx as unknown as CanvasRenderingContext2D, f, r, torn);
     const nodes: Konva.Node[] = [];
@@ -187,8 +241,10 @@ export class Scene {
         }),
       );
     const img = new Konva.Group({ listening: false, clipFunc: (ctx) => outline(ctx) });
-    // Holes the Select tool left see-through show the checkerboard, on screen only.
-    if (!exporting && doc.patches.some((p) => p.fill === "clear")) img.add(new Konva.Rect({ x: 0, y: 0, width: imgW, height: imgH, ...this.#checkFill() }));
+    // Holes the Select tool left see-through show the checkerboard, on screen only. So does a
+    // see-through page, unless a background shows through it.
+    const clear = !exporting && (cropping || !st.backdrop) && this.#seeThrough();
+    if (clear || (!exporting && doc.patches.some((p) => p.fill === "clear"))) img.add(new Konva.Rect({ x: 0, y: 0, width: imgW, height: imgH, ...this.#checkFill() }));
     img.add(new Konva.Image({ image: baseCanvas, x: 0, y: 0, width: imgW, height: imgH }));
     // The border is stroked along the outline at twice its width; the clip keeps the inner half.
     if (!cropping && c.border > 0)
@@ -205,21 +261,46 @@ export class Scene {
         }),
       );
     nodes.push(img);
+    // Its edge, so the page can be told from the canvas around it.
+    if (clear) nodes.push(new Konva.Rect({ ...back, stroke: "#8E8E93", strokeWidth: 1, strokeScaleEnabled: false }));
     return nodes;
   }
 
-  /** Re-applies the cuts and patches to the image when they change. */
-  syncBase() {
+  /** The torn outline as it was before the picture was turned, turned with it, so the same teeth
+   *  stay on the same side of the picture. */
+  #torn(f: Rect, seed: number) {
     const { st } = this.ed;
-    const orig = this.origCanvas;
+    const { turn, canvas } = st.doc;
+    let sides = canvas.tornSides;
+    const whole = eachStep(stepsBack(turn), { w: st.imgW, h: st.imgH }, (op, s) => {
+      f = turnRect(op, s, f);
+      sides = turnSides(op, sides);
+    });
+    let out = tornOutline(f, sides, canvas.tornSize * st.px, seed);
+    eachStep(stepsTo(turn), whole, (op, s) => (out = out && out.map((p) => turnPoint(op, s, p))));
+    return out;
+  }
+
+  /** Re-applies the turn, color adjustments, cuts and patches to the image when they change. */
+  syncBase(plain = this.ed.st.peek) {
+    const { st } = this.ed;
+    let orig = this.origCanvas;
     if (!orig) return;
     const doc = st.doc;
-    const cutKey = JSON.stringify(doc.cuts);
+    const steps = plain ? [] : stepsFor(doc.adjust);
+    const cutKey = JSON.stringify([doc.turn, doc.cuts, steps]);
     const key = cutKey + JSON.stringify(doc.patches);
     if (key === this.baseKey && this.baseCanvas) return;
+    if (!sameTurn(this.origTurn, doc.turn)) {
+      this.#old.push(orig);
+      this.origCanvas = orig = turnImage(orig, [...stepsBack(this.origTurn), ...stepsTo(doc.turn)]);
+      this.origTurn = $state.snapshot(doc.turn);
+    }
     if (!this.cutCanvas || !this.baseKey.startsWith(cutKey + "[")) {
       if (this.cutCanvas) this.#old.push(this.cutCanvas);
-      this.cutCanvas = doc.cuts.length ? cutImage(orig, $state.snapshot(doc.cuts) as Cut[]) : orig;
+      const seen = steps.length ? adjusted(orig, steps) : orig;
+      this.cutCanvas = doc.cuts.length ? cutImage(seen, $state.snapshot(doc.cuts) as Cut[]) : seen;
+      if (seen !== orig && seen !== this.cutCanvas) free(seen);
     }
     this.baseKey = key;
     if (this.baseCanvas) this.#old.push(this.baseCanvas);
@@ -229,6 +310,30 @@ export class Scene {
   }
 
   /** Every annotation's node, in order. `each` gets the document's own annotation with it. */
+  /** Makes a node on the picture look like `a`, a new version of its item, without replacing it:
+   *  for several being resized. */
+  #become(node: Konva.Group | Konva.Shape, a: Ann, label: string, all: Ann[], i: number) {
+    // Blurs are stretched while they're pulled; making one again takes too long to do on every move.
+    if (a.type === "blur") return void node.setAttrs({ x: a.x, y: a.y, width: a.w, height: a.h });
+    const copy = (to: Konva.Node, from: Konva.Node) => {
+      const draggable = to.draggable();
+      to.setAttrs(from.getAttrs());
+      to.draggable(draggable);
+      if (to instanceof Konva.Group && from instanceof Konva.Group) to.getChildren().forEach((c, k) => from.getChildren()[k] && copy(c, from.getChildren()[k]));
+    };
+    const fresh = buildNode(a, label, this.ctxFor(all, i, this.rctx(false)));
+    copy(node, fresh);
+    fresh.destroy();
+  }
+
+  /** The labels of the steps, by id. */
+  #labels(): Map<string, string> {
+    const out = new Map<string, string>();
+    let n = 0;
+    for (const a of this.anns()) if (a.type === "step") out.set(a.id, stepLabel(a.seq, (n = a.restart ? 1 : n + 1)));
+    return out;
+  }
+
   #annNodes(r: RenderCtx, each: (node: Konva.Group | Konva.Shape, a: Ann) => void) {
     const { st } = this.ed;
     const all = this.anns();
@@ -253,6 +358,7 @@ export class Scene {
     const { st } = this.ed;
     const annLayer = this.annLayer;
     if (!annLayer || !st.info) return;
+    annLayer.release();
     newTurn();
     this.syncBase();
     annLayer.destroyChildren();
@@ -279,7 +385,66 @@ export class Scene {
     this.uiLayer.find(".ui").forEach((n) => n.destroy());
   }
 
-  handle(x: number, y: number, color: string, onMove: (p: P) => void, onEnd: (p: P) => void) {
+  // ---- Lining up -------------------------------------------------------------------------------
+
+  /** Draws the guides for what lines up now (none to take them away). */
+  guides(guides: Guide[]) {
+    if (!guides.length && !this.#guided) return;
+    this.#guided = guides.length > 0;
+    this.uiLayer.find(".guide").forEach((n) => n.destroy());
+    const { zoom } = this.ed.st;
+    const past = 8 / zoom;
+    for (const { axis, at, from, to, page } of guides) {
+      const [a, b] = [from - past, to + past];
+      this.uiLayer.add(new Konva.Line({ name: "ui guide", points: axis === "x" ? [at, a, at, b] : [a, at, b, at], stroke: page ? PAGE_GUIDE : "#1E8CFF", strokeWidth: 1 / zoom, listening: false }));
+    }
+    this.uiLayer.batchDraw();
+  }
+
+  /** What there is to snap to: the picture, and every item but these. None with snapping off. */
+  linesBut(ids: string[]): Line[] {
+    const { px, snap, frame, doc } = this.ed.st;
+    if (!snap) return [];
+    const away = new Set([...ids, ...doc.cropped]);
+    return [...linesOf([frame], true), ...linesOf(this.anns().flatMap((a) => (away.has(a.id) ? [] : [lineBox(a, px)])))];
+  }
+
+  /** How near something has to be to snap, in image pixels. */
+  get near() {
+    return SNAP / this.ed.st.zoom;
+  }
+
+  /** What to add to a box being dragged so it lines up. Shows the guides. */
+  #snapped(box: Rect, e: MouseEvent | undefined): { dx: number; dy: number } {
+    const to = snapMove(box, e && cmd(e) ? [] : this.#lines, this.near);
+    this.guides(to.guides);
+    return to;
+  }
+
+  /** The same for a box being resized, as the transformer has it: on screen, in radians. */
+  #snapBox<B extends { x: number; y: number; width: number; height: number; rotation: number }>(b: B): B {
+    const { zoom, single } = this.ed.st;
+    const anchor = this.tr.getActiveAnchor() ?? "";
+    const sx = anchor.includes("left") ? -1 : anchor.includes("right") ? 1 : 0;
+    const sy = anchor.includes("top") ? -1 : anchor.includes("bottom") ? 1 : 0;
+    const e = this.#pull;
+    if ((!sx && !sy) || (e && cmd(e)) || !this.#lines.length || b.width <= 0 || b.height <= 0) {
+      this.guides([]);
+      return b;
+    }
+    const o = this.annLayer.getAbsolutePosition();
+    const { box, guides } = snapResize(
+      { x: (b.x - o.x) / zoom, y: (b.y - o.y) / zoom, w: b.width / zoom, h: b.height / zoom, rotation: b.rotation },
+      { sx, sy, ratio: this.tr.keepRatio() || !!e?.shiftKey, centered: !!e?.altKey, round: single?.type === "shape" && single.shape === "ellipse" },
+      this.#lines,
+      this.near,
+    );
+    this.guides(guides);
+    return { ...b, x: box.x * zoom + o.x, y: box.y * zoom + o.y, width: box.w * zoom, height: box.h * zoom };
+  }
+
+  /** A round handle to drag. One that `snaps` lines up with other items. `does` is for the pointer. */
+  handle(x: number, y: number, color: string, onMove: (p: P, shift: boolean) => void, onEnd: (p: P) => void, { snaps = false, does = "item" as Does } = {}) {
     const zoom = this.ed.st.zoom;
     const h = new Konva.Circle({
       name: "ui",
@@ -291,12 +456,23 @@ export class Scene {
       strokeWidth: 2 / zoom,
       draggable: true,
       hitStrokeWidth: 10 / zoom,
+      does,
     });
-    h.on("mouseenter", () => (this.stage.container().style.cursor = "grab"));
-    h.on("mouseleave", () => (this.stage.container().style.cursor = ""));
-    h.on("dragmove", () => onMove({ x: h.x(), y: h.y() }));
-    h.on("dragstart", this.openEdges);
-    h.on("dragend", () => onEnd({ x: h.x(), y: h.y() }));
+    h.on("dragmove", (e) => {
+      if (snaps) {
+        const by = this.#snapped({ x: h.x(), y: h.y(), w: 0, h: 0 }, e.evt);
+        h.position({ x: h.x() + by.dx, y: h.y() + by.dy });
+      }
+      onMove({ x: h.x(), y: h.y() }, !!e.evt?.shiftKey);
+    });
+    h.on("dragstart", () => {
+      this.openEdges();
+      this.hold(this.ed.st.selectedIds);
+    });
+    h.on("dragend", () => {
+      this.letGo();
+      onEnd({ x: h.x(), y: h.y() });
+    });
     this.uiLayer.add(h);
     return h;
   }
@@ -310,6 +486,67 @@ export class Scene {
     fresh.destroy();
   }
 
+  /** A thin box around something selected. */
+  #ring(b: Rect, opacity: number): Konva.Rect {
+    return new Konva.Rect({ name: "ui", x: b.x, y: b.y, width: b.w, height: b.h, stroke: "#1E8CFF", strokeWidth: 1 / this.ed.st.zoom, opacity, listening: false });
+  }
+
+  /** The little lock on a locked item's top right corner. */
+  #badge(b: Rect): Konva.Group {
+    const k = 1 / this.ed.st.zoom;
+    const g = new Konva.Group({ name: "ui", x: b.x + b.w, y: b.y, scaleX: k, scaleY: k, listening: false });
+    g.add(new Konva.Circle({ radius: 9, fill: "#29292C", stroke: "rgba(255,255,255,0.85)", strokeWidth: 1 }));
+    g.add(new Konva.Path({ data: "M6 11h12v9H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11", x: -5.5, y: -6, scaleX: 0.46, scaleY: 0.46, stroke: "#FFFFFF", strokeWidth: 2.4, lineCap: "round", lineJoin: "round" }));
+    return g;
+  }
+
+  /** One box around several, which resizes them all: from a corner in proportion, from a side
+   *  only the boxes among them (several.ts). */
+  #boxAround(ids: string[]) {
+    const { st, s } = this.ed;
+    const { tr, uiLayer, annLayer } = this;
+    const all = this.anns();
+    const items = all.flatMap((a, i) => (ids.includes(a.id) ? [{ a, i, box: lineBox(a, st.px) }] : []));
+    const from = around(items.map((it) => it.box));
+    // Level lines have no height: something to pull all the same.
+    from.w ||= 1;
+    from.h ||= 1;
+    const box = new Konva.Rect({ name: "ui", x: from.x, y: from.y, width: from.w, height: from.h, listening: false });
+    uiLayer.add(box);
+    const labels = this.#labels();
+    let patches: [string, Record<string, unknown>][] = [];
+    box.on("transformstart", () => {
+      patches = [];
+      this.openEdges();
+      this.hold(ids);
+      uiLayer.find(".ui").forEach((n) => n !== box && n.destroy()); // the boxes around each
+    });
+    box.on("transform", () => {
+      const anchor = tr.getActiveAnchor() ?? "";
+      const corner = !/center|middle/.test(anchor);
+      const to = { x: box.x(), y: box.y(), w: Math.max(from.w * 0.05, from.w * box.scaleX()), h: Math.max(from.h * 0.05, from.h * box.scaleY()) };
+      patches = items.map(({ a, box: b }) => [a.id, resized(a, b, from, to, corner)]);
+      for (const [k, { a, i }] of items.entries()) {
+        const node = annLayer.findOne("#" + a.id) as Konva.Group | Konva.Shape | undefined;
+        if (node) this.#become(node, { ...a, ...patches[k][1] } as Ann, labels.get(a.id) ?? "", all, i);
+      }
+      annLayer.batchDraw();
+    });
+    box.on("transformend", () => {
+      this.letGo();
+      if (patches.length) s.updateEach(patches);
+      else this.renderUi();
+    });
+    tr.setAttrs({
+      rotateEnabled: false,
+      keepRatio: true,
+      enabledAnchors: ["top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center", "bottom-right"],
+      borderDash: st.grouped ? [] : [5, 4],
+      borderStrokeWidth: st.grouped ? 2 : 1.5,
+    });
+    tr.nodes([box]);
+  }
+
   /** Crop dimming, selection transformer and the drag handles. */
   renderUi = () => {
     const { st, s } = this.ed;
@@ -318,6 +555,8 @@ export class Scene {
     const { zoom, px } = st;
     tr.nodes([]);
     this.clearUi();
+
+    if (st.tool === "words") this.ed.words.draw(uiLayer);
 
     // Crop preview: what will go is dimmed, inside the same marquee the Select tool uses.
     const c = st.tool === "crop" ? (st.cropDraft ?? st.doc.crop) : null;
@@ -356,16 +595,22 @@ export class Scene {
       }
     }
 
-    // Several: a box around each. Their handles would get in each other's way.
-    if (st.many && !st.textEdit)
-      for (const p of st.picked) {
-        const b = boxOf(p, px);
-        const gap = 4 / zoom;
-        uiLayer.add(new Konva.Rect({ name: "ui", x: b.x - gap, y: b.y - gap, width: b.w + gap * 2, height: b.h + gap * 2, stroke: "#1E8CFF", strokeWidth: 1.5 / zoom, listening: false }));
-      }
+    // Locked items have a badge, so it's clear why clicks go through them.
+    if (st.tool === "select" && !st.textEdit)
+      for (const p of st.doc.anns) if (p.locked) uiLayer.add(this.#badge(lineBox(p, px)));
+
+    // Several: a thin box around each (not for a group, which is one thing), and one around them
+    // all to pull.
+    tr.setAttrs({ borderDash: [], borderStrokeWidth: 1 });
+    if (st.many && !st.textEdit) {
+      if (!st.grouped) for (const p of st.picked) uiLayer.add(this.#ring(lineBox(p, px), 0.7));
+      if (st.loose.length) this.#boxAround(st.loose.map((p) => p.id));
+      else if (st.grouped) uiLayer.add(this.#ring(around(st.picked.map((p) => lineBox(p, px))), 1));
+    }
 
     const a = st.single;
-    if (a && !st.textEdit) {
+    if (a?.locked && !st.textEdit) uiLayer.add(this.#ring(lineBox(a, px), 1));
+    else if (a && !st.textEdit) {
       const node = annLayer.findOne("#" + a.id) as Konva.Shape | Konva.Group | undefined;
       const redraw = (live: Ann) => {
         (node as Konva.Node).setAttr("ann", { ...live });
@@ -374,14 +619,49 @@ export class Scene {
       if (a.type === "line" && node) {
         const live = { ...$state.snapshot(a) } as LineAnn;
         const mid = lineMid(live);
+        const zoomed = 34 / zoom;
+        /** Where the turning handle goes: off the line's middle, on its upper side. */
+        const beside = () => {
+          const [dx, dy] = [live.x2 - live.x1, live.y2 - live.y1];
+          const k = (zoomed * (dx < 0 ? -1 : 1)) / (Math.hypot(dx, dy) || 1);
+          const m = lineMid(live);
+          return { m, x: m.x + (dy * k || 0), y: m.y - (dx * k || (dy ? 0 : zoomed)) };
+        };
+        const at = beside();
+        const stalk = new Konva.Line({ name: "ui", points: [mid.x, mid.y, at.x, at.y], stroke: "#1E8CFF", strokeWidth: 1 / zoom, listening: false });
+        uiLayer.add(stalk);
+        const ends: Konva.Circle[] = [];
+        const turnBy = this.handle(at.x, at.y, "#FFFFFF", (p, shift) => {
+          const dir = (x: number, y: number) => (Math.atan2(y, x) * 180) / Math.PI;
+          let by = dir(p.x - mid.x, p.y - mid.y) - dir(at.x - mid.x, at.y - mid.y);
+          if (shift) {
+            // To the line's own angle, in steps of 15°.
+            const was = dir(a.x2 - a.x1, a.y2 - a.y1);
+            by = Math.round((was + by) / 15) * 15 - was;
+          }
+          const c = a.cx != null && a.cy != null ? [a.cx, a.cy] : [];
+          const [x1, y1, x2, y2, hx, hy, cx = null, cy = null] = spin([a.x1, a.y1, a.x2, a.y2, at.x, at.y, ...c], mid, by);
+          Object.assign(live, { x1, y1, x2, y2, cx, cy });
+          turnBy.position({ x: hx, y: hy });
+          stalk.points([mid.x, mid.y, hx, hy]);
+          ends[0].position({ x: x1, y: y1 });
+          ends[1].position({ x: x2, y: y2 });
+          redraw(live);
+        }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { does: "turn" });
+        const follow = () => {
+          const q = beside();
+          turnBy.position(q);
+          stalk.points([q.m.x, q.m.y, q.x, q.y]);
+        };
         const curve = this.handle(mid.x, mid.y, "#FFD60A", (p) => {
           const c = ctrlThrough(live, p);
           live.cx = c.x;
           live.cy = c.y;
+          follow();
           redraw(live);
         }, () => s.update(a.id, { cx: live.cx, cy: live.cy }));
         for (const end of [1, 2] as const) {
-          this.handle(end === 1 ? a.x1 : a.x2, end === 1 ? a.y1 : a.y2, "#FFFFFF", (p) => {
+          ends.push(this.handle(end === 1 ? a.x1 : a.x2, end === 1 ? a.y1 : a.y2, "#FFFFFF", (p) => {
             // Keep the curve's shape: move the control point by half the end's movement.
             const k = end === 1 ? { x: live.x1, y: live.y1 } : { x: live.x2, y: live.y2 };
             if (live.cx != null && live.cy != null) {
@@ -391,22 +671,29 @@ export class Scene {
             if (end === 1) Object.assign(live, { x1: p.x, y1: p.y });
             else Object.assign(live, { x2: p.x, y2: p.y });
             curve.position(lineMid(live));
+            follow();
             redraw(live);
-          }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }));
+          }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { snaps: true }));
         }
       } else if (a.type === "magnify" && node) {
         const live = { ...$state.snapshot(a) } as MagnifyAnn;
         const edge = this.handle(a.sx + a.sr, a.sy, "#FFD60A", (p) => {
           live.sr = Math.max(6 * px, Math.hypot(p.x - live.sx, p.y - live.sy));
           redraw(live);
-        }, () => s.update(a.id, { sr: live.sr }));
+        }, () => s.update(a.id, { sr: live.sr }), { does: "resize" });
         this.handle(a.sx, a.sy, "#FFFFFF", (p) => {
           live.sx = p.x;
           live.sy = p.y;
           edge.position({ x: p.x + live.sr, y: p.y });
           redraw(live);
         }, () => s.update(a.id, { sx: live.sx, sy: live.sy }));
-      } else if (node && a.type !== "pen") {
+      } else if (node && a.type === "pen") {
+        // A stroke only turns. A highlighter's stays level, on the words it marks.
+        if (!a.highlight) {
+          tr.setAttrs({ rotateEnabled: true, enabledAnchors: [], keepRatio: true, rotateAnchorOffset: 22 });
+          tr.nodes([node]);
+        }
+      } else if (node) {
         if (a.type === "callout") {
           if (a.tail !== "none") a.tails.forEach((t, i) =>
             this.handle(t.x, t.y, "#FFD60A", (p) => {
@@ -420,13 +707,13 @@ export class Scene {
         const corners = ["top-left", "top-right", "bottom-left", "bottom-right"];
         const all = [...corners, "top-center", "bottom-center", "middle-left", "middle-right"];
         const ratio = a.type === "picture" || a.type === "text" || a.type === "stamp" || a.type === "step";
-        const rotate = a.type === "shape" || a.type === "text" || a.type === "stamp";
-        tr.setAttrs({ rotateEnabled: rotate, enabledAnchors: ratio ? corners : all, keepRatio: ratio, rotateAnchorOffset: 22 });
+        tr.setAttrs({ rotateEnabled: a.type === "shape" || hasAngle(a), enabledAnchors: a.type === "text" ? [...corners, "middle-left", "middle-right"] : ratio ? corners : all, keepRatio: ratio, rotateAnchorOffset: 22 });
         tr.nodes([node]);
       }
     }
     tr.moveToTop();
     uiLayer.batchDraw();
+    this.ed.cursor.update();
   };
 
   /** Lets something be seen past the page's edge while it's dragged; letting go redraws the
@@ -435,38 +722,89 @@ export class Scene {
     if (!this.ed.st.doc.cropped.length) this.annLayer.setAttrs(NO_CLIP);
   };
 
+  /** Only these annotations change until `letGo`, so the others are drawn from stills, and are
+   *  there to snap to. */
+  hold(ids: string[]) {
+    const { px, doc } = this.ed.st;
+    this.#lines = this.linesBut(ids);
+    // Spotlights share a background, so moving one changes what they all draw.
+    if (doc.anns.some((a) => a.type === "spotlight" && ids.includes(a.id))) ids = [...new Set([...ids, ...doc.anns.filter((a) => a.type === "spotlight").map((a) => a.id)])];
+    this.#pull = null;
+    const anns = new Map(this.anns().map((a) => [a.id, a]));
+    const boxes = new Map<string, Rect | null>();
+    this.annLayer.hold(
+      ids.flatMap((id) => (this.annLayer.findOne("#" + id) as Konva.Group | Konva.Shape | undefined) ?? []),
+      (n) => {
+        const id = n.id();
+        let b = boxes.get(id);
+        if (b === undefined) boxes.set(id, (b = roomOf(anns.get(id), px)));
+        return b;
+      },
+    );
+  }
+
+  letGo() {
+    this.annLayer.release();
+    this.annLayer.batchDraw();
+    this.#lines = [];
+    this.guides([]);
+  }
+
   bindNode(node: Konva.Node, a: Ann) {
     const { st, s, text } = this.ed;
+    if (a.locked) return void node.listening(false); // clicks go through it
+    node.on("transformstart", () => this.hold([a.id]));
+    node.on("dragend transformend", () => this.letGo());
     node.on("dragstart transformstart", this.openEdges);
+    /** Pressed with ⇧ or ⌘ while selected: a click takes it out, a drag doesn't. */
+    let again = false;
     node.on("mousedown", (e) => {
       if (st.tool !== "select") return;
       e.cancelBubble = true;
+      again = adds(e.evt) && st.selectedIds.includes(a.id);
+      if (again) return;
       // ⇧ or ⌘ adds to the selection. One of several stays with the others, to drag them all.
       if (adds(e.evt)) st.togglePicked(a.id);
-      else if (!st.selectedIds.includes(a.id)) st.selectedId = a.id;
+      else if (!st.selectedIds.includes(a.id)) st.selectedIds = st.reach(a.id);
       else return;
       this.renderUi();
     });
     // Clicked, not dragged: just this one.
     node.on("click", (e) => {
-      if (st.tool !== "select" || !st.many || adds(e.evt)) return;
-      st.selectedId = a.id;
+      if (st.tool !== "select") return;
+      if (again) st.togglePicked(a.id);
+      else if (!st.many || adds(e.evt)) return;
+      else st.selectedIds = st.reach(a.id);
       this.renderUi();
+    });
+    // The second click reaches inside a group; on the item itself, it edits its words.
+    node.on("dblclick", () => {
+      if (st.tool !== "select") return;
+      if (a.group && st.single?.id !== a.id) {
+        st.selectedId = a.id;
+        this.renderUi();
+      } else if (a.type === "text" || a.type === "callout") text.start(a.type, a.x, a.y, a.id, a.text);
     });
     /** The rest of the selection, which follows along. */
     let others: { n: Konva.Node; x: number; y: number }[] = [];
     let from = { x: 0, y: 0 };
+    /** The box around everything being dragged, where it started. */
+    let box: Rect = { x: 0, y: 0, w: 0, h: 0 };
     node.on("dragstart", () => {
-      if (!st.selectedIds.includes(a.id)) st.selectedId = a.id;
+      if (!st.selectedIds.includes(a.id)) st.selectedIds = st.reach(a.id);
       from = node.position();
-      others = st.picked.flatMap((p) => {
+      others = st.loose.flatMap((p) => {
         const n = p.id === a.id ? undefined : (this.annLayer.findOne("#" + p.id) as Konva.Node | undefined);
         return n ? [{ n, x: n.x(), y: n.y() }] : [];
       });
+      box = around(st.loose.map((p) => lineBox(p, st.px)));
       this.tr.nodes([]);
       this.clearUi();
+      this.hold([a.id, ...others.map((o) => o.n.id())]);
     });
-    node.on("dragmove", () => {
+    node.on("dragmove", (e) => {
+      const by = this.#snapped({ ...box, x: box.x + node.x() - from.x, y: box.y + node.y() - from.y }, e.evt);
+      if (by.dx || by.dy) node.position({ x: node.x() + by.dx, y: node.y() + by.dy });
       for (const o of others) o.n.position({ x: o.x + node.x() - from.x, y: o.y + node.y() - from.y });
     });
     node.on("dragend", () => {
@@ -494,56 +832,74 @@ export class Scene {
         const min = 12 * st.px;
         callSize = { w: Math.max(min, callSize.w * Math.abs(node.scaleX())), h: Math.max(min, callSize.h * Math.abs(node.scaleY())) };
         node.scale({ x: 1, y: 1 });
-        this.#rebuildCallout(node as Konva.Group, { ...$state.snapshot(a), x: node.x(), y: node.y(), ...callSize } as CalloutAnn);
+        this.#rebuildCallout(node as Konva.Group, { ...$state.snapshot(a), x: node.x(), y: node.y(), rotation: node.rotation(), ...callSize } as CalloutAnn);
+      });
+    }
+    // A side of a text sets the width its words wrap at, and they wrap as it's pulled.
+    let wrap: number | null = null;
+    if (a.type === "text") {
+      node.on("transformstart", () => (wrap = null));
+      node.on("transform", () => {
+        if (!this.tr.getActiveAnchor()?.startsWith("middle")) return;
+        const words = (node as Konva.Label).getText();
+        const room = textPad(a) * 2;
+        wrap = Math.max(a.size, words.width() * Math.abs(node.scaleX()) - room);
+        node.scale({ x: 1, y: 1 });
+        words.setAttrs({ width: wrap + room, wrap: "word" });
       });
     }
     node.on("transformend", () => {
       const sx = Math.abs(node.scaleX());
       const sy = Math.abs(node.scaleY());
+      const rotation = angle(node.rotation());
+      /** Points where the node's turn and size put them. */
+      const drawn = (a: PenAnn | Extract<Ann, { type: "shape" }>) => {
+        const m = node.getTransform();
+        const pts: number[] = [];
+        for (let i = 0; i < a.points.length; i += 2) {
+          const p = m.point({ x: a.points[i], y: a.points[i + 1] });
+          pts.push(p.x, p.y);
+        }
+        return pts;
+      };
       switch (a.type) {
+        case "pen":
+          s.update(a.id, { points: drawn(a) });
+          break;
         case "shape":
-          if (a.shape === "polygon") {
-            const m = node.getTransform();
-            const pts: number[] = [];
-            for (let i = 0; i < a.points.length; i += 2) {
-              const p = m.point({ x: a.points[i], y: a.points[i + 1] });
-              pts.push(p.x, p.y);
-            }
-            s.update(a.id, { points: pts });
-          } else if (a.shape === "ellipse") {
+          if (a.shape === "polygon") s.update(a.id, { points: drawn(a) });
+          else if (a.shape === "ellipse") {
             const e = node as Konva.Ellipse;
             const w = e.radiusX() * 2 * sx;
             const h = e.radiusY() * 2 * sy;
-            s.update(a.id, { x: e.x() - w / 2, y: e.y() - h / 2, w, h, rotation: e.rotation() });
-          } else s.update(a.id, { x: node.x(), y: node.y(), w: a.w * sx, h: a.h * sy, rotation: node.rotation() });
+            s.update(a.id, { x: e.x() - w / 2, y: e.y() - h / 2, w, h, rotation });
+          } else s.update(a.id, { x: node.x(), y: node.y(), w: a.w * sx, h: a.h * sy, rotation });
           break;
         case "text":
-        case "stamp":
-          s.update(a.id, { x: node.x(), y: node.y(), size: a.size * sy, rotation: node.rotation() });
+          if (wrap != null) s.update(a.id, { x: node.x(), y: node.y(), wrap });
+          else s.update(a.id, { x: node.x(), y: node.y(), size: a.size * sy, rotation, ...(a.wrap ? { wrap: a.wrap * sy } : {}) });
           break;
+        case "stamp":
         case "step":
-          s.update(a.id, { x: node.x(), y: node.y(), size: a.size * sy });
+          s.update(a.id, { x: node.x(), y: node.y(), size: a.size * sy, rotation });
           break;
         case "callout": {
           const size = callSize ?? { w: a.w * sx, h: a.h * sy };
           callSize = null;
-          s.update(a.id, { x: node.x(), y: node.y(), ...size });
+          s.update(a.id, { x: node.x(), y: node.y(), ...size, rotation });
           break;
         }
         case "blur":
         case "highlight":
         case "spotlight":
+          s.update(a.id, { x: node.x(), y: node.y(), w: a.w * sx, h: a.h * sy });
+          break;
         case "piece":
         case "picture":
-          s.update(a.id, { x: node.x(), y: node.y(), w: a.w * sx, h: a.h * sy });
+          s.update(a.id, { x: node.x(), y: node.y(), w: a.w * sx, h: a.h * sy, rotation });
           break;
       }
     });
-    if (a.type === "text" || a.type === "callout") {
-      node.on("dblclick", () => {
-        if (st.tool === "select") text.start(a.type as "text" | "callout", a.x, a.y, a.id, a.text);
-      });
-    }
   }
 
   /** Marching ants: black under white dashes, so the marquee shows on light and dark images. */
@@ -591,15 +947,19 @@ export class Scene {
    *  again afterwards). `free` it after use. */
   renderOut(k: number): HTMLCanvasElement {
     const { st } = this.ed;
-    this.syncBase();
+    this.syncBase(false);
     const o = st.outer;
+    // Whole pixels each way, so the picture fills its edge ones.
+    const { w, h } = outSize(o, { scale: k, stretch: st.doc.canvas.stretch });
+    const kx = w / o.w;
+    const flat = h / o.h / kx;
     const stage = new Konva.Stage({ container: document.createElement("div"), width: 1, height: 1 });
     try {
-      const layer = new Konva.Layer({ clipX: o.x, clipY: o.y, clipWidth: o.w, clipHeight: o.h, listening: false });
+      const layer = new Konva.Layer({ clipX: o.x, clipY: o.y, clipWidth: o.w, clipHeight: o.h, scaleY: flat, listening: false });
       stage.add(layer);
       layer.add(...(this.baseNodes({ exporting: true, cropping: false }) as (Konva.Group | Konva.Shape)[]));
       this.#annNodes(this.rctx(false), (node) => layer.add(node));
-      return layer.toCanvas({ x: o.x, y: o.y, width: o.w, height: o.h, pixelRatio: k });
+      return layer.toCanvas({ x: o.x, y: o.y * flat, width: (w + 0.5) / kx, height: (h + 0.5) / kx, pixelRatio: kx }); // the half: a canvas drops fractions
     } finally {
       stage.destroy();
     }
@@ -608,12 +968,8 @@ export class Scene {
   /** Renders everything at full resolution (times the output scale), cropped and padded. */
   flatten(): ImageData {
     const { st } = this.ed;
-    const o = st.outer;
-    const k = st.doc.canvas.scale;
-    const canvas = this.renderOut(k);
-    const w = Math.min(Math.round(o.w * k), canvas.width);
-    const h = Math.min(Math.round(o.h * k), canvas.height);
-    const img = canvas.getContext("2d")!.getImageData(0, 0, w, h);
+    const canvas = this.renderOut(st.doc.canvas.scale);
+    const img = canvas.getContext("2d")!.getImageData(0, 0, st.outW, st.outH);
     free(canvas);
     return img;
   }

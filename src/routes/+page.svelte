@@ -2,12 +2,16 @@
   // One route; each window shows its own view (+page.ts has loaded it).
   import { untrack } from "svelte";
   import { startAppearance } from "$lib/appearance";
+  import { startMenuSize } from "$lib/menuSize";
+  import { startMotion } from "$lib/motion";
 
   let { data } = $props();
   const { label, view } = untrack(() => data);
   // Each view's page-level styles key off this.
   document.documentElement.dataset.view = view;
   startAppearance();
+  startMotion();
+  startMenuSize();
 
   // Anything the content security policy (tauri.conf.json) blocks, so a missing source shows
   // up in the dev terminal rather than as a silently blank picture.

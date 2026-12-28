@@ -10,6 +10,8 @@ export const ws = $state({
   hasCapture: false,
   hasElement: false,
   hasChosen: false,
+  /** The New Picture sheet is open (NewPicture.svelte). */
+  newPicture: !!(window as { __GRABTHAT_NEW__?: boolean }).__GRABTHAT_NEW__,
   /** The window is too narrow for the top bar to name its buttons (measured by the editor). */
   iconsOnly: false,
   /** The library capture whose Info panel is open (CaptureInfo.svelte). */

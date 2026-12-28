@@ -2,7 +2,7 @@
   // The zoom percentage in the bottom bar. Pressing it raises a pill with the choices side by
   // side: fit the picture, or show it at its actual size.
   import { cubicOut } from "svelte/easing";
-  import { prefersReducedMotion } from "svelte/motion";
+  import { still } from "$lib/motion";
   import { keys } from "../platform";
   import type { Ed } from "./ed.svelte";
 
@@ -15,7 +15,7 @@
   let button = $state<HTMLElement>();
   /** Up out of the zoom control, and back down into it. */
   const rise = (_: Element, { duration }: { duration: number }) => ({
-    duration: prefersReducedMotion.current ? 0 : duration,
+    duration: still() ? 0 : duration,
     easing: cubicOut,
     css: (t: number, u: number) => `opacity: ${t}; transform: translateX(-50%) translateY(${u * 22}px) scale(${0.86 + 0.14 * t})`,
   });

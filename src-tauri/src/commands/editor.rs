@@ -3,6 +3,8 @@
 
 use tauri::ipc::Response;
 use tauri::AppHandle;
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{editor, ocr, pasted};
 #[cfg(target_os = "macos")]
@@ -118,6 +120,38 @@ pub async fn confirm_lose_edits(app: AppHandle) -> bool {
 #[tauri::command]
 pub async fn editor_redact_scan(app: AppHandle) -> Result<Vec<ocr::Found>, String> {
     editor::redact_scan(&app)
+}
+
+/// The words in the picture, for selecting them.
+#[tauri::command]
+pub async fn editor_words(app: AppHandle) -> Result<Vec<ocr::Words>, String> {
+    editor::words(&app)
+}
+
+/// Copies words selected in the picture.
+#[tauri::command]
+pub async fn copy_picture_text(app: AppHandle, text: String) -> Result<(), String> {
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
+/// Follows a link read in the picture, once the person has agreed.
+#[tauri::command]
+pub async fn open_picture_link(app: AppHandle, url: String) -> Result<(), String> {
+    if editor::confirm_link(&app, &url)? {
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// The font families on this Mac, by name. Those starting with a dot are the system's own.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn font_families() -> Result<Vec<String>, String> {
+    let mtm = objc2::MainThreadMarker::new().ok_or("Fonts are listed on the main thread")?;
+    let all = objc2_app_kit::NSFontManager::sharedFontManager(mtm).availableFontFamilies();
+    let mut names: Vec<String> = all.iter().map(|n| n.to_string()).filter(|n| !n.starts_with('.')).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    Ok(names)
 }
 
 /// What the editor window has to work on, for the menu bar.

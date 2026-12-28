@@ -16,6 +16,7 @@
   // cancels.
   import { invoke } from "@tauri-apps/api/core";
   import { onMount, tick } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { answerPings, onEvent } from "./events";
   import { pngUrl } from "./blobUrl";
   import CaptureBar from "./CaptureBar.svelte";
@@ -101,6 +102,30 @@
   /** The controls on the selection. */
   const controls = $derived(held ? controlsAt(held, window.innerWidth, window.innerHeight) : null);
   const resizing = $derived(!!grip && grip.on !== "move");
+  // Each window's own corners, so its highlight fits. macOS doesn't tell them, so they're measured
+  // (window_corners): the one under the pointer first, then the others from the front, one at a
+  // time. A window keeps them until it changes size.
+  type Corners = [number, number, number, number];
+  /** Until a window's corners are known, and if they can't be measured. */
+  const USUAL: Corners = [16, 16, 16, 16];
+  const corners = new SvelteMap<string, Corners>();
+  const cornersKey = (w: Win) => `${w.id} ${w.w}x${w.h}`;
+  let measuring = $state(false);
+  $effect(() => {
+    if (!picks || !ready || measuring) return;
+    const next = [...(hovered ? [hovered] : []), ...windows].find((w) => !corners.has(cornersKey(w)));
+    if (!next) return;
+    const key = cornersKey(next);
+    measuring = true;
+    invoke<Corners>("window_corners", { id: next.id })
+      .catch((e) => (console.error("a window's corners weren't measured", e), USUAL))
+      .then((c) => {
+        corners.set(key, c);
+        measuring = false;
+      });
+  });
+  const round = (w: Win) => (corners.get(cornersKey(w)) ?? USUAL).map((r) => `${r}px`).join(" ");
+
   // The magnifier helps with exact regions; window and screen modes don't need it until a drag.
   const showLoupe = $derived(held ? resizing || pulling : !onBar && ((mode === "image" && !size) || mode === "text" || (picks && dragging && !!sel && sel.w > 2)));
 
@@ -561,7 +586,7 @@
         {/each}
       </div>
     {:else if hovered}
-      <div class="win" style="left:{hovered.x}px;top:{hovered.y}px;width:{hovered.w}px;height:{hovered.h}px">
+      <div class="win" style="left:{hovered.x}px;top:{hovered.y}px;width:{hovered.w}px;height:{hovered.h}px;border-radius:{round(hovered)}">
         <span class="win-label">
           <b>{hovered.app}</b>{#if hovered.title}<span class="win-title">{hovered.title}</span>{/if}
           <span class="win-size">{Math.round(hovered.w * scale)} × {Math.round(hovered.h * scale)}</span>

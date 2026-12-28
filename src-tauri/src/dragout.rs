@@ -13,7 +13,7 @@ use image::{RgbaImage, imageops};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use crate::capture;
-use crate::settings;
+use crate::settings::{self, Sizing};
 use crate::util::err;
 
 const PREVIEW: &str = ".preview.png";
@@ -35,13 +35,13 @@ fn new_folder(kind: &str) -> Result<PathBuf, String> {
 
 /// Writes the image, following the export settings (format, name and 1x), and a small preview
 /// to show under the pointer. Returns the file's path, for `begin`.
-fn prepare(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>, kind: &str) -> Result<String, String> {
+fn prepare(app: &AppHandle, img: &RgbaImage, size: Sizing, app_name: &str, taken: chrono::DateTime<chrono::Local>, kind: &str) -> Result<String, String> {
     let e = settings::export(app);
-    let small = settings::output_image(img, scale, &e);
+    let small = settings::output_image(img, size, &e);
     let out = small.as_ref().unwrap_or(img);
     let bytes = match e.format {
-        settings::Format::Png => capture::encode_png_fast(out)?,
-        f => settings::encode(out, f, &e, scale)?,
+        settings::Format::Png => settings::png_with_ppi(capture::encode_png_fast(out)?, size.ppi(&e)),
+        f => settings::encode(out, f, &e, size.ppi(&e))?,
     };
     let dir = new_folder(kind)?;
     let stem = settings::file_stem(&e.name_template, app_name, taken, out.width(), out.height());
@@ -53,8 +53,8 @@ fn prepare(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: 
     Ok(path.to_string_lossy().into_owned())
 }
 
-pub fn prepare_edited(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
-    prepare(app, img, scale, app_name, taken, EDITED)
+pub fn prepare_edited(app: &AppHandle, img: &RgbaImage, size: Sizing, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
+    prepare(app, img, size, app_name, taken, EDITED)
 }
 
 /// Captures on the corner card, in the order given.
@@ -75,7 +75,7 @@ pub fn copy_files(files: Vec<String>) -> Result<(), String> {
 
 /// A capture as it was taken.
 pub fn prepare_capture(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
-    prepare(app, img, scale, app_name, taken, CAPTURE)
+    prepare(app, img, scale.into(), app_name, taken, CAPTURE)
 }
 
 /// Grabbed text, as a text file. Under the pointer it's a small sheet with a line for each of its.

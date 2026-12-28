@@ -1,9 +1,12 @@
 // The editor's parts, made together. Each part keeps a reference to the whole and reaches the
 // others through it when it needs them, so they can call each other without import cycles.
 
-import type { Tool } from "./doc";
+import { DIM, type Tool } from "./doc";
+import { Colors } from "./colors.svelte";
+import { Cursor } from "./cursor";
 import { AreaTool } from "./areaTool.svelte";
 import { Persistence } from "./persistence.svelte";
+import { PictureText } from "./pictureText.svelte";
 import { Pointer } from "./pointer";
 import { RecentList } from "./recent.svelte";
 import { Scene } from "./scene.svelte";
@@ -22,12 +25,18 @@ export type Ed = {
   view: Viewport;
   scene: Scene;
   ptr: Pointer;
+  /** Which pointer shows over the picture. */
+  cursor: Cursor;
   areaTool: AreaTool;
   text: TextEditing;
+  /** Selecting the words in the picture. */
+  words: PictureText;
   io: Persistence;
   recent: RecentList;
   /** Quick Styles saved by the user. */
   own: OwnStyles;
+  /** The color picker and the dropper. */
+  colors: Colors;
   /** Stamps added by the user. */
   ownStamps: OwnStamps;
   pickTool: (t: Tool) => void;
@@ -43,11 +52,14 @@ export function createEditor(): Ed {
   ed.view = new Viewport(ed);
   ed.scene = new Scene(ed);
   ed.ptr = new Pointer(ed);
+  ed.cursor = new Cursor(ed);
   ed.areaTool = new AreaTool(ed);
   ed.text = new TextEditing(ed);
+  ed.words = new PictureText(ed);
   ed.io = new Persistence(ed);
   ed.recent = new RecentList(ed);
   ed.own = new OwnStyles();
+  ed.colors = new Colors(ed);
   ed.ownStamps = new OwnStamps(ed.io.fetchPicture);
 
   ed.pickTool = (t) => {
@@ -62,9 +74,13 @@ export function createEditor(): Ed {
     const wasBare = st.bare();
     // Each tool starts from its defaults when you switch to it (owner request).
     if (t !== st.tool) st.resetStyle(t);
+    // Another spotlight shares the background that's there.
+    const lit = t === "spotlight" && st.doc.anns.findLast((a) => a.type === "spotlight");
+    if (lit) for (const k of DIM) (st.styles.spotlight as Record<string, unknown>)[k] = lit[k];
     st.tool = t;
     if (t !== "select") st.selectedId = null;
     if (t !== "area") st.area = null;
+    ed.colors.useNext();
     st.panelTab = "tool";
     if (wasBare !== st.bare()) ed.view.fit();
     else ed.scene.render();

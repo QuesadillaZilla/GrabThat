@@ -1250,7 +1250,7 @@
     </div>
   {/if}
 
-  {#if toast}<div class="toast" role="status">{toast}{#if toastUndo}<button onclick={toastUndo}>Undo</button>{/if}</div>{/if}
+  {#if toast}<div class="toast" role="status">{toast}{#if toastUndo}<button onclick={toastUndo} title={keys("Undo  ⌘Z")}>Undo</button>{/if}</div>{/if}
 </div>
 
 <style>
@@ -2159,12 +2159,5 @@
   }
   .toast button:hover {
     background: light-dark(rgba(30, 140, 255, 0.14), rgba(30, 140, 255, 0.28));
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .spin,
-    .wait {
-      animation: none;
-    }
   }
 </style>

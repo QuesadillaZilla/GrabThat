@@ -199,16 +199,14 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .lie .pic {
-      animation: drop 0.4s backwards;
-    }
-    .lie .peel {
-      animation: peel 0.5s 1.4s backwards;
-    }
-    .badge {
-      animation: pop 0.3s 0.32s backwards;
-    }
+  .lie .pic {
+    animation: drop 0.4s backwards;
+  }
+  .lie .peel {
+    animation: peel 0.5s 1.4s backwards;
+  }
+  .badge {
+    animation: pop 0.3s 0.32s backwards;
   }
   @keyframes drop {
     from {

@@ -247,7 +247,7 @@ impl Window {
 }
 
 pub fn less_motion() -> bool {
-    NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    crate::macos::still()
 }
 
 pub fn less_glass() -> bool {

@@ -14,7 +14,7 @@ Capture anything on your screen, mark it up in seconds, and find it again by any
 ![Platform: macOS 14.5+](https://img.shields.io/badge/platform-macOS%2014.5%2B-1D1D1F)
 ![Built with Tauri, Rust and Svelte](https://img.shields.io/badge/built%20with-Tauri%20%C2%B7%20Rust%20%C2%B7%20Svelte-1E8CFF)
 
-[Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
+[New in 0.4](#new-in-04) · [Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 </div>
 
@@ -38,9 +38,124 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.3.2). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.4.0). It runs on macOS today, and you can [download an early release](#install).
 
-## New in 0.3
+## New in 0.4
+
+The biggest update to the editor yet. These are the highlights, and [the rest is below](#more-in-04).
+
+### Side menus, made simpler
+
+A callout's settings used to be a long scroll. Now each tool's settings fit in one short menu: ready-made styles on top, then colors, then the details.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/compare-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/compare-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.webp">
+  <img src="docs/images/compare-light.webp" alt="Side by side: in 0.3 the side menu is scrolled a long way to reach its last settings. In 0.4 the same settings are all in view" width="100%">
+</picture>
+
+**Try a look, then make it yours.** Click a Quick Style, change its colors, and save it if you like it. Need more room? The menu shrinks to a strip of buttons, with everything still one click away.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/styles-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/styles-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/styles-dark.webp">
+  <img src="docs/images/styles-light.webp" alt="Animation: a callout changes from red to an outline, a black pill, a thought bubble and a blue arrow. Its color is changed, then the side menu shrinks to a strip whose buttons open small menus" width="100%">
+</picture>
+
+### A new menu bar panel
+
+Every kind of capture is in view, and one click repeats your last region. Your newest captures sit beside them: scroll through the pile, then copy, edit or pin the one on top.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/menu-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.webp">
+  <img src="docs/images/menu-light.webp" alt="Animation: the menu bar panel drops out of its icon. The kinds of capture open around the orange button, each with its name, and a delay is set. The pile of recent captures is scrolled through, with Copy, Edit and Pin on the one in front" width="80%">
+</picture>
+
+### Everything lines up
+
+Guides show as you draw, move or resize an item, and it snaps in line with the others, or with the edge or middle of the picture. Select several to line them up or space them evenly in a click.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/snap-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/snap-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/snap-dark.webp">
+  <img src="docs/images/snap-light.webp" alt="Animation: a box snaps to the width of a label above it while it's drawn, and a second label snaps in line with both. Then all three are selected and spaced evenly" width="100%">
+</picture>
+
+### Any color you want
+
+Mix a color and watch your drawing change as you drag, or pick one straight from the picture. Save the ones you use most.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/color-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/color-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/color-dark.webp">
+  <img src="docs/images/color-light.webp" alt="Animation: an arrow turns from red to purple while a color is mixed in the color picker, then takes the blue of the chart's line, picked from the picture with a magnifier" width="100%">
+</picture>
+
+### Pointers that show your tool
+
+The pointer changes with the tool you're using, and over anything you can move, resize or turn. Choose from three looks in Settings, or keep the Mac's own.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/pointers-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/pointers-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/pointers-dark.webp">
+  <img src="docs/images/pointers-light.webp" alt="Animation: the pointer shows an arrow, then a numbered step. In Settings the look is changed to Cross and then Pixel, and back in the editor the highlighter, blur and stamp pointers are drawn in pixels" width="100%">
+</picture>
+
+### Mark only the words
+
+Turn on **Follow the text** and drag. Highlight, Blur and Spotlight cover just the words, with an even strip for each line.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/follow-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/follow-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/follow-dark.webp">
+  <img src="docs/images/follow-light.webp" alt="Animation: a title is highlighted by dragging over it, then one drag scrambles five email addresses and leaves the order numbers between them clear" width="100%">
+</picture>
+
+### Copy text out of a picture
+
+Press **Grab Text** in the editor and drag over the words. What you've blurred or covered can't be copied.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/words-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/words-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/words-dark.webp">
+  <img src="docs/images/words-light.webp" alt="Animation: two lines of an error message in a picture are selected by dragging over them, then copied as text" width="100%">
+</picture>
+
+### More than 170 stamps
+
+Up from 34: checks, arrows, pointers, badges, emoji and more. Type a word such as "tick" to find one.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/stamps-dark.png">
+  <img src="docs/images/stamps-light.png" alt="The stamp menu, with a search and nine groups, beside a list marked with checks, a star, a heart and a badge that says New" width="100%">
+</picture>
+
+### More in 0.4
+
+- **Turn or flip a whole picture**, or turn anything you've put on it. Your words stay readable, and the original isn't touched.
+- **Change several items at once.** Resize them together, give them one color, or make them a group.
+- **Right-click for the rest.** Copy, duplicate, lock and reorder items from one menu.
+- **Paste in place.** <kbd>⇧</kbd><kbd>⌘</kbd><kbd>V</kbd> puts a copy at exactly the spot it came from.
+- **Adjust the picture's colors**, set its exact size, or start from a blank one.
+- **Every font on your Mac**, with strikethrough, line spacing and justified text.
+- **Captures open bigger.** They fill the editor's window, with less empty space around them.
+- **A closer fit around windows.** When you pick a window to capture, its highlight follows the window's own rounded corners.
+- **Make it yours.** Settings has a new Appearance page, with the size of the side menus and a switch for animations.
+- **Smoother dragging** on pictures with a lot on them.
+
+<details>
+<summary><b>What was new in 0.3</b></summary>
+
+<br>
 
 - **Lighter.** About half the memory while it waits in your menu bar, and about a third less with the Library open.
 - **A smaller menu.** Everything sits in one row on top, and the name of what you're about to capture shows as you choose.
@@ -56,6 +171,8 @@ It lives in your menu bar, works offline, and needs no account.
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/update-dark.png">
   <img src="docs/images/update-light.png" alt="The menu bar panel with an update out: the gear has become a soft orange button that says Update" width="70%">
 </picture>
+
+</details>
 
 ## Features
 
@@ -91,14 +208,7 @@ While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd
   <img src="docs/images/countdown-light.webp" alt="Animation: a selection with a 3 second delay. The controls fold into the orange button, which counts down while a menu is opened, and the capture includes the open menu" width="100%">
 </picture>
 
-**Your menu bar.** Click the GrabThat icon to choose what to capture, set the pointer and delay, and get to your newest captures, ready to copy, edit, pin or drag out. Right-click it for the full menu.
-
-<picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/menu-light.png">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.webp">
-  <img src="docs/images/menu-light.webp" alt="Animation: the menu bar panel drops out of its icon, the kinds of capture open around the orange button, the delay darkens it like a phase of the moon, and the pile of recent captures is flicked through" width="80%">
-</picture>
+**Your menu bar.** Click the GrabThat icon to choose what to capture, set the pointer and delay, and get to your newest captures, ready to copy, edit, pin or drag out. [See it move](#a-new-menu-bar-panel). Right-click it for the full menu.
 
 After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work.
 
@@ -136,6 +246,7 @@ After a capture, a small card appears in the corner with **Edit**, **Save** and 
 | **Stamp** | Checkmarks, warnings and emoji, plus stamps you make from your own images |
 | **Spotlight** and **Magnify** | Dimming everything else, or enlarging a small detail |
 | **Blur** | Scrambling, blurring or covering private details |
+| **Turn** and **Flip** | Setting a sideways picture upright, mirroring it, or putting any item at an angle |
 | **Crop** and **Cut** | Trimming the edges, or removing a strip from the middle and joining the two sides |
 | **Select** | Lifting part of the image to move, copy or delete it |
 
@@ -216,9 +327,9 @@ After you drag, your selection stays put: pull its edges or corners to resize it
 | <kbd>R</kbd> | Shape | <kbd>M</kbd> | Magnify |
 | <kbd>T</kbd> | Text | <kbd>C</kbd> | Crop |
 | <kbd>K</kbd> | Callout | <kbd>X</kbd> | Cut |
-| <kbd>N</kbd> | Step | <kbd>I</kbd> | Stamp |
+| <kbd>N</kbd> | Step | <kbd>E</kbd> | Stamp |
 
-<kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd> finds private details to hide.
+<kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd> finds private details to hide. <kbd>I</kbd> picks a color from the picture.
 
 </details>
 

@@ -2,10 +2,17 @@
   // The box text is typed into, over the annotation it's for (which is hidden meanwhile),
   // looking as much like it as a text box can.
   import { fontCss, type CalloutAnn } from "./doc";
+  import { CALLOUT_MAX, textPad, textSize } from "./render";
+  import { middle } from "./turn";
   import type { Ed } from "./ed.svelte";
 
   let { ed }: { ed: Ed } = $props();
   const st = $derived(ed.st);
+
+  /** The text box's border and padding, outside its words. */
+  const EDGE_X = 9.5;
+  const EDGE_Y = 5.5;
+  const lines = (a: { underline: boolean; strike: boolean }) => [a.underline && "underline", a.strike && "line-through"].filter(Boolean).join(" ") || "none";
 
   /** Where the text box sits on screen, and how it looks. */
   const box = $derived.by(() => {
@@ -19,11 +26,18 @@
     if (t.kind === "callout") {
       const a = st.draftCallout ?? (st.doc.anns.find((x) => x.id === t.id) as CalloutAnn | undefined);
       if (!a) return null;
+      const m = middle(a, textSize);
       return {
-        left: ox + S(a.x + a.w / 2),
-        top: oy + S(a.y + a.h / 2),
+        left: ox + S(m.x),
+        top: oy + S(m.y),
         center: true,
-        minW: S(a.w) - 8,
+        // As wide as its words will be, or for a new one, as they can get.
+        width: st.draftCallout ? null : S(a.w - a.size * 1.2),
+        minW: S(a.w - a.size * 1.2),
+        maxW: st.draftCallout ? S(CALLOUT_MAX * st.px) : null,
+        wraps: true,
+        spacing: a.spacing,
+        lines: lines(a),
         font: fontCss(a.font),
         size: S(a.size),
         weight: a.bold ? 700 : 400,
@@ -35,11 +49,21 @@
     }
     const a = st.doc.anns.find((x) => x.id === t.id && x.type === "text");
     const s = a?.type === "text" ? { ...a, size: a.size / st.px } : st.styles.text;
+    // Turned text is typed level, over its middle.
+    const m = a?.type === "text" && a.rotation ? middle(a, textSize) : null;
+    const wrap = a?.type === "text" ? a.wrap : undefined;
+    // The words go where they'll be: in from the edge of a box behind them.
+    const pad = m ? 0 : textPad({ bg: s.bg, size: s.size * st.px });
     return {
-      left: ox + S(t.x),
-      top: oy + S(t.y),
-      center: false,
-      minW: 140,
+      left: ox + S((m?.x ?? t.x) + pad) - (m ? 0 : EDGE_X),
+      top: oy + S((m?.y ?? t.y) + pad) - (m ? 0 : EDGE_Y),
+      center: !!m,
+      width: wrap ? S(wrap) : null,
+      minW: wrap ? 0 : 120,
+      maxW: null,
+      wraps: !!wrap,
+      spacing: s.spacing,
+      lines: lines(s),
       font: fontCss(s.font),
       size: S(s.size * st.px),
       weight: s.bold ? 700 : 400,
@@ -64,7 +88,12 @@
     style:font-style={box.italic ? "italic" : "normal"}
     style:color={box.color}
     style:background={box.bg}
-    style:min-width="{box.minW}px"
+    style:line-height={box.spacing}
+    style:text-decoration={box.lines}
+    style:white-space={box.wraps ? "pre-wrap" : "pre"}
+    style:width={box.width == null ? undefined : `${box.width + EDGE_X * 2}px`}
+    style:min-width="{box.minW + EDGE_X * 2}px"
+    style:max-width={box.maxW == null ? undefined : `${box.maxW + EDGE_X * 2}px`}
     style:text-align={box.align}
     rows="1"
     placeholder="Type here"
@@ -93,12 +122,11 @@
     border: 1.5px dashed rgba(255, 255, 255, 0.85);
     border-radius: 8px;
     padding: 4px 8px;
-    line-height: 1.25;
     outline: none;
     resize: none;
     field-sizing: content;
-    white-space: pre;
-    max-width: 70%;
+    box-sizing: border-box;
+    overflow-wrap: break-word;
   }
   .text-edit.center {
     transform: translate(-50%, -50%);

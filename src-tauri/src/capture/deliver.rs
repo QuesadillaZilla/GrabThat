@@ -66,7 +66,7 @@ pub fn deliver(
             let saved = library_path(app, "png").and_then(|p| save_now(&p, &img).map(|_| p));
             (saved, started.elapsed().as_millis())
         });
-        let copied = copy_to_clipboard(app, &finished, display.scale);
+        let copied = copy_to_clipboard(app, &finished, display.scale.into());
         let copied_ms = started.elapsed().as_millis();
         let (saved, saved_ms) = save.join().unwrap_or_else(|_| (Err("saving stopped unexpectedly".into()), copied_ms));
         (copied, copied_ms, saved, saved_ms)
@@ -321,9 +321,9 @@ pub fn file_name(app: &AppHandle, app_name: &str, ext: &str) -> String {
 }
 
 /// Puts an image on the clipboard, halved to 1x first if the export settings ask for it.
-pub fn copy_to_clipboard(app: &AppHandle, img: &RgbaImage, scale: f64) -> Result<(), String> {
+pub fn copy_to_clipboard(app: &AppHandle, img: &RgbaImage, size: crate::settings::Sizing) -> Result<(), String> {
     let e = crate::settings::export(app);
-    let small = crate::settings::output_image(img, scale, &e);
+    let small = crate::settings::output_image(img, size, &e);
     let out = small.as_ref().unwrap_or(img);
     crate::clipboard::write_image(app, out)
 }

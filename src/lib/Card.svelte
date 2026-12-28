@@ -37,6 +37,7 @@
   import NewGlow from "./NewGlow.svelte";
   import { CARD_POSES, poseStyle } from "./pile";
   import PilePicture from "./PilePicture.svelte";
+  import { still } from "./motion";
 
   type Item = { id: number; w: number; h: number; scale: number; app: string; src: string | null; gone: boolean; /** Seconds from when it arrives until it glows; 0 once it has. */ glow: number };
 
@@ -141,7 +142,7 @@
       note = d;
       run++;
       // Copied text is scanned off its picture first; the countdown starts after.
-      landing = d.text && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "full" : "no";
+      landing = d.text && !still() ? "full" : "no";
       if (landing !== "no") landTimer = setTimeout(() => (landing = "no"), SCAN_MOST);
       forget(items);
       items = [];
@@ -159,14 +160,14 @@
     const soon = d.joins && now - landed < QUICK;
     landed = now;
     newest = d.id;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const calm = still();
     // As the capture touches down, while the tangerine outline is still fading: one glow, not two.
     // The menu's starts at a touch as well, the ring's on the pile.
-    const item: Item = { id: d.id, w: d.width, h: d.height, scale: d.scale, app: d.app, src: null, gone: false, glow: still ? 0 : soon ? 0.06 : 0.58 };
+    const item: Item = { id: d.id, w: d.width, h: d.height, scale: d.scale, app: d.app, src: null, gone: false, glow: calm ? 0 : soon ? 0.06 : 0.58 };
     if (!d.joins) forget(items);
     items = [item, ...(d.joins ? items.filter((i) => !i.gone) : [])];
     run++;
-    landing = still ? "no" : soon ? "quick" : "full";
+    landing = calm ? "no" : soon ? "quick" : "full";
     landTimer = setTimeout(() => (landing = "no"), soon ? LAND_QUICK : LAND);
     restart(life(live.length));
     const src = await picture(d.id);
@@ -369,7 +370,7 @@
     </div>
   {/if}
   {#key clock}
-    <div class="bar" hidden={!!note?.problem && !savedAs} aria-hidden="true"><div class={["fill", { paused: held }]} style:animation-duration="{clock.ms}ms"></div></div>
+    <div class="bar" hidden={!!note?.problem && !savedAs} aria-hidden="true"><div data-time class={["fill", { paused: held }]} style:animation-duration="{clock.ms}ms"></div></div>
   {/key}
 </div>
 
@@ -667,13 +668,6 @@
   @keyframes countdown {
     to {
       transform: scaleX(0);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .shot,
-    .pic,
-    .spot {
-      transition: none;
     }
   }
 </style>

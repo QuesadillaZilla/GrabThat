@@ -3,7 +3,7 @@
 
 import type { Dash, Head } from "../doc";
 
-export type Choice = { id: string; label: string; svg: string };
+export type Choice = { id: string; label: string; svg: string; /** Shorter, for under its picture. */ name?: string };
 
 const svg = (w: number, h: number, body: string) =>
   `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -49,54 +49,6 @@ export function headSvg(kind: Head, side: "start" | "end"): string {
   return svg(42, 16, `<path d="${line}" stroke-width="2"/>${headAt(kind, tip, end ? 1 : -1)}`);
 }
 
-export const shapeSvg = (kind: string) =>
-  svg(
-    28,
-    20,
-    kind === "rect"
-      ? `<rect x="3" y="3" width="22" height="14" stroke-width="1.8"/>`
-      : kind === "rounded"
-        ? `<rect x="3" y="3" width="22" height="14" rx="4.5" stroke-width="1.8"/>`
-        : kind === "ellipse"
-          ? `<ellipse cx="14" cy="10" rx="11" ry="7" stroke-width="1.8"/>`
-          : kind === "polygon"
-            ? `<path d="M6 16L3.5 7L13 3L24.5 6.5L21 16Z" stroke-width="1.8"/>`
-            : kind === "circle"
-              ? `<circle cx="14" cy="10" r="7.5" stroke-width="1.8"/>`
-              : kind === "square"
-                ? `<rect x="6.5" y="2.5" width="15" height="15" rx="2" stroke-width="1.8"/>`
-                : kind === "pin"
-                  ? `<path d="M14 18.5s-6.5-5.6-6.5-10a6.5 6.5 0 0 1 13 0c0 4.4-6.5 10-6.5 10z" stroke-width="1.8"/>`
-                  : "",
-  );
-
-/** Callout bodies, each with a little wedge tail. */
-export function calloutSvg(kind: string): string {
-  const body =
-    kind === "rect"
-      ? `M3 3H25V14H12L8 18.5V14H3Z`
-      : kind === "rounded"
-        ? `M7 3H21A4 4 0 0 1 25 7V10A4 4 0 0 1 21 14H12L8 18.5V14H7A4 4 0 0 1 3 10V7A4 4 0 0 1 7 3Z`
-        : kind === "pill"
-          ? `M9.5 3H18.5A5.5 5.5 0 0 1 18.5 14H12L8 18.5V13.6A5.5 5.5 0 0 1 9.5 3Z`
-          : `M14 2.5C20.1 2.5 25 5.3 25 8.6S20.1 14.7 14 14.7C12.9 14.7 11.8 14.6 10.8 14.4L6.5 18.5L7.4 13.4C4.7 12.3 3 10.6 3 8.6C3 5.3 7.9 2.5 14 2.5Z`;
-  return svg(28, 20, `<path d="${body}" stroke-width="1.7"/>`);
-}
-
-export const tailSvg = (kind: string) =>
-  svg(
-    28,
-    20,
-    `<rect x="${kind === "none" ? 6 : 9}" y="${kind === "none" ? 5.5 : 2.5}" width="16" height="9" rx="3" stroke-width="1.6"/>` +
-      (kind === "none"
-        ? ""
-        : kind === "wedge"
-        ? `<path d="M13 11.5L5 18L17 11.5" stroke-width="1.6"/>`
-        : kind === "line"
-          ? `<path d="M14 11.5L5.5 17.5" stroke-width="1.6"/><path d="M4 18.5L5 14.6L8 17.3Z" fill="currentColor" stroke="none"/>`
-          : `<circle cx="10" cy="14.6" r="1.8" stroke-width="1.4"/><circle cx="6" cy="17.6" r="1.1" stroke-width="1.2"/>`),
-  );
-
 export const blurSvg = (mode: string) =>
   mode === "noise"
     ? svg(28, 20, `<g fill="currentColor" stroke="none">${Array.from({ length: 40 }, (_, i) => `<rect x="${4 + (i % 8) * 2.5}" y="${4 + Math.floor(i / 8) * 2.5}" width="2.5" height="2.5" opacity="${[0.9, 0.25, 0.6, 0.4, 0.75][(i * i + i * 3) % 5]}"/>`).join("")}</g>`)
@@ -106,35 +58,6 @@ export const blurSvg = (mode: string) =>
       ? svg(28, 20, `<defs><filter id="bl" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation="1.6"/></filter></defs><g filter="url(#bl)" fill="currentColor" stroke="none"><rect x="5" y="5" width="12" height="3" rx="1.5"/><rect x="5" y="11" width="18" height="3" rx="1.5" opacity=".7"/></g>`)
       : svg(28, 20, `<rect x="3" y="3.5" width="22" height="13" rx="2" fill="currentColor" stroke="none"/>`);
 
-/** A spotlight: the shape stays clear, the area around it is dimmed. */
-export const spotSvg = (shape: string) =>
-  svg(
-    28,
-    20,
-    `<rect x="1.5" y="1.5" width="25" height="17" rx="2" fill="currentColor" opacity=".35" stroke="none"/>` +
-      (shape === "ellipse"
-        ? `<ellipse cx="14" cy="10" rx="7.5" ry="5" fill="#2a2a2c" stroke="currentColor" stroke-width="1.4"/>`
-        : `<rect x="6.5" y="5" width="15" height="10" rx="${shape === "rounded" ? 3 : 0}" fill="#2a2a2c" stroke="currentColor" stroke-width="1.4"/>`),
-  );
-
-export const magnifySvg = (shape: string) =>
-  svg(
-    28,
-    20,
-    `<circle cx="7" cy="14" r="3" stroke-width="1.2" stroke-dasharray="1.6 1.4"/><path d="M9.5 12.2L14 9" stroke-width="1" opacity=".7"/>` +
-      (shape === "square" ? `<rect x="13" y="2" width="13" height="13" rx="1.5" stroke-width="1.8"/>` : `<circle cx="19.5" cy="8.5" r="6.5" stroke-width="1.8"/>`),
-  );
-
-/** A highlight drawn as a shape. */
-export const hlShapeSvg = (shape: string) =>
-  svg(
-    28,
-    20,
-    shape === "ellipse"
-      ? `<ellipse cx="14" cy="10" rx="11" ry="6" fill="currentColor" opacity=".75" stroke="none"/>`
-      : `<rect x="3" y="5" width="22" height="10" rx="${shape === "rounded" ? 4 : 0.5}" fill="currentColor" opacity=".75" stroke="none"/>`,
-  );
-
 export const highlightSvg = (draw: string) =>
   draw === "pen"
     ? svg(28, 20, `<path d="M4 13c4-6 7-6 9-2s5 4 11-3" stroke-width="5" opacity=".75"/>`)
@@ -142,19 +65,71 @@ export const highlightSvg = (draw: string) =>
       ? svg(28, 20, `<path d="M5 15L23 5" stroke-width="5" stroke-linecap="round" opacity=".75"/>`)
       : svg(28, 20, `<rect x="3" y="6" width="22" height="8" rx="1" fill="currentColor" opacity=".75" stroke="none"/>`);
 
-export const seqSvg = (seq: string) => {
-  const t = seq === "123" ? ["1", "2", "3"] : seq === "ABC" ? ["A", "B", "C"] : ["a", "b", "c"];
-  return svg(
-    40,
-    16,
-    t.map((c, i) => `<circle cx="${7 + i * 13}" cy="8" r="6" fill="currentColor" stroke="none" opacity=".9"/><text x="${7 + i * 13}" y="11" text-anchor="middle" font-size="8.5" font-weight="700" fill="#1c1c1e" stroke="none" font-family="-apple-system, sans-serif">${c}</text>`).join(""),
-  );
+// ---- Larger pictures: an outlined shape with a soft fill, and its tail solid -------------------
+
+const LOW = [7, 2, 34, 17] as const; // room for a tail under it
+const MID = [7, 7.5, 34, 19] as const;
+
+function softBody(kind: string, [x, y, w, h]: readonly [number, number, number, number]): string {
+  if (kind === "oval") return `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}"/>`;
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${kind === "rect" ? 1 : kind === "pill" ? h / 2 : 5}"/>`;
+}
+
+const TAIL: Record<string, string> = {
+  wedge: `<path d="M14.5 12L8 32L33 12z"/>`,
+  line: `<path d="M25.5 13.5L14 26" fill="none" stroke="currentColor" stroke-width="3"/><path d="M8.5 31.7L11.3 21.3L19 28.7z"/>`,
+  bubbles: `<circle cx="17.5" cy="25.2" r="3.5"/><circle cx="9.8" cy="30.3" r="2.2"/>`,
 };
 
-/** The colour palette in the colour dropdowns: brights, then greys, then soft tints. */
-export const PALETTE = [
-  "#FF3B30", "#FF9F0A", "#FFD60A", "#30D158", "#64D2FF", "#0A84FF", "#5E5CE6", "#BF5AF2",
-  "#FF375F", "#A2845E", "#00C7BE", "#007A33", "#003A8C", "#7A1F1F", "#B35900", "#6B3FA0",
-  "#FFFFFF", "#E5E5EA", "#C7C7CC", "#8E8E93", "#636366", "#3A3A3C", "#1C1C1E", "#000000",
-  "#FFD1CF", "#FFE5C2", "#FFF5BF", "#CDF5D8", "#D3F1FF", "#CFE5FF", "#DCDBFA", "#F0D9FB",
-];
+/** A callout's body, with a tail if it has one. The outline and the tail stay outside the body. */
+export function softSvg(shape: string, tail = "none"): string {
+  const body = softBody(shape, tail === "none" ? MID : LOW);
+  const id = `soft-${shape}-${tail}`;
+  return `<svg viewBox="0 0 48 34" width="48" height="34" aria-hidden="true"><mask id="${id}" maskUnits="userSpaceOnUse" x="-4" y="-4" width="56" height="42"><rect x="-4" y="-4" width="56" height="42" fill="#fff"/><g fill="#000">${body}</g></mask><g fill="currentColor" opacity=".16">${body}</g><g mask="url(#${id})"><g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round">${body}</g><g fill="currentColor">${TAIL[tail] ?? ""}</g></g></svg>`;
+}
+
+// ---- Pictures for the tiles and the rows with names: outlines with a soft fill, as the callouts' ---
+
+const SHAPE: Record<string, string> = {
+  rect: `<rect x="7" y="7.5" width="34" height="19" rx="1"/>`,
+  rounded: `<rect x="7" y="7.5" width="34" height="19" rx="5"/>`,
+  ellipse: `<ellipse cx="24" cy="17" rx="17" ry="9.5"/>`,
+  polygon: `<path d="M11 26L7.5 12.5L23 7.5L41 12.5L35 26z"/>`,
+  circle: `<circle cx="24" cy="17" r="11"/>`,
+  square: `<rect x="13.5" y="6.5" width="21" height="21" rx="3"/>`,
+  pin: `<path d="M24 31s-9.5-8.3-9.5-15a9.5 9.5 0 0 1 19 0c0 6.7-9.5 15-9.5 15z"/>`,
+  free: `<path d="M10 11c6-5 14 0 20-3s13 3 9 9-1 10-9 10-9 3-15 0-11-10-5-16z"/>`,
+};
+const big = (body: string) => svg(48, 34, body);
+
+export const softShape = (kind: string) => big(`<g fill="currentColor" fill-opacity=".16" stroke-width="1.7">${SHAPE[kind]}</g>`);
+export const solidShape = (kind: string) => big(`<g fill="currentColor" fill-opacity=".5" stroke="none">${SHAPE[kind]}</g>`);
+export const marquee = (kind: string) => big(`<g stroke-width="1.8" stroke-dasharray="3.4 2.8">${SHAPE[kind]}</g>`);
+/** The shape stays clear in a dimmed picture. */
+export const spotShape = (kind: string) =>
+  big(
+    `<mask id="spot-${kind}" maskUnits="userSpaceOnUse" x="0" y="0" width="48" height="34"><rect width="48" height="34" fill="#fff" stroke="none"/><g fill="#000" stroke="none" transform="translate(6 4.25) scale(.75)">${SHAPE[kind]}</g></mask><rect x="2" y="2" width="44" height="30" rx="4" fill="currentColor" fill-opacity=".5" stroke="none" mask="url(#spot-${kind})"/><g stroke-width="1.9" transform="translate(6 4.25) scale(.75)">${SHAPE[kind]}</g>`,
+  );
+export const lens = (kind: string) =>
+  big(
+    `<circle cx="11" cy="24" r="5" stroke-width="1.5" stroke-dasharray="2.2 2"/><path d="M15 21L20 18" stroke-width="1.3" opacity=".7"/><g fill="currentColor" fill-opacity=".16" stroke-width="1.7">${kind === "square" ? `<rect x="20" y="4" width="21" height="21" rx="3"/>` : `<circle cx="30.5" cy="14.5" r="10.5"/>`}</g>`,
+  );
+/** What Cut Out takes away, and the edge it leaves. */
+export const cutSvg = (axis: string) =>
+  big(
+    axis === "y"
+      ? `<path d="M7 7h34M7 27h34" stroke-width="1.8"/><rect x="7" y="12.5" width="34" height="9" fill="currentColor" fill-opacity=".3" stroke-width="1.5" stroke-dasharray="3 2.5"/>`
+      : `<path d="M7 6v22M41 6v22" stroke-width="1.8"/><rect x="18" y="6" width="12" height="22" fill="currentColor" fill-opacity=".3" stroke-width="1.5" stroke-dasharray="3 2.5"/>`,
+  );
+export const seamSvg = (seam: string) =>
+  big(`<path d="${seam === "wave" ? "M6 17q4.5-8 9 0t9 0 9 0 9 0" : seam === "zigzag" ? "M6 20l6-6 6 6 6-6 6 6 6-6 6 6" : "M6 17h36"}" stroke-width="2.2"/>`);
+/** The nine directions of a shadow, the one in use marked (0 for none). */
+export const shadowSvg = (dir: number) =>
+  svg(
+    30,
+    30,
+    Array.from({ length: 9 }, (_, i) => {
+      const [x, y, on] = [5 + (i % 3) * 10, 5 + Math.floor(i / 3) * 10, dir === i + 1];
+      return `${on ? `<rect x="${x - 4.5}" y="${y - 4.5}" width="9" height="9" rx="2.5" fill="var(--chosen)" stroke="none"/>` : ""}<circle cx="${x}" cy="${y}" r="${on ? 1.6 : 1.2}" fill="currentColor" stroke="none" opacity="${on ? 1 : 0.6}"/>`;
+    }).join(""),
+  );

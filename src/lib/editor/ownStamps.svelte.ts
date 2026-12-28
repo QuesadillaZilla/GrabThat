@@ -1,8 +1,26 @@
 // Stamps you've added yourself: pictures kept by the app (stamps.rs), listed here by id.
+import { RECENT_STAMPS, withStamp } from "./stamps";
 import { invoke } from "@tauri-apps/api/core";
 import { keepStamps, loadById } from "./pictures";
 
+const RECENT = "grabthat.stamps";
+function readRecent(): string[] {
+  try {
+    const d: unknown = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+    return Array.isArray(d) ? d.filter((v) => typeof v === "string").slice(0, RECENT_STAMPS) : [];
+  } catch {
+    return [];
+  }
+}
+
 export class OwnStamps {
+  /** The stamps placed last, the app's and your own. */
+  recent = $state.raw(readRecent());
+  used(value: string) {
+    this.recent = withStamp(this.recent, value);
+    localStorage.setItem(RECENT, JSON.stringify(this.recent));
+  }
+
   /** In the order they're shown, once their pictures are loaded. */
   ids = $state.raw<string[]>([]);
   #fetch: (id: string) => Promise<HTMLCanvasElement>;

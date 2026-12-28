@@ -143,10 +143,4 @@
       display: none;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .opens,
-    .words {
-      transition: none;
-    }
-  }
 </style>

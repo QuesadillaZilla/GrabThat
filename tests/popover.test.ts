@@ -17,3 +17,12 @@ test("the outline is closed, inside the body, and only the arrow stands out", ()
   assert.ok(ends.length > 10);
   for (const [x, y] of ends) assert.ok(x >= 0 && x <= 384 && y <= 202 && y >= -ARROW, `${x}, ${y}`);
 });
+
+test("with the arrow on the right, only it stands out there", () => {
+  const path = popoverPath(292, 400, 250, "right");
+  assert.match(path, /^M[^NaN]*Z$/);
+  const ends = [...path.matchAll(/(-?[\d.]+) (-?[\d.]+)(?=[A-Z]|$)/g)].map((m) => [+m[1], +m[2]]);
+  for (const [x, y] of ends) assert.ok(x >= 0 && x <= 292 + ARROW && y >= 0 && y <= 400, `${x}, ${y}`);
+  const out = ends.filter(([x]) => x > 292).map(([, y]) => y);
+  assert.ok(out.length && out.every((y) => Math.abs(y - 250) < 16));
+});

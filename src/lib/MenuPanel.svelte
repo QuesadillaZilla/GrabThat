@@ -1,9 +1,10 @@
 <script lang="ts">
   // The panel under the menu bar icon (PRD SH-9, SH-10; its window: src-tauri/src/panel.rs; the
   // numbers: docs/MENU-AND-CARD-SPEC.md). The capture button takes the kind of capture its icon
-  // shows. The kinds are dots on an orbit around it, and open when the pointer rests on them;
-  // choosing one only changes what the button takes. On the right, the newest captures lie in a
-  // pile to scroll through, which ends with a card that opens the Library.
+  // shows. The kinds are small icons on an orbit around it, and grow when the pointer rests on them;
+  // choosing one only changes what the button takes. Ripples run from the button to the newest
+  // captures, a pile to scroll through that ends with a card that opens the Library. What can be
+  // done with the front one sits on its bottom edge.
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
@@ -14,26 +15,28 @@
   import { onEvent } from "./events";
   import { fades, refuse } from "./fades.svelte";
   import Glyph from "./Glyph.svelte";
-  import { DELAYS, DOT_STEP, dotAt, inBand, inBloom, isNews, kindAt, nextDelay, polar, waits, type Kind } from "./menuPanel";
+  import { DELAYS, dotAt, inBand, inBloom, isNews, kindAt, nextDelay, OPENED, polar, RESTING, RIPPLES, waits, type Kind } from "./menuPanel";
   import MoonButton from "./MoonButton.svelte";
   import NewGlow from "./NewGlow.svelte";
   import { MENU_POSES, poseStyle } from "./pile";
   import { keys } from "./platform";
   import PilePicture from "./PilePicture.svelte";
+  import PopoverSkin from "./PopoverSkin.svelte";
   import { ARROW, arrowAt, popoverPath } from "./popover";
   import Slip from "./Slip.svelte";
   import { updates, watchUpdates } from "./updates.svelte";
   import Wordmark from "./Wordmark.svelte";
+  import { still } from "./motion";
 
   type Capture = { id: number; thumb: string; thumb_rev: number; name: string; app: string; title: string; /** Unix ms. */ taken: number; missing: boolean; edited: boolean; width: number; height: number; scale: number; /** Grabbed text: the start of it. It has no picture. */ slip: string | null };
 
   // The same icons as the capture screen and the Capture button's menu.
-  const KINDS: { id: Kind; label: string; d: string }[] = [
-    { id: "region", label: "Region", d: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" },
-    { id: "window", label: "Window", d: "M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18" },
-    { id: "full", label: "Screen", d: "M3 4h18v13H3zM8 21h8M12 17v4" },
-    { id: "scroll", label: "Scrolling", d: "M7 3h10v18H7zM12 8v7M9.5 12.5 12 15l2.5-2.5" },
-    { id: "text", label: "Text", d: "M5 7V5h14v2M12 5v14M9 19h6" },
+  const KINDS: { id: Kind; label: string; name: string; d: string }[] = [
+    { id: "region", label: "Region", name: "Capture Region", d: "M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" },
+    { id: "window", label: "Window", name: "Capture Window", d: "M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9h18" },
+    { id: "full", label: "Screen", name: "Capture Screen", d: "M3 4h18v13H3zM8 21h8M12 17v4" },
+    { id: "scroll", label: "Scrolling", name: "Scrolling Capture", d: "M7 3h10v18H7zM12 8v7M9.5 12.5 12 15l2.5-2.5" },
+    { id: "text", label: "Text", name: "Grab Text", d: "M5 7V5h14v2M12 5v14M9 19h6" },
   ];
   const ICONS = {
     pointer: "M6 3.5 18.5 12.5 12.7 13.4 9.8 18.8z",
@@ -42,6 +45,7 @@
     check: "M5 12.5l4.5 4.5L19 7.5",
     edit: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
     pin: "M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6",
+    repeat: "M4 11a8 8 0 0 1 13.7-5.7L20 7.5M20 3.5v4h-4M20 13a8 8 0 0 1-13.7 5.7L4 16.5M4 20.5v-4h4",
     library: "M3 3h7.5v7.5H3zM13.5 3H21v7.5h-7.5zM3 13.5h7.5V21H3zM13.5 13.5H21V21h-7.5z",
     power: "M12 3v8M7 6a8 8 0 1 0 10 0",
   };
@@ -51,6 +55,10 @@
   /** A card in the pile, before the pile is drawn smaller (.pile). */
   const CARD_W = 174;
   const CARD_H = 108;
+  /** The front capture's buttons on its bottom edge, as distances from the card's middle: at rest,
+      and while the pointer is over the pile. */
+  const ACTS_REST = [20, 46, 72];
+  const ACTS_OUT = [9, 40, 72];
   /** How many captures the pile holds, before the card that opens the Library. */
   const PILE = 10;
   /** Resting on the dots for this long opens them, and leaving for this long closes them (ms). */
@@ -71,13 +79,22 @@
       when the window goes from under the pointer. */
   let near = $state(false);
   let overPile = $state(false);
+  /** The pointer is over the dial, which has the arrow keys then. */
+  let overDial = false;
   /** The keyboard is on the orbit. */
   let keyed = $state(false);
-  let over = $state<Kind | null>(null);
+  /** What's pointed at: its icon and name take the logo's place. */
+  let over = $state<Kind | "pointer" | "delay" | "repeat" | "copy" | "edit" | "pin" | null>(null);
+  /** The front card is changing: its buttons tuck in behind it, and come out on the next one. */
+  let tucked = $state(false);
+  /** Just scrolled the pile: dots say how far along it is. */
+  let counting = $state(false);
   let pileEl = $state<HTMLElement>();
   let copied = $state<number | null>(null);
   let dragging = $state(false);
   let say = $state("");
+  /** The message's icon, if it has one. */
+  let sign = $state<string | null>(null);
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
   /** Just scrolled to another kind with the dots closed: its name shows for a moment. */
   let turning = $state(false);
@@ -95,14 +112,34 @@
   let shutter = $state<HTMLElement>();
 
   const chosen = $derived(KINDS.find((k) => k.id === kind)!);
-  const shown = $derived(KINDS.find((k) => k.id === (over ?? kind))!);
+  /** The name and icon of what's pointed at, or of the kind that's set. */
+  const shown = $derived.by((): { text: string; d: string | null } => {
+    if (say) return { text: say, d: sign };
+    const no = !waits(kind);
+    switch (over) {
+      case "pointer":
+        return { text: no ? "No Pointer Here" : pointer ? "Pointer On" : "Pointer Off", d: ICONS.pointer };
+      case "delay":
+        return { text: no ? "No Delay Here" : delay ? `${delay} Second Delay` : "No Delay", d: ICONS.clock };
+      case "repeat":
+        return { text: "Repeat Last Region", d: ICONS.repeat };
+      case "copy":
+        return { text: captures[browse.at]?.slip === null ? "Copy" : "Copy Text", d: ICONS.copy };
+      case "edit":
+        return { text: "Edit", d: ICONS.edit };
+      case "pin":
+        return { text: "Pin to Screen", d: ICONS.pin };
+    }
+    const k = KINDS.find((k) => k.id === over) ?? chosen;
+    return { text: k.name, d: k.d };
+  });
   const update = $derived(updates.release && !updates.skipped ? updates.release.version : null);
-  /** A message, or the kind's name while the dots are open, takes the logo's place. */
-  const telling = $derived(!!say || near || keyed || turning);
+  /** A message, or the name of what's pointed at, takes the logo's place. */
+  const telling = $derived(!!say || near || keyed || turning || over !== null);
   /** What it says. It stays as it was while it fades out. */
-  let line = $state("");
+  let line = $state<{ text: string; d: string | null }>({ text: "", d: null });
   $effect.pre(() => {
-    if (telling) line = say || shown.label;
+    if (telling) line = shown;
   });
   /** How far the word on the right icon reaches past it: Library steps that far aside. It's the
       word, and the 6 more its pill has beside the icon. */
@@ -114,6 +151,21 @@
   const browse = new Browse(() => captures.length);
   /** The card that opens the Library is in front, or as good as: `at` waits for the pile to stop. */
   const atEnd = $derived(Math.round(browse.pos) === captures.length);
+  let tuck: ReturnType<typeof setTimeout> | undefined;
+  let fade: ReturnType<typeof setTimeout> | undefined;
+  let was = { at: 0, gliding: false };
+  $effect.pre(() => {
+    const now = { at: browse.at, gliding: browse.gliding };
+    if (now.at === was.at && now.gliding === was.gliding) return;
+    clearTimeout(tuck);
+    clearTimeout(fade);
+    tucked = now.gliding || !was.gliding;
+    // Brought forward by a click: the cards ease to their places meanwhile.
+    if (tucked && !now.gliding) tuck = setTimeout(() => (tucked = false), 230);
+    counting = ready;
+    if (!now.gliding) fade = setTimeout(() => (counting = false), 1200);
+    was = now;
+  });
   /** The pile's nudge as the menu opens. Moving through the pile, or a new capture joining it, ends it. */
   let nudges: Animation[] = [];
   const newest = $derived(captures[0]?.id); // on its own, as the list is read again at every opening
@@ -123,11 +175,19 @@
     nudges = [];
   });
 
-  const nameOf = (c: Capture) => c.title || c.app || c.name;
-  const moving = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** The capture in front, unless that's the card that opens the Library. */
+  const front = $derived(captures[browse.at] as Capture | undefined);
+  /** How far a card has come to the front, 0 to 1. One that's leaving counts as there. */
+  const nearness = (i: number) => Math.min(1, Math.max(0, 1 - (i - browse.pos)));
+  /** The cards behind the front one are a little faded, so it's clear which one the buttons are for. */
+  const veil = (i: number) => (0.42 * Math.max(0, Math.min(1, i - browse.pos))).toFixed(3);
 
-  function tell(text: string, ms = 1700) {
+  const nameOf = (c: Capture) => c.title || c.app || c.name;
+  const moving = () => !still();
+
+  function tell(text: string, ms = 1700, d: string | null = null) {
     say = text;
+    sign = d;
     clearTimeout(sayTimer);
     sayTimer = setTimeout(() => {
       say = "";
@@ -145,11 +205,22 @@
     return (await editor).io;
   };
 
-  async function loadCaptures() {
+  /** A list that came while the panel was closed. Drawing it then, before the panel had ever been
+      on screen, left WebKit's 60-a-second screen timer running for good. */
+  let waiting: Capture[] | null = null;
+  function draw(list: Capture[]) {
+    waiting = null;
+    captures = list;
+    loadStarts();
+  }
+
+  /** Reads the list, and draws it now or once the panel opens. */
+  async function loadCaptures(now = false) {
     try {
       const items = await invoke<Capture[]>("library_list", { query: { favourites: false, limit: PILE + 4 } });
-      captures = items.filter((c) => !c.missing).slice(0, PILE);
-      loadStarts();
+      const list = items.filter((c) => !c.missing).slice(0, PILE);
+      if (now || ready) draw(list);
+      else waiting = list;
     } catch (e) {
       console.error("captures not listed", e);
     }
@@ -190,9 +261,14 @@
     calm();
     introTimers.forEach(clearTimeout);
     clearTimeout(turnTimer);
+    overDial = false;
     near = overPile = keyed = dragging = turning = false;
     over = copied = word = news = null;
     browse.reset();
+    clearTimeout(tuck);
+    clearTimeout(fade);
+    was = { at: 0, gliding: false };
+    tucked = counting = false;
     say = "";
   }
 
@@ -219,6 +295,9 @@
     const ring = (what: string, from: string, extra: Keyframe = {}) => run(what, [{ ...extra, transform: from }, extra], 480, 130, "cubic-bezier(0.3, 1.45, 0.5, 1)");
     ring(".path circle", "scale(0.3)");
     ring(".petal", "rotate(var(--turn)) translateX(20px) rotate(calc(-1 * var(--turn))) scale(calc(var(--size) * 0.35))");
+    // The ripples follow it outward, one after another.
+    panel.querySelectorAll(".ripple").forEach((el, i) => el.animate([{ transform: "scale(0.7)", opacity: 0 }, { transform: "none" }], { duration: 520, delay: 190 + i * 70, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)", fill: "backwards" }));
+    run(".act", [{ transform: "translate(var(--x), calc(var(--y) - 12px)) scale(0)" }, {}], 300, 560, spring);
     // Behind the capture button until they're out. Its middle is 50 across and 43 down or up from theirs.
     ring(".moon.top", "translate(35px, 30px) scale(0.35)", { zIndex: 5 });
     ring(".moon.low", "translate(35px, -30px) scale(0.35)", { zIndex: 5 });
@@ -231,11 +310,11 @@
       if (i > 3) return;
       // Both ends spelled out, and its own layer throughout, or WebKit draws every step on the page and stalls.
       el.style.willChange = "transform";
-      const a = el.animate(nudge(`translate(-32px, 0px) rotate(0deg) scale(${MENU_POSES[i + 1][3] * 0.94})`, el.style.transform), 735);
+      const a = el.animate(nudge(`translate(-32px, 0px) rotate(0deg) scale(${MENU_POSES[i + 1][3] * 0.92})`, el.style.transform), 735);
       a.onfinish = a.oncancel = () => (el.style.willChange = "");
       nudges.push(a);
     });
-    panel.querySelectorAll(".none").forEach((el) => el.animate(nudge("translateX(-32px) scale(0.94)", "none"), 735));
+    panel.querySelectorAll(".none").forEach((el) => el.animate(nudge("translateX(-32px) scale(0.92)", "none"), 735));
     run(".head", [{ transform: "translateY(-5px)", opacity: 0 }, { transform: "none", opacity: 1 }], 240, 70, "ease-out");
   }
 
@@ -249,6 +328,7 @@
     rest();
     iconAt = from;
     const settings = loadSettings();
+    if (waiting) draw(waiting);
     look();
     ready = true;
     await tick();
@@ -263,14 +343,14 @@
   onMount(() => {
     watchUpdates();
     loadSettings();
-    loadCaptures().then(() => (seen ??= captures[0]?.id ?? 0));
+    loadCaptures(true).then(() => (seen ??= captures[0]?.id ?? 0));
     // Opened before the page was listening, right after launch.
     getCurrentWindow().isVisible().then((on) => void (on && !ready && opened(W / 2)), () => {});
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Changes come in bursts: a new capture, its thumbnail, then its text.
     const soon = () => {
       clearTimeout(timer);
-      timer = setTimeout(loadCaptures, 250);
+      timer = setTimeout(() => loadCaptures(), 250);
     };
     const off = [
       onEvent<number>("menu:open", opened),
@@ -331,6 +411,7 @@
     const p = spot(e);
     if (near) return void (inBloom(p) || open(false));
     const i = dotAt(p);
+    if (i === KINDS.length) return void repeat();
     if (i >= 0) choose(KINDS[i].id);
     if (inBand(p)) open(true);
   }
@@ -357,6 +438,11 @@
     const i = kindAt(KINDS.indexOf(chosen) + by, KINDS.length, around);
     choose(KINDS[i].id);
     return i;
+  }
+  /** The arrow keys go back to the pile, even if they were just used here. */
+  function offDial() {
+    overDial = false;
+    if (petals?.contains(document.activeElement)) panel?.focus();
   }
   const onDial = (el: HTMLElement) => {
     const o = { passive: false };
@@ -390,6 +476,16 @@
   /** The app closes the panel, waits for it to leave the screen, then captures. */
   const capture = () => invoke("panel_capture", { kind, delay }).catch((e) => tell(String(e), 4000));
 
+  const repeat = () => invoke("panel_capture", { kind: "repeat", delay: 0 }).catch((e) => tell(String(e), 4000));
+
+  /** Pointing at a button, or reaching it with the keyboard, shows its name where the logo is. */
+  const names = (id: NonNullable<typeof over>) => ({
+    onpointerenter: () => (over = id),
+    onpointerleave: () => (over = null),
+    onfocus: (e: FocusEvent) => (e.currentTarget as HTMLElement).matches(":focus-visible") && (over = id),
+    onblur: () => (over = null),
+  });
+
   /** Closes the panel, then does something that brings up a window of GrabThat's. */
   async function leave(command: string, args?: Record<string, unknown>) {
     try {
@@ -412,7 +508,7 @@
     try {
       await (slip !== null ? invoke("library_copy_info", { id, what: "text" }) : (await io()).copyCapture(id));
       copied = id;
-      tell(slip !== null ? "Text copied" : "Copied");
+      tell(slip !== null ? "Text copied" : "Copied", 1700, ICONS.check);
     } catch (e) {
       tell(`Couldn't copy it: ${e}`, 4000);
     }
@@ -421,7 +517,7 @@
   async function pin(id: number) {
     try {
       await (await io()).pinCapture(id);
-      tell("Pinned on top");
+      tell("Pinned on top", 1700, ICONS.pin);
     } catch (e) {
       tell(`Couldn't pin it: ${e}`, 4000);
     }
@@ -457,10 +553,10 @@
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target as HTMLElement;
-    // The pile has the arrow keys while the pointer is over it, or once it's been clicked.
+    // The arrow keys go through the pile, unless the pointer is over the dial or Tab has reached it.
     if (overPile || pileEl?.contains(t)) return void browse.key(e);
-    // From the kinds, the capture button, or before anything has the keyboard.
     const petal = !!petals?.contains(t);
+    if (!overDial && !petal && t !== shutter && captures.length && browse.key(e)) return;
     if (!petal && t !== shutter && t.closest("button")) return;
     const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (by) {
@@ -479,32 +575,48 @@
   <svg class="ic" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
+{#snippet act(what: "copy" | "edit" | "pin", at: number, c: Capture)}
+  <button
+    class={["act", { ok: what === "copy" && copied === c.id }]}
+    style:--at="{ACTS_REST[at]}px"
+    style:--out="{ACTS_OUT[at]}px"
+    aria-label={{ copy: c.slip === null ? "Copy" : "Copy Text", edit: "Edit", pin: "Pin to screen" }[what]}
+    onclick={() => (what === "copy" ? copy(c) : what === "pin" ? pin(c.id) : leave("library_edit", { id: c.id }))}
+    {...names(what)}
+  >
+    {@render icon(what === "copy" && copied === c.id ? ICONS.check : ICONS[what], 20)}
+  </button>
+{/snippet}
+
 <svelte:window onkeydown={onKey} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: a click beside the panel, on its shadow, closes it; so does Esc -->
 <div class="room" onpointerdown={(e) => e.target === e.currentTarget && invoke("panel_close", { back: true })}>
   <div class={["panel", { ready }]} role="dialog" aria-label="GrabThat" tabindex="-1" bind:this={panel}>
-    <!-- A macOS popover's outline, shadow, edge and the light just inside it. -->
-    <svg class="skin" width={W} height={H} aria-hidden="true">
-      <defs>
-        <clipPath id="inside"><path d={outline} /></clipPath>
-        <linearGradient id="light" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2={H}>
-          <stop class="top" offset="0" /><stop class="side" offset="0.14" /><stop class="side" offset="0.9" /><stop class="low" offset="1" />
-        </linearGradient>
-      </defs>
-      <path class="edge" d={outline} />
-      <path class="body" d={outline} />
-      <g clip-path="url(#inside)">
-        <path class="rim" stroke-width="2" d={outline} />
-        <path class="rim" stroke-width="1" d={outline} />
-      </g>
-    </svg>
+    <PopoverSkin d={outline} w={W} h={H} />
+    <div class={["ripples", { faint: near || keyed }]} aria-hidden="true">
+      <svg width={W} height={H}>
+        <defs>
+          <radialGradient id="room"><stop offset="0.72" /><stop offset="1" stop-opacity="0" /></radialGradient>
+          <mask id="rooms" maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}>
+            <rect width={W} height={H} fill="#fff" />
+            <ellipse cx="86" cy="23" rx="86" ry="24" fill="url(#room)" />
+            <ellipse cx="328" cy="23" rx="66" ry="24" fill="url(#room)" />
+          </mask>
+        </defs>
+        <g mask="url(#rooms)">
+          {#each RIPPLES as r, i (r)}<circle class="ripple" cx="86" cy="116" {r} style:stroke-opacity={0.11 - i * 0.013} />{/each}
+        </g>
+      </svg>
+    </div>
     <div class={["head", { telling }]}>
       <div class="logo">
         <span class="glyph"><Glyph size={21} /></span>
         <Wordmark width={84} />
       </div>
-      <b class={["what", { long: line.length > 24 }]} aria-live="polite" title={say.length > 24 ? say : null}>{line}</b>
+      <b class={["what", { long: line.text.length > 24 }]} aria-live="polite" title={say.length > 24 ? say : null}>
+        {#if line.d && line.text.length <= 24}{@render icon(line.d, 16)}{/if}<span>{line.text}</span>
+      </b>
       <div class="tools" style:--reach="{reach}px">
         <button class={["opens", { on: word === "library", aside: word === "settings" }]} aria-label="Library" {...wordy("library")} onclick={() => leave("open_library")}>
           {@render icon(ICONS.library, 15)}
@@ -530,54 +642,57 @@
 
     <!-- svelte-ignore a11y_no_static_element_interactions: the pointer only opens and closes the kinds here; they're buttons of their own -->
     <div class={["duo", { out: near || keyed }]} onpointermove={track} onpointerleave={depart} onpointerdown={press}>
-      <div class="dial" {@attach onDial}>
-        <div class="hub">
-          <svg class="path" width="2" height="2" aria-hidden="true"><circle r="66" /></svg>
+      <div class="dial" {@attach onDial} onpointerenter={() => (overDial = true)} onpointerleave={offDial}>
+        <!-- svelte-ignore a11y_no_static_element_interactions: only follows the keyboard between the buttons in it -->
+        <div
+          class="hub"
+          onfocusin={(e) => (keyed = !!(e.target as HTMLElement).closest(".petal") && (e.target as HTMLElement).matches(":focus-visible"))}
+          onfocusout={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) keyed = false;
+          }}
+        >
+          <!-- Open between the kinds, whose places run together. -->
+          <svg class="path" width="2" height="2" aria-hidden="true"><path d="M48.3 45A66 66 0 1 1 14.8 -64.3" /></svg>
           <div
             class="kinds"
             role="radiogroup"
             aria-label="What to capture"
             tabindex="-1"
             bind:this={petals}
-            onfocusin={(e) => (keyed = (e.target as HTMLElement).matches(":focus-visible"))}
-            onfocusout={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) keyed = false;
-            }}
           >
             {#each KINDS as k, i (k.id)}
               <button
                 class={["petal", { sel: k.id === kind }]}
-                style:--rest="{(i - 2) * DOT_STEP}deg"
-                style:--open="{(i - 2) * 31}deg"
+                style:--rest="{RESTING[i]}deg"
+                style:--open="{OPENED[i]}deg"
                 role="radio"
                 aria-checked={k.id === kind}
                 aria-label={k.label}
-                title={k.label}
                 tabindex={k.id === kind ? 0 : -1}
                 onclick={() => choose(k.id)}
-                onpointerenter={() => (over = k.id)}
-                onpointerleave={() => (over = null)}
+                {...names(k.id)}
               >
                 {@render icon(k.d, 20)}
               </button>
             {/each}
           </div>
+          <button class="petal again" style:--rest="{RESTING[5]}deg" style:--open="{OPENED[5]}deg" aria-label="Repeat last region" onclick={repeat} {...names("repeat")}>{@render icon(ICONS.repeat, 20)}</button>
           <div class="grab">
             <MoonButton bind:el={shutter} d={chosen.d} delay={waits(kind) ? delay : 0} size={{ ring: 76, disc: 62, icon: 25 }} label="Grab: {chosen.label}" onclick={capture} />
           </div>
         </div>
 
-        <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-disabled={!waits(kind)} aria-label="Include the mouse pointer" title={waits(kind) ? "Pointer" : "No pointer here"} onclick={togglePointer} {@attach fades(() => waits(kind), () => pointer)}>
+        <button class={["moon", "top", { on: pointer, na: !waits(kind) }]} role="switch" aria-checked={pointer} aria-disabled={!waits(kind)} aria-label="Include the mouse pointer" {...names("pointer")} onclick={togglePointer} {@attach fades(() => waits(kind), () => pointer)}>
           {@render icon(ICONS.pointer, 16)}
         </button>
-        <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-disabled={!waits(kind)} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" title={waits(kind) ? "Delay" : "No delay here"} onclick={cycleDelay} {@attach fades(() => waits(kind), () => delay, true)}>
+        <button class={["moon", "low", { on: delay, na: !waits(kind) }]} aria-disabled={!waits(kind)} aria-label="Delay: {delay ? `${delay} seconds` : 'off'}" {...names("delay")} onclick={cycleDelay} {@attach fades(() => waits(kind), () => delay, true)}>
           {#key delay}<span class="pop">{#if waits(kind) && delay}{delay}s{:else}{@render icon(ICONS.clock, 16)}{/if}</span>{/key}
         </button>
       </div>
 
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions: the arrow keys browse it (onKey) -->
       <div
-        class={["pile", { fan: overPile, quiet: browse.quiet, gliding: browse.gliding }]}
+        class={["pile", { fan: overPile, gliding: browse.gliding }]}
         role="group"
         aria-label="Recent captures. Use the arrow keys to browse."
         tabindex={captures.length ? 0 : -1}
@@ -588,21 +703,12 @@
         onpointerleave={() => (overPile = false)}
       >
         {#each captures as c, i (c.id)}
-          <div class={["leaf", { front: i === browse.at }]} style={poseStyle(i - browse.pos, MENU_POSES)} inert={i < browse.at || i > browse.at + 3}>
+          <div class={["leaf", { front: i === browse.at }]} style="{poseStyle(i - browse.pos, MENU_POSES)};--veil:{veil(i)};--near:{nearness(i)}" inert={i < browse.at || i > browse.at + 3}>
             <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Copy does the same by button -->
             <div class={["pic", { dragging: dragging && i === browse.at }]} onpointerdown={(e) => i === browse.at && drag(e, c.id)}>
               {#if c.slip !== null}<Slip text={c.slip} />{:else}{#key `${c.thumb_rev}${starts[c.id] ?? ""}`}
                 <PilePicture src={starts[c.id] ?? `${convertFileSrc(c.thumb)}?v=${c.thumb_rev}`} w={c.edited ? null : c.width} h={c.edited ? null : c.height} perPoint={c.scale} cardW={CARD_W} cardH={CARD_H} seed={c.id} alt={nameOf(c)} />
               {/key}{/if}
-              {#if i === browse.at}
-                <div class="acts">
-                  <button class={{ ok: copied === c.id }} aria-label={c.slip !== null ? "Copy Text" : "Copy"} title={c.slip !== null ? "Copy Text" : "Copy"} onclick={() => copy(c)}>{@render icon(copied === c.id ? ICONS.check : ICONS.copy, 17)}</button>
-                  {#if c.slip === null}
-                    <button aria-label="Edit" title="Edit" onclick={() => leave("library_edit", { id: c.id })}>{@render icon(ICONS.edit, 17)}</button>
-                    <button aria-label="Pin" title="Pin" onclick={() => pin(c.id)}>{@render icon(ICONS.pin, 17)}</button>
-                  {/if}
-                </div>
-              {/if}
             </div>
             {#if c.id === news}<NewGlow wait={0.25} />{/if}
             {#if i > browse.at}
@@ -613,11 +719,23 @@
           <div class="none">Your captures<br />land here</div>
         {/each}
         {#if captures.length}
-          <div class={["leaf", "end", { front: atEnd }]} style={poseStyle(captures.length - browse.pos, MENU_POSES)} inert={captures.length > Math.round(browse.pos) + 3}>
+          <div class={["leaf", "end", { front: atEnd }]} style="{poseStyle(captures.length - browse.pos, MENU_POSES)};--veil:{veil(captures.length)};--near:{nearness(captures.length)}" inert={captures.length > Math.round(browse.pos) + 3}>
             <button class="pic" aria-label="Open Library" onclick={() => (atEnd ? leave("open_library") : browse.go(captures.length))}>
               {@render icon(ICONS.library, 26)}
               <span class="go">Open Library</span>
             </button>
+          </div>
+          {#if front}
+            <div class={["acts", { tucked }]} role="group" aria-label="This capture">
+              {#if front.slip === null}
+                {@render act("copy", 0, front)}
+                {@render act("edit", 1, front)}
+                {@render act("pin", 2, front)}
+              {:else}{@render act("copy", 2, front)}{/if}
+            </div>
+          {/if}
+          <div class={["count", { on: counting }]} aria-hidden="true">
+            {#each { length: captures.length + 1 }, i}<i class={{ on: i === Math.round(browse.pos) }}></i>{/each}
           </div>
         {/if}
       </div>
@@ -626,6 +744,11 @@
 </div>
 
 <style>
+  @property --swell {
+    syntax: "<number>";
+    inherits: true;
+    initial-value: 0;
+  }
   :global(html[data-view="menu"]),
   :global(html[data-view="menu"] body) {
     margin: 0;
@@ -653,7 +776,7 @@
     --rim: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.3));
     box-sizing: border-box;
     position: relative;
-    isolation: isolate; /* keeps .skin behind the rest, and in the panel */
+    isolation: isolate; /* keeps PopoverSkin behind the rest, and in the panel */
     height: 202px;
     padding: 11px 20px 20px; /* 15 above what is drawn in the top row, as below it */
     border-radius: 20px;
@@ -665,36 +788,6 @@
     cursor: default;
     user-select: none;
     -webkit-user-select: none;
-  }
-  .skin {
-    position: absolute;
-    left: 0;
-    top: 0;
-    z-index: -1;
-    overflow: visible;
-    filter: drop-shadow(0 4px 8px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.3)));
-  }
-  .skin .body {
-    fill: var(--panel);
-  }
-  .skin .edge {
-    stroke: light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.8));
-    stroke-width: 1;
-    fill: none;
-  }
-  .skin .rim {
-    stroke: url(#light);
-    fill: none;
-  }
-  /* The light is strongest along the top. */
-  .skin .top {
-    stop-color: light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.18));
-  }
-  .skin .side {
-    stop-color: light-dark(rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0.114));
-  }
-  .skin .low {
-    stop-color: light-dark(rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0.1));
   }
   .panel.ready {
     opacity: 1;
@@ -768,8 +861,14 @@
     font-weight: 600;
     opacity: 0;
     transition: opacity 0.15s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    white-space: nowrap;
   }
   .what.long {
+    white-space: normal;
     top: -6px;
     width: 258px;
     text-align: left;
@@ -898,6 +997,25 @@
     opacity: 0;
   }
 
+  /* Circles around the capture button's own middle, evenly apart, the orbit being the first.
+     They leave room round the logo and the icons at the top. */
+  .ripples {
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+    overflow: hidden;
+    pointer-events: none;
+    transition: opacity 0.25s;
+  }
+  .ripples.faint {
+    opacity: 0.4;
+  }
+  .ripple {
+    fill: none;
+    stroke: var(--muted);
+    transform-origin: 86px 116px;
+  }
+
   .duo {
     position: relative;
     flex: none;
@@ -941,17 +1059,17 @@
     overflow: visible;
     pointer-events: none;
   }
-  .path circle {
+  .path path {
     fill: none;
     stroke: var(--muted);
     stroke-opacity: 0.3;
     vector-effect: non-scaling-stroke;
   }
 
-  /* Each kind is a dot at rest, and opens to a button farther along the orbit. */
+  /* Each kind is a small icon at rest, and grows to a button farther along the orbit. */
   .petal {
     --turn: var(--rest);
-    --size: 0.2;
+    --size: 0.56;
     position: absolute;
     z-index: 6;
     left: -20px;
@@ -962,7 +1080,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--dot);
+    background: var(--petal);
     pointer-events: none;
     transform: rotate(var(--turn)) translateX(66px) rotate(calc(-1 * var(--turn))) scale(var(--size));
     /* Closing: all together, quick at first and then slowly into place. */
@@ -970,17 +1088,16 @@
       transform 0.5s cubic-bezier(0.16, 0.8, 0.24, 1),
       background 0.3s;
   }
-  .petal .ic {
-    opacity: 0;
-    transition: opacity 0.2s;
-  }
   .petal.sel {
-    --size: 0.32;
-    background: var(--azure);
+    --size: 0.66;
+    background: var(--moon);
+  }
+  .petal.again {
+    color: light-dark(#b84a10, #ff9d6b); /* it takes a capture, like the button */
   }
   .out .petal {
     --turn: var(--open);
-    --size: 0.78;
+    --size: 0.7;
     pointer-events: auto;
     background: var(--petal);
     box-shadow:
@@ -990,17 +1107,13 @@
       transform 0.33s cubic-bezier(0.2, 0, 0.2, 1),
       background 0.19s;
   }
-  .out .petal .ic {
-    opacity: 1;
-    transition: opacity 0.19s;
-  }
   .out .petal:hover {
-    --size: 0.88;
+    --size: 0.77;
     background: var(--lift);
     transition-delay: 0s;
   }
   .out .petal:active {
-    --size: 0.74;
+    --size: 0.66;
     transition-delay: 0s;
   }
   .out .petal.sel {
@@ -1015,7 +1128,7 @@
     height: 32px;
     border-radius: 50%;
     background: var(--petal);
-    box-shadow: 0 0 0 4px var(--panel); /* a break in the orbit's line */
+    box-shadow: 0 0 0 5px var(--panel); /* a break in the orbit's line */
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1050,20 +1163,28 @@
   /* Drawn a little smaller than its own sizes, which the cards and their places share. */
   .pile {
     position: absolute;
-    left: 169px;
-    top: 38px;
+    left: 167px; /* halfway between the kinds and the panel's edge */
+    top: 39px;
     width: 174px;
     height: 108px;
-    scale: 0.94;
+    scale: 0.92;
+    --swell: 0;
     transition:
+      --swell 0.32s cubic-bezier(0.3, 1.6, 0.5, 1),
       transform 0.35s cubic-bezier(0.3, 1.2, 0.4, 1),
       opacity 0.25s;
+  }
+  /* The front capture swells a little for as long as you point at it or its buttons. The pile holds
+     that, not the capture, so the next one comes to the front already swollen. */
+  .fan,
+  .pile:has(.acts :focus-visible) {
+    --swell: 1;
   }
   .pile:focus {
     outline: none;
   }
   .out .pile {
-    transform: translateX(13px) scale(0.94);
+    transform: translateX(6px);
     opacity: 0.4;
   }
   .leaf {
@@ -1088,7 +1209,23 @@
     box-shadow:
       0 0 0 1px var(--rim),
       0 5px 14px rgba(0, 0, 0, 0.26);
-    transition: opacity 0.15s;
+    transform: scale(calc(1 + 0.035 * var(--swell) * var(--near)));
+    transform-origin: 78% 100%; /* by its buttons, which stay where they are */
+    transition:
+      opacity 0.15s,
+      box-shadow 0.25s;
+  }
+  .pic::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--panel);
+    opacity: var(--veil);
+    pointer-events: none;
+    transition: opacity 0.35s;
+  }
+  .gliding .pic::after {
+    transition: none;
   }
   .front .pic {
     box-shadow:
@@ -1119,81 +1256,106 @@
   .pic.dragging {
     opacity: 0.55;
   }
+  /* On the front card's bottom edge, tilted with it. */
   .acts {
     position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    transition: background 0.18s;
+    z-index: 7;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    transform: rotate(-5deg);
   }
-  .acts button {
-    width: 31px; /* 29 as drawn */
-    height: 31px;
-    border-radius: 9px;
-    background: rgba(255, 255, 255, 0.95);
-    color: #1d1d1f;
+  .act {
+    --x: var(--at);
+    --y: 54px;
+    --size: 0.52;
+    position: absolute;
+    left: -20px;
+    top: -20px;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    opacity: 0;
-    transform: translateY(8px) scale(0.85);
+    background: var(--petal);
+    box-shadow:
+      0 0 0 1px light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16)),
+      0 2px 6px rgba(0, 0, 0, 0.2);
+    transform: translate(var(--x), var(--y)) scale(var(--size));
     transition:
-      opacity 0.16s,
-      transform 0.26s cubic-bezier(0.3, 1.6, 0.5, 1),
-      background 0.12s;
+      transform 0.36s cubic-bezier(0.3, 1.5, 0.45, 1),
+      background 0.19s;
   }
-  .acts button:nth-child(2) {
-    transition-delay: 0.03s, 0.03s, 0s;
+  .act:nth-child(2) {
+    transition-delay: 0.03s, 0s;
   }
-  .acts button:nth-child(3) {
-    transition-delay: 0.06s, 0.06s, 0s;
+  .act:nth-child(3) {
+    transition-delay: 0.06s, 0s;
   }
-  /* After a moment, and never while it's being scrolled. */
-  .fan:not(.quiet) .pic:hover .acts,
-  .acts:has(:focus-visible) {
-    background: rgba(0, 0, 0, 0.5);
-    transition-delay: 0.16s;
+  .act .ic {
+    transform: scale(1.18);
   }
-  .quiet .acts:not(:has(:focus-visible)) {
-    pointer-events: none;
-    transition: none;
+  .fan .act,
+  .acts:has(:focus-visible) .act {
+    --x: var(--out);
+    --size: 0.7;
   }
-  .quiet .acts:not(:has(:focus-visible)) button {
-    transition: none;
-  }
-  .fan:not(.quiet) .pic:hover .acts button,
-  .acts:has(:focus-visible) button {
-    opacity: 1;
-    transform: none;
-    transition-delay: 0.18s;
-  }
-  .fan:not(.quiet) .pic:hover .acts button:hover {
+  .fan .act:hover {
+    --size: 0.78;
+    background: var(--lift);
     transition-delay: 0s;
   }
-  .acts button:hover {
-    background: #b5daff;
+  .fan .act:active {
+    --size: 0.64;
   }
-  .fan:not(.quiet) .pic:hover .acts button:active {
-    transform: scale(0.9);
-  }
-  .acts button.ok {
+  .fan .act.ok,
+  .act.ok {
     background: var(--azure);
     color: #fff;
+  }
+  .acts.tucked .act {
+    transform: translate(var(--x), calc(var(--y) - 12px)) scale(0);
+    transition: transform 0.14s ease-in;
+    pointer-events: none;
+  }
+  /* How far along the pile is, for a moment after it moves. */
+  .count {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 128px;
+    display: flex;
+    justify-content: center;
+    gap: 5px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s;
+  }
+  .count.on {
+    opacity: 1;
+  }
+  .count i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: light-dark(#b4b4bb, #636368);
+    transition: background 0.2s;
+  }
+  .count i.on {
+    background: var(--azure);
   }
   .behind {
     position: absolute;
     inset: 0;
     border-radius: 12px;
   }
-  .behind:hover {
-    background: rgba(30, 140, 255, 0.16);
-  }
   .none {
     box-sizing: border-box;
     height: 100%;
     border: 2px dashed var(--dot);
+    background: var(--panel); /* over the ripples */
     border-radius: 12px;
     display: flex;
     align-items: center;
@@ -1202,13 +1364,5 @@
     font-size: 12px;
     line-height: 16px;
     color: var(--muted);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .panel,
-    .panel :global(*) {
-      animation: none !important;
-      transition: none !important;
-    }
   }
 </style>

@@ -73,6 +73,20 @@ pub fn overlay_windows(app: AppHandle) -> Vec<capture::OverlayWindow> {
     capture::overlay_windows(&app)
 }
 
+/// How round a window's corners are, in points, clockwise from the top left. Off the main thread:
+/// it takes a picture of the window.
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+pub fn window_corners(id: u32) -> Result<[f64; 4], String> {
+    crate::sck::window_corners(id)
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn window_corners(_id: u32) -> Result<[f64; 4], String> {
+    Err("not on this system".into())
+}
+
 #[tauri::command]
 pub fn cancel_region(app: AppHandle) {
     capture::cancel_region(&app);
@@ -201,6 +215,15 @@ pub fn panels_solid(on: bool) {
     let _ = on;
 }
 
+/// Animations are off (Settings), for what isn't a page: the corner card and how it comes and goes.
+#[tauri::command]
+pub fn motion_off(off: bool) {
+    #[cfg(target_os = "macos")]
+    crate::macos::MOTION_OFF.store(off, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_os = "macos"))]
+    let _ = off;
+}
+
 /// Try Again on a failed capture.
 #[tauri::command]
 pub fn card_try_again(app: AppHandle, shown: u64) {
@@ -234,7 +257,7 @@ pub async fn card_action(app: AppHandle, action: String, id: u64) -> Result<Opti
         "edit" => editor::open_from_card(&app, id).map(|_| None),
         "save" => {
             let c = capture::on_card(&app, id)?;
-            let saved = crate::settings::save_dialog(&app, "Save Capture", &c.finished(), c.scale, &c.app_name, c.taken)?;
+            let saved = crate::settings::save_dialog(&app, "Save Capture", &c.finished(), c.scale.into(), &c.app_name, c.taken)?;
             if saved.is_none() {
                 return Ok(None);
             }

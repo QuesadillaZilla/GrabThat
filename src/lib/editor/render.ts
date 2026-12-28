@@ -2,6 +2,9 @@
 // annotation from the node's `ann` attribute, so a drag handle can update it live with
 // `node.setAttr("ann", ...)` before the change is committed to the document.
 
+import { ART_LINE, STAMP_COLOR, stampOf } from "./stamps";
+import { shadowRoom, shadowVec } from "./shadow";
+import { isShaped, outlines, trace, type Form } from "./region";
 import { ownStampId, picture } from "./pictures";
 import { pieceSource, redactPatch } from "./redact";
 import { maskedPiece } from "./selection";
@@ -22,6 +25,8 @@ import {
   type Shadow,
   type SpotlightAnn,
   type StepAnn,
+  type TextAnn,
+  turnedBox,
 } from "./doc";
 
 export type RenderCtx = {
@@ -39,7 +44,6 @@ export type RenderCtx = {
   frame: Rect;
 };
 
-const SHADOW = "rgba(0,0,0,0.38)";
 
 /** An empty canvas of exactly this size: `was`, when it fits. */
 function exactCanvas(was: HTMLCanvasElement | undefined, w: number, h: number): HTMLCanvasElement {
@@ -83,19 +87,6 @@ const scaleOf = (c: CanvasRenderingContext2D) => {
   return Math.hypot(m.a, m.b);
 };
 
-/** A shadow's offset and blur in image pixels, or null when it's off. `true` is the original
- *  look (just below); 1–9 point it like a keypad, with 5 a soft glow all round. */
-export function shadowVec(s: Shadow, px: number): { x: number; y: number; blur: number } | null {
-  if (!s) return null;
-  if (s === true) return { x: 0, y: 1.5 * px, blur: 5 * px };
-  const d = Math.min(9, Math.max(1, Math.round(s))) - 1;
-  const dx = (d % 3) - 1;
-  const dy = Math.floor(d / 3) - 1;
-  if (!dx && !dy) return { x: 0, y: 0, blur: 9 * px };
-  const off = (dx && dy ? 2.2 : 3) * px;
-  return { x: dx * off, y: dy * off, blur: 5 * px };
-}
-
 function rawShadow(c: CanvasRenderingContext2D, on: Shadow, px: number) {
   const v = shadowVec(on, px);
   if (!v) {
@@ -103,7 +94,7 @@ function rawShadow(c: CanvasRenderingContext2D, on: Shadow, px: number) {
     return;
   }
   const k = scaleOf(c);
-  c.shadowColor = SHADOW;
+  c.shadowColor = v.color;
   c.shadowBlur = v.blur * k;
   c.shadowOffsetX = v.x * k;
   c.shadowOffsetY = v.y * k;
@@ -118,7 +109,7 @@ export function dashArray(dash: Dash, w: number): number[] {
 const shadowAttrs = (on: Shadow, px: number) => {
   const v = shadowVec(on, px);
   return v
-    ? { shadowColor: SHADOW, shadowBlur: v.blur, shadowOffsetX: v.x, shadowOffsetY: v.y, shadowForStrokeEnabled: true }
+    ? { shadowColor: v.color, shadowBlur: v.blur, shadowOffsetX: v.x, shadowOffsetY: v.y, shadowForStrokeEnabled: true }
     : { shadowEnabled: false };
 };
 
@@ -149,6 +140,8 @@ function headLen(kind: Head, w: number, s: number) {
   }
 }
 
+const barWidth = (w: number) => Math.max(1.5, w * 0.8);
+
 /** How far the line stops short of its end so it doesn't poke through the head. */
 function trimFor(kind: Head, w: number, s: number) {
   const L = headLen(kind, w, s);
@@ -165,6 +158,9 @@ function trimFor(kind: Head, w: number, s: number) {
     case "square":
     case "diamond":
       return L * 0.6;
+    case "bar":
+      // The line's round end is level with the bar's far side.
+      return Math.max(0, (w - barWidth(w)) / 2);
     default:
       return 0;
   }
@@ -238,7 +234,7 @@ function drawHead(c: CanvasRenderingContext2D, tip: Point, d: Point, kind: Head,
       const b = at(0, -L);
       c.moveTo(a.x, a.y);
       c.lineTo(b.x, b.y);
-      c.lineWidth = Math.max(1.5, w * 0.8);
+      c.lineWidth = barWidth(w);
       c.stroke();
       break;
     }
@@ -251,18 +247,18 @@ const quad = (p0: Point, c: Point, p1: Point, t: number) => ({
   y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * c.y + t * t * p1.y,
 });
 
-type LineLook = Pick<LineAnn, "x1" | "y1" | "x2" | "y2" | "cx" | "cy" | "width" | "dash" | "start" | "end" | "headSize" | "taper" | "color" | "shadow">;
+type LineLook = Pick<LineAnn, "x1" | "y1" | "x2" | "y2" | "cx" | "cy" | "width" | "dash" | "start" | "end" | "headSize" | "startSize" | "taper" | "color" | "shadow">;
 
 /** Scratch canvas for shadowed lines, reused between draws. */
 let lineScratch: HTMLCanvasElement | undefined;
 
 /** Draws a line or arrow (used for the arrow/line tools and for callout line tails). With a shadow,
- *  the line and its heads are drawn together first and the shadow is cast from the whole, so it
- *  doesn't double up where a head overlaps the line. */
+ *  or when it's see-through, the line and its heads are drawn together first and the shadow is cast from the whole, so nothing
+ *  doubles up where a head overlaps the line. */
 export function drawLine(c: CanvasRenderingContext2D, a: LineLook, px: number) {
-  if (!shadowVec(a.shadow, px)) return drawLineBody(c, a);
+  if (!shadowVec(a.shadow, px) && c.globalAlpha === 1) return drawLineBody(c, a);
   // The line's box on the device canvas: its points, plus room for the heads and the stroke.
-  const pad = Math.max(headLen(a.start, a.width, a.headSize), headLen(a.end, a.width, a.headSize)) + a.width * 2;
+  const pad = Math.max(headLen(a.start, a.width, a.startSize ?? a.headSize), headLen(a.end, a.width, a.headSize)) + a.width * 2;
   const pts = [
     { x: a.x1, y: a.y1 },
     { x: a.x2, y: a.y2 },
@@ -286,7 +282,18 @@ export function drawLine(c: CanvasRenderingContext2D, a: LineLook, px: number) {
   const o = off.getContext("2d")!;
   o.setTransform(m.a, m.b, m.c, m.d, m.e - x0, m.f - y0);
   drawLineBody(o, a);
+  // Faded here, as the Mac's web view forgets an opacity from before `save` when it draws a
+  // picture with a shadow. The shadow fades along with it.
+  if (c.globalAlpha < 1) {
+    o.save();
+    o.setTransform(1, 0, 0, 1, 0, 0);
+    o.globalCompositeOperation = "destination-in";
+    o.globalAlpha = c.globalAlpha;
+    o.fillRect(0, 0, off.width, off.height);
+    o.restore();
+  }
   c.save();
+  c.globalAlpha = 1;
   rawShadow(c, a.shadow, px);
   c.setTransform(1, 0, 0, 1, 0, 0);
   c.drawImage(off, x0, y0);
@@ -300,9 +307,9 @@ function drawLineBody(c: CanvasRenderingContext2D, a: LineLook) {
   const dEnd = unit(p2.x - (ctrl ?? p1).x, p2.y - (ctrl ?? p1).y);
   const dStart = unit(p1.x - (ctrl ?? p2).x, p1.y - (ctrl ?? p2).y);
   const w = a.width;
-  const s = a.headSize;
-  const t1 = trimFor(a.start, w, s);
-  const t2 = trimFor(a.end, w, s);
+  const [s1, s2] = [a.startSize ?? a.headSize, a.headSize];
+  const t1 = trimFor(a.start, w, s1);
+  const t2 = trimFor(a.end, w, s2);
   const q1 = { x: p1.x - dStart.x * t1, y: p1.y - dStart.y * t1 };
   const q2 = { x: p2.x - dEnd.x * t2, y: p2.y - dEnd.y * t2 };
 
@@ -341,8 +348,8 @@ function drawLineBody(c: CanvasRenderingContext2D, a: LineLook) {
     c.setLineDash(dashArray(a.dash, w));
     c.stroke();
   }
-  drawHead(c, p2, dEnd, a.end, w, s, a.color);
-  drawHead(c, p1, dStart, a.start, a.taper ? w * 0.5 : w, s, a.color);
+  drawHead(c, p2, dEnd, a.end, w, s2, a.color);
+  drawHead(c, p1, dStart, a.start, a.taper ? w * 0.5 : w, s1, a.color);
   c.restore();
 }
 
@@ -433,8 +440,11 @@ function bubblesPath(c: CanvasRenderingContext2D | Context, a: CalloutAnn, t: Po
 }
 
 function calloutNode(a: CalloutAnn, r: RenderCtx) {
-  const g = new Konva.Group({ id: a.id, name: "ann", x: a.x, y: a.y, draggable: r.draggable, opacity: a.opacity });
-  const local = () => a.tails.map((t) => ({ x: t.x - a.x, y: t.y - a.y }));
+  const g = new Konva.Group({ id: a.id, name: "ann", x: a.x, y: a.y, rotation: a.rotation ?? 0, draggable: r.draggable, opacity: a.opacity });
+  // The tips stay put when the body turns, so they're turned back in its coordinates.
+  const t = (-(a.rotation ?? 0) * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(t), Math.sin(t)];
+  const local = () => a.tails.map(({ x, y }) => ({ x: (x - a.x) * cos - (y - a.y) * sin, y: (x - a.x) * sin + (y - a.y) * cos }));
   const body = new Konva.Shape({
     width: a.w,
     height: a.h,
@@ -493,14 +503,9 @@ function calloutNode(a: CalloutAnn, r: RenderCtx) {
     y: pad,
     width: Math.max(1, a.w - pad * 2),
     height: Math.max(1, a.h - pad * 2),
-    text: a.text,
-    fontFamily: fontCss(a.font),
-    fontSize: a.size,
-    fontStyle: `${a.italic ? "italic " : ""}${a.bold ? "bold" : "normal"}`,
-    textDecoration: a.underline ? "underline" : "",
+    ...lettering(a),
     align: a.align,
     verticalAlign: "middle",
-    lineHeight: 1.25,
     wrap: "word",
     fill: a.textColor,
     listening: false,
@@ -509,17 +514,25 @@ function calloutNode(a: CalloutAnn, r: RenderCtx) {
   return g;
 }
 
-/** Size a callout's body to fit its text, wrapping past `maxW`. */
+/** The words and their look, the same wherever they're drawn or measured. */
+const lettering = (a: TextAnn | CalloutAnn) => ({
+  text: a.text,
+  fontFamily: fontCss(a.font),
+  fontSize: a.size,
+  fontStyle: `${a.italic ? "italic " : ""}${a.bold ? "bold" : "normal"}`,
+  textDecoration: [a.underline && "underline", a.strike && "line-through"].filter(Boolean).join(" "),
+  lineHeight: a.spacing,
+});
+/** The room between a text's words and the edge of the box behind them. */
+export const textPad = (a: { bg: string | null; size: number }) => (a.bg ? a.size * 0.35 : 0);
+/** Points a new callout's words can take before they wrap. */
+export const CALLOUT_MAX = 420;
+
+/** Size a callout's body to fit its text, wrapping past CALLOUT_MAX. */
 export function fitCallout(a: CalloutAnn, px: number): { w: number; h: number } {
   const pad = a.size * 0.6;
-  const base = {
-    text: a.text || " ",
-    fontFamily: fontCss(a.font),
-    fontSize: a.size,
-    fontStyle: `${a.italic ? "italic " : ""}${a.bold ? "bold" : "normal"}`,
-    lineHeight: 1.25,
-  };
-  const maxW = 420 * px;
+  const base = { ...lettering(a), text: a.text || " " };
+  const maxW = CALLOUT_MAX * px;
   const natural = new Konva.Text({ ...base, wrap: "none" });
   let w = Math.ceil(natural.width()) + 2;
   let h = natural.height();
@@ -533,15 +546,20 @@ export function fitCallout(a: CalloutAnn, px: number): { w: number; h: number } 
   return { w: Math.max(w + pad * 2, a.size * 2.4), h: Math.max(h + pad * 2, a.size * 2) };
 }
 
+/** The size of a text's box before it's turned. */
+export function textSize(a: TextAnn): { w: number; h: number } {
+  const node = buildNode({ ...a, shadow: false }, "", { base: null, px: 1, draggable: false, frame: { x: 0, y: 0, w: 0, h: 0 } });
+  const r = node.getClientRect({ skipTransform: true, skipStroke: true });
+  node.destroy();
+  return { w: r.width, h: r.height };
+}
+
 /** Height the callout's text needs at its current width. */
 export function calloutTextHeight(a: CalloutAnn): number {
   const pad = a.size * 0.6;
   const t = new Konva.Text({
+    ...lettering(a),
     text: a.text || " ",
-    fontFamily: fontCss(a.font),
-    fontSize: a.size,
-    fontStyle: `${a.italic ? "italic " : ""}${a.bold ? "bold" : "normal"}`,
-    lineHeight: 1.25,
     width: Math.max(1, a.w - pad * 2),
     wrap: "word",
   });
@@ -565,7 +583,7 @@ export function stepLabel(seq: StepAnn["seq"], n: number): string {
 }
 
 function stepNode(a: StepAnn, label: string, r: RenderCtx) {
-  const g = new Konva.Group({ id: a.id, name: "ann", x: a.x, y: a.y, draggable: r.draggable, opacity: a.opacity });
+  const g = new Konva.Group({ id: a.id, name: "ann", x: a.x, y: a.y, rotation: a.rotation ?? 0, draggable: r.draggable, opacity: a.opacity });
   const rad = a.size * 0.85;
   const look = { fill: a.color, stroke: "#FFFFFF", strokeWidth: Math.max(1.5 * r.px, a.size * 0.09), ...shadowAttrs(a.shadow, r.px) };
   if (a.shape === "circle") g.add(new Konva.Circle({ radius: rad, ...look }));
@@ -656,7 +674,37 @@ function iconParts(value: string, shadow: Record<string, unknown>): Konva.Shape[
   return [];
 }
 
-export function stampNode(a: { id?: string; x: number; y: number; size: number; value: string; rotation?: number; opacity?: number; shadow: Shadow }, r: RenderCtx) {
+/** Lines and shapes in a box of 24 by 24, drawn from the bottom up. The first one casts the shadow. */
+type Layer = { d: string; fill?: string; stroke?: string; width?: number };
+const HAND = stampOf("art:hand")!.art!.d;
+const IBEAM = "M8 3c2.3 0 4 .7 4 2.5C12 3.7 13.7 3 16 3M8 21c2.3 0 4-.7 4-2.5 0 1.8 1.7 2.5 4 2.5M12 5.5v13M10 13.5h4";
+const [DARK, EDGE] = ["#1C1C1E", "#FFFFFF"];
+/** The Mac's other pointers, in black and white like the arrow above. */
+const MAC: Record<string, Layer[]> = {
+  "icon:hand": [{ d: HAND, fill: EDGE, stroke: EDGE, width: 4 }, { d: HAND, fill: EDGE, stroke: DARK, width: 1.6 }, { d: "M12.5 15v3.5M15 15v3.5M17.5 15v3.5", stroke: DARK, width: 1 }],
+  "icon:text": [{ d: IBEAM, stroke: EDGE, width: 4 }, { d: IBEAM, stroke: DARK, width: 1.7 }],
+  "icon:crosshair": [{ d: "M12 2.5v19M2.5 12h19", stroke: EDGE, width: 4 }, { d: "M12 2.5v19M2.5 12h19", stroke: DARK, width: 1.7 }],
+};
+
+/** What a one-color drawing is made of. */
+function artLayers(value: string, color: string): Layer[] | null {
+  const art = stampOf(value)?.art;
+  if (!art) return MAC[value] ?? null;
+  if (art.look === "line") return [{ d: art.d, stroke: color, width: ART_LINE }];
+  if (art.look === "solid") return [{ d: art.d, fill: color, stroke: color, width: 1.2 }];
+  return [{ d: art.d, fill: EDGE, stroke: EDGE, width: 3.2 }, { d: art.d, fill: color }];
+}
+
+/** Words in a filled label, as tall as the "New" badge. */
+function badgeParts(text: string, color: string, size: number, shadow: Record<string, unknown>): Konva.Shape[] {
+  const h = size * 0.55;
+  const words = new Konva.Text({ text, fontSize: size * 0.35, fontStyle: "bold", fontFamily: fontCss("rounded"), fill: inkOn(color), height: h, y: -h / 2, verticalAlign: "middle" });
+  const w = words.width() + size * 0.36;
+  words.x(-words.width() / 2);
+  return [new Konva.Rect({ x: -w / 2, y: -h / 2, width: w, height: h, cornerRadius: size * 0.15, fill: color, stroke: EDGE, strokeWidth: size * 0.04, ...shadow }), words];
+}
+
+export function stampNode(a: { id?: string; x: number; y: number; size: number; value: string; color?: string; rotation?: number; opacity?: number; shadow: Shadow }, r: RenderCtx) {
   const g = new Konva.Group({ id: a.id, name: "ann", x: a.x, y: a.y, rotation: a.rotation ?? 0, draggable: r.draggable, opacity: a.opacity ?? 1 });
   const half = a.size / 2;
   const own = ownStampId(a.value);
@@ -674,11 +722,23 @@ export function stampNode(a: { id?: string; x: number; y: number; size: number; 
     );
     return g;
   }
-  if (a.value.startsWith("icon:")) {
+  const color = a.color ?? STAMP_COLOR;
+  const layers = artLayers(a.value, color);
+  if (layers) {
+    const k = a.size / 24;
+    // The shadow's sizes are in the drawing's, too.
+    const v = shadowVec(a.shadow, r.px);
+    const shadow = v ? { shadowColor: v.color, shadowBlur: v.blur / k, shadowOffsetX: v.x / k, shadowOffsetY: v.y / k } : {};
+    const inner = new Konva.Group({ scaleX: k, scaleY: k, x: -half, y: -half });
+    inner.add(...layers.map((l, i) => new Konva.Path({ data: l.d, fill: l.fill, stroke: l.stroke, strokeWidth: l.width ?? 0, lineCap: "round", lineJoin: "round", ...(i ? {} : shadow) })));
+    g.add(inner);
+  } else if (a.value.startsWith("badge:")) {
+    g.add(...badgeParts(a.value.slice(6), color, a.size, shadowAttrs(a.shadow, r.px)));
+  } else if (a.value.startsWith("icon:")) {
     const inner = new Konva.Group({ scaleX: half, scaleY: half });
     // Shadow sizes are in the icon's unit space, so divide by its scale.
     const sv = shadowVec(a.shadow, r.px);
-    const shadow = sv ? { shadowColor: SHADOW, shadowBlur: sv.blur / half, shadowOffsetX: sv.x / half, shadowOffsetY: sv.y / half } : {};
+    const shadow = sv ? { shadowColor: sv.color, shadowBlur: sv.blur / half, shadowOffsetX: sv.x / half, shadowOffsetY: sv.y / half } : {};
     inner.add(...iconParts(a.value, shadow));
     g.add(inner);
   } else {
@@ -704,25 +764,13 @@ export function stampNode(a: { id?: string; x: number; y: number; size: number; 
 
 // ---- Spotlight and magnify -------------------------------------------------------------------------
 
-/** A rectangle, rounded rectangle or ellipse filling w × h (spotlights and highlights). */
-function regionPath(c: CanvasRenderingContext2D | Context, shape: SpotlightAnn["shape"], w: number, h: number, px: number) {
-  if (shape === "ellipse") {
-    c.ellipse(w / 2, h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
-  } else {
-    const r = shape === "rounded" ? Math.min(12 * px, Math.min(w, h) / 2) : 0;
-    c.moveTo(r, 0);
-    c.arcTo(w, 0, w, h, r);
-    c.arcTo(w, h, 0, h, r);
-    c.arcTo(0, h, 0, 0, r);
-    c.arcTo(0, 0, w, 0, r);
-    c.closePath();
-  }
-}
-
+/** Every spotlight on the picture shares one dimmed background, with a hole for each. The last of
+ *  them draws it, from where they all are now, so it's right while one is dragged or pulled. */
 function spotlightNode(a: SpotlightAnn, r: RenderCtx) {
   return new Konva.Shape({
     id: a.id,
     name: "ann",
+    spot: a,
     x: a.x,
     y: a.y,
     width: a.w,
@@ -730,38 +778,47 @@ function spotlightNode(a: SpotlightAnn, r: RenderCtx) {
     draggable: r.draggable,
     fill: "black",
     sceneFunc: (ctx, shape) => {
+      const all = (shape.getParent()?.getChildren((n) => !!n.getAttr("spot") && n.visible()) ?? [shape]) as Konva.Shape[];
+      if (all.at(-1) !== shape) return;
       const c = raw(ctx);
-      const w = shape.width();
-      const h = shape.height();
-      const F = { x: r.frame.x - shape.x(), y: r.frame.y - shape.y(), w: r.frame.w, h: r.frame.h };
-      const outside = () => {
-        c.beginPath();
-        c.rect(F.x, F.y, F.w, F.h);
-        regionPath(c, a.shape, w, h, r.px);
-      };
+      const F = r.frame;
       c.save();
+      // Back to the page's own coordinates.
+      const [m0, m1, m2, m3, m4, m5] = shape.getTransform().copy().invert().getMatrix();
+      c.transform(m0, m1, m2, m3, m4, m5);
+      // Outside every hole: one after another, so holes that overlap stay open.
+      for (const n of all) {
+        const [k0, k1, k2, k3, k4, k5] = n.getTransform().getMatrix();
+        const inv = n.getTransform().copy().invert().getMatrix();
+        for (const hole of outlines(n.getAttr("spot") as SpotlightAnn, n.width(), n.height(), r.px)) {
+          c.beginPath();
+          c.rect(F.x, F.y, F.w, F.h);
+          c.transform(k0, k1, k2, k3, k4, k5);
+          hole(c);
+          c.transform(inv[0], inv[1], inv[2], inv[3], inv[4], inv[5]);
+          c.clip("evenodd");
+        }
+      }
       if (a.blur > 0 && r.base) {
-        outside();
-        c.clip("evenodd");
         c.filter = `blur(${a.blur * r.px * scaleOf(c)}px)`;
-        c.drawImage(r.base, (r.at?.x ?? 0) - shape.x(), (r.at?.y ?? 0) - shape.y());
+        c.drawImage(r.base, r.at?.x ?? 0, r.at?.y ?? 0);
         c.filter = "none";
       }
-      c.restore();
-      c.save();
       c.globalAlpha *= a.dimOpacity;
       c.fillStyle = a.dim;
-      outside();
-      c.fill("evenodd");
+      c.fillRect(F.x, F.y, F.w, F.h);
       c.restore();
     },
-    hitFunc: (ctx, shape) => {
-      ctx.beginPath();
-      regionPath(ctx, a.shape, shape.width(), shape.height(), r.px);
-      ctx.fillStrokeShape(shape);
-    },
+    hitFunc: hitArea(a, r.px),
   });
 }
+
+/** Clicks land on what's covered, not between the strips. */
+const hitArea = (a: Form, px: number) => (ctx: Context, shape: Konva.Shape) => {
+  ctx.beginPath();
+  trace(ctx, a, shape.width(), shape.height(), px);
+  ctx.fillStrokeShape(shape);
+};
 
 function magnifyNode(a: MagnifyAnn, r: RenderCtx) {
   const R = a.sr * a.zoom;
@@ -846,6 +903,19 @@ export function boxOf(a: Ann, px: number): Rect {
   return { x: b.x - a.width / 2, y: b.y - a.width / 2, w: b.w + a.width, h: b.h + a.width };
 }
 
+/** The box an item is lined up by: what you see of it, turned or not. A callout goes by its
+ *  body, since its tail can point anywhere. */
+export const lineBox = (a: Ann, px: number): Rect => (a.type === "callout" ? turnedBox(a) : boxOf(a, px));
+
+/** Everything an annotation draws on, with room to spare for its shadow, line and heads. Null when
+ *  that can't be told: a spotlight dims the whole page, a magnifier reaches back to its source. */
+export function roomOf(a: Ann | undefined, px: number): Rect | null {
+  if (!a || a.type === "spotlight" || a.type === "magnify") return null;
+  const b = extent(a, px)?.full ?? boxOf(a, px);
+  const more = 16 * px + ("width" in a ? a.width * 4 : 0);
+  return { x: b.x - more, y: b.y - more, w: b.w + more * 2, h: b.h + more * 2 };
+}
+
 /** The room an annotation takes, for growing the page; null for marks on the image itself. */
 export function extent(a: Ann, px: number): { core: Rect; full: Rect } | null {
   let core: Rect;
@@ -870,17 +940,18 @@ export function extent(a: Ann, px: number): { core: Rect; full: Rect } | null {
       edge = a.width / 2;
       if (a.shape === "polygon") core = bounds(a.points);
       else {
-        const t = (a.rotation * Math.PI) / 180;
-        const [cos, sin] = [Math.cos(t), Math.sin(t)];
         if (a.shape === "ellipse") {
+          const t = (a.rotation * Math.PI) / 180;
+          const [cos, sin] = [Math.cos(t), Math.sin(t)];
           const [rx, ry] = [Math.hypot((a.w / 2) * cos, (a.h / 2) * sin), Math.hypot((a.w / 2) * sin, (a.h / 2) * cos)];
           core = { x: a.x + a.w / 2 - rx, y: a.y + a.h / 2 - ry, w: rx * 2, h: ry * 2 };
-        } else core = bounds([[0, 0], [a.w, 0], [a.w, a.h], [0, a.h]].flatMap(([x, y]) => [a.x + x * cos - y * sin, a.y + x * sin + y * cos]));
+        } else core = turnedBox(a);
       }
       break;
     }
     case "callout":
-      core = bounds([a.x, a.y, a.x + a.w, a.y + a.h, ...(a.tail === "none" ? [] : a.tails).flatMap((t) => [t.x, t.y])]);
+      core = turnedBox(a);
+      core = bounds([core.x, core.y, core.x + core.w, core.y + core.h, ...(a.tail === "none" ? [] : a.tails).flatMap((t) => [t.x, t.y])]);
       edge = 2 * px;
       break;
     case "magnify": {
@@ -891,7 +962,7 @@ export function extent(a: Ann, px: number): { core: Rect; full: Rect } | null {
     }
     case "piece":
     case "picture":
-      core = { x: a.x, y: a.y, w: a.w, h: a.h };
+      core = turnedBox(a);
       break;
     default: {
       // Text, stamps and steps: measured as drawn.
@@ -901,7 +972,7 @@ export function extent(a: Ann, px: number): { core: Rect; full: Rect } | null {
       core = { x: r.x, y: r.y, w: r.width, h: r.height };
     }
   }
-  if ("shadow" in a && a.shadow) edge += 14 * px;
+  if ("shadow" in a && a.shadow) edge += shadowRoom(a.shadow) * px;
   return { core, full: { x: core.x - edge, y: core.y - edge, w: core.w + edge * 2, h: core.h + edge * 2 } };
 }
 
@@ -949,14 +1020,10 @@ export function buildNode(a: Ann, stepText: string, r: RenderCtx): Konva.Group |
       );
       label.add(
         new Konva.Text({
-          text: a.text,
-          fontFamily: fontCss(a.font),
-          fontSize: a.size,
-          fontStyle: `${a.italic ? "italic " : ""}${a.bold ? "bold" : "normal"}`,
-          textDecoration: a.underline ? "underline" : "",
+          ...lettering(a),
           align: a.align,
-          lineHeight: 1.2,
-          padding: a.bg ? a.size * 0.35 : 0,
+          padding: textPad(a),
+          ...(a.wrap ? { width: a.wrap + textPad(a) * 2, wrap: "word" } : {}),
           fill: a.color,
           stroke: a.outline && a.outlineWidth > 0 ? a.outline : undefined,
           strokeWidth: a.outlineWidth * 2,
@@ -986,15 +1053,24 @@ export function buildNode(a: Ann, stepText: string, r: RenderCtx): Konva.Group |
         y: a.y,
         width: a.w,
         height: a.h,
+        rotation: a.rotation ?? 0,
         opacity: a.opacity,
         ...shadowAttrs(a.shadow, r.px),
       });
     }
     case "picture": {
+      const box = { ...common, x: a.x, y: a.y, width: a.w, height: a.h, rotation: a.rotation ?? 0 };
       const img = picture(a.picture);
       // Its file is gone: an empty box keeps its place.
-      if (!img) return new Konva.Rect({ ...common, x: a.x, y: a.y, width: a.w, height: a.h, fill: "rgba(142,142,147,0.25)", stroke: "#8E8E93", strokeWidth: 1.5 * r.px, dash: [6 * r.px, 4 * r.px] });
-      return new Konva.Image({ ...common, image: img, x: a.x, y: a.y, width: a.w, height: a.h, opacity: a.opacity, ...shadowAttrs(a.shadow, r.px) });
+      if (!img) return new Konva.Rect({ ...box, fill: "rgba(142,142,147,0.25)", stroke: "#8E8E93", strokeWidth: 1.5 * r.px, dash: [6 * r.px, 4 * r.px] });
+      const mirrored = (ctx: Context) => {
+        const c = raw(ctx);
+        c.save();
+        c.transform(-1, 0, 0, 1, a.w, 0);
+        c.drawImage(img, 0, 0, a.w, a.h);
+        c.restore();
+      };
+      return new Konva.Image({ ...box, image: img, opacity: a.opacity, ...shadowAttrs(a.shadow, r.px), ...(a.flip ? { sceneFunc: mirrored } : {}) });
     }
     case "pen":
       return new Konva.Line({
@@ -1021,17 +1097,14 @@ export function buildNode(a: Ann, stepText: string, r: RenderCtx): Konva.Group |
         fill: a.color,
         opacity: 0.75,
         globalCompositeOperation: "multiply",
-        sceneFunc: (ctx, shape) => {
-          ctx.beginPath();
-          regionPath(ctx, a.shape ?? "rect", shape.width(), shape.height(), r.px);
-          ctx.fillStrokeShape(shape);
-        },
+        sceneFunc: hitArea(a, r.px),
       });
     case "blur": {
-      if (a.mode === "solid") return new Konva.Rect({ ...common, x: a.x, y: a.y, width: a.w, height: a.h, fill: a.color });
+      const at = { x: a.x, y: a.y, width: a.w, height: a.h };
+      if (a.mode === "solid") return isShaped(a) ? new Konva.Shape({ ...common, ...at, fill: a.color, sceneFunc: hitArea(a, r.px) }) : new Konva.Rect({ ...common, ...at, fill: a.color });
       // Made at image resolution, so exports are covered at full size too.
       const cover = r.base && a.w > 0 && a.h > 0 ? redactPatch(r.base, { ...a, x: a.x - (r.at?.x ?? 0), y: a.y - (r.at?.y ?? 0) }, r.px) : undefined;
-      return new Konva.Image({ ...common, image: cover, x: a.x, y: a.y, width: a.w, height: a.h });
+      return new Konva.Image({ ...common, ...at, image: cover, ...(isShaped(a) ? { hitFunc: hitArea(a, r.px) } : {}) });
     }
     case "spotlight":
       return spotlightNode(a, r);

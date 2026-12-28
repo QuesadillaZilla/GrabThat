@@ -15,7 +15,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
   import { cubicOut } from "svelte/easing";
-  import { prefersReducedMotion } from "svelte/motion";
+  import { still } from "$lib/motion";
   import { MODES, type Mode } from "./captureModes";
   import { nextDelay } from "./menuPanel";
   import { fades, refuse } from "./fades.svelte";
@@ -170,7 +170,7 @@
   const same = (a: Size | null, b: Size | null) => a?.w === b?.w && a?.h === b?.h;
 
   const rise = (_: Element, { duration }: { duration: number }) => ({
-    duration: prefersReducedMotion.current ? 0 : duration,
+    duration: still() ? 0 : duration,
     easing: cubicOut,
     css: (t: number, u: number) => `opacity: ${t}; transform: translateX(-50%) translateY(${u * 14}px) scale(${0.9 + 0.1 * t})`,
   });
@@ -705,21 +705,5 @@
   .pill .use:not(:disabled) {
     color: light-dark(#0066cc, #6cb6ff);
     font-weight: 600;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .dock {
-      --fold: 0.01s;
-    }
-    .dock,
-    .pop,
-    .tag,
-    .tag.shake,
-    .label.shake {
-      animation: none;
-    }
-    .dock,
-    .round {
-      transition-duration: 0.01s;
-    }
   }
 </style>

@@ -625,6 +625,7 @@ pub(super) fn hide_overlay(app: &AppHandle) {
         let _ = o.hide();
         // It can let go of the frozen screen now.
         let _ = o.emit("overlay:hidden", ());
+        super::idle::swap_later(app);
     }
 }
 

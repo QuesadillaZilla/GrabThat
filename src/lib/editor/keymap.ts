@@ -26,20 +26,28 @@ const arrowStep = (ed: Ed, e: KeyboardEvent) => {
   const d = (e.shiftKey ? 10 : 1) * ed.st.px;
   return [e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0, e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0];
 };
+/** Sliders and checkboxes have nothing of their own to undo. */
+const isTyping = (t: EventTarget | null) => t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && !["range", "checkbox", "radio", "button"].includes(t.type));
 const DELETE = ["Backspace", "Delete"];
 const hasArea = (ed: Ed) => ed.st.tool === "area" && !!ed.st.area;
 
 const RULES: Rule[] = [
   { key: "z", mod: true, run: (ed, e) => (e.shiftKey ? ed.s.redo() : ed.s.undo()) },
   { key: "r", mod: true, shift: true, run: (ed) => scanRedact(ed) },
+  { key: "c", mod: true, when: (ed) => ed.st.tool === "words" && !!ed.words.selected, run: (ed) => ed.words.copy() },
   { key: "c", mod: true, run: (ed) => ed.areaTool.copy() },
   { key: "x", mod: true, when: (ed) => !!ed.st.selected || hasArea(ed), run: (ed) => ed.areaTool.cut() },
+  { key: "v", mod: true, shift: true, run: (ed) => ed.areaTool.pasteInPlace() },
   { key: "v", mod: true, run: (ed) => ed.areaTool.paste() },
+  { key: "a", mod: true, when: (ed) => ed.st.tool === "words", run: (ed) => ed.words.selectAll() },
   { key: "a", mod: true, when: (ed) => ed.st.tool === "area", run: (ed) => ed.areaTool.selectAll() },
   { key: "a", mod: true, when: (ed) => !ed.st.bare(), run: (ed) => ed.s.selectAll() },
   { key: "s", mod: true, run: (ed, e) => ed.io.saveProject(e.shiftKey) },
   { key: "e", mod: true, run: (ed) => ed.io.exportAs("save") },
   { key: "o", mod: true, run: (ed) => ed.io.openFile() },
+  { key: "g", mod: true, shift: true, run: (ed) => ed.s.ungroup() },
+  { key: "g", mod: true, run: (ed) => ed.s.group() },
+  { key: "l", mod: true, run: (ed) => ed.s.toggleLock() },
   { key: "d", mod: true, run: (ed) => ed.s.duplicateSelected() },
   { key: ["=", "+"], mod: true, run: (ed) => ed.view.zoomBy(1.25) },
   { key: "-", mod: true, run: (ed) => ed.view.zoomBy(0.8) },
@@ -88,6 +96,7 @@ const RULES: Rule[] = [
     },
   },
   { key: "Enter", when: (ed) => ed.st.tool === "crop", run: (ed) => ed.pickTool("select") },
+  { key: "Escape", when: (ed) => ed.st.tool === "words", run: (ed) => ed.words.back() },
   { key: "Escape", when: (ed) => ed.st.tool === "crop", run: (ed) => ed.cancelCrop() },
   {
     key: "Escape",
@@ -106,6 +115,7 @@ const RULES: Rule[] = [
       if (a?.type === "text" || a?.type === "callout") ed.text.start(a.type, a.x, a.y, a.id, a.text);
     },
   },
+  { key: "i", mod: false, when: (ed) => !ed.st.bare(), run: (ed) => ed.colors.startDrop() },
   {
     // Tool letters.
     key: (e) => !e.altKey && TOOLS.some((t) => t.key.toLowerCase() === e.key.toLowerCase()),
@@ -127,12 +137,17 @@ function matches(r: Rule, ed: Ed, e: KeyboardEvent, mod: boolean): boolean {
 export function onKey(ed: Ed, e: KeyboardEvent) {
   const { st } = ed;
   if (ws.view !== "editor") return;
+  // ⌘Z is the Undo in a message while there is one, but typing keeps its own.
+  if (cmd(e) && !e.shiftKey && e.key.toLowerCase() === "z" && st.offersUndo && !st.textEdit && !isTyping(e.target)) {
+    e.preventDefault();
+    return st.takeBack();
+  }
   if (!st.info) {
     // With nothing open, only opening and pasting make sense.
     const k = cmd(e) && e.key.toLowerCase();
     if (k === "v" || k === "o") {
       e.preventDefault();
-      if (k === "v") ed.areaTool.paste();
+      if (k === "v") ed.areaTool.paste(); // in place too: there's no place yet
       else ed.io.openFile();
     }
     return;
@@ -146,11 +161,13 @@ export function onKey(ed: Ed, e: KeyboardEvent) {
     else ed.ptr.cancelPoly();
     return;
   }
+  // A button reached with Tab is pressed by these.
+  if ((e.key === " " || e.key === "Enter") && target instanceof HTMLButtonElement && target.matches(":focus-visible")) return;
   if (e.key === " " && !st.spaceHeld) {
     // Space-drag pans.
     st.spaceHeld = true;
     ed.scene.stage.draggable(true);
-    ed.scene.stage.container().style.cursor = "grab";
+    ed.cursor.update();
     e.preventDefault();
     return;
   }
@@ -165,6 +182,6 @@ export function onKeyUp(ed: Ed, e: KeyboardEvent) {
   if (e.key === " " && ed.st.spaceHeld) {
     ed.st.spaceHeld = false;
     ed.scene.stage.draggable(false);
-    ed.scene.stage.container().style.cursor = "";
+    ed.cursor.update();
   }
 }

@@ -18,8 +18,10 @@ export function choose(id: string) {
     if (!play(focused ?? document.body, EDITS[id])) invoke("edit_native", { what: id }).catch((e) => console.error("edit_native failed", id, e));
     return;
   }
+  if (ws.newPicture) return; // the sheet comes first
   focused?.blur(); // finishes any typing first
   if (PLAYS[id]) play(window, PLAYS[id]);
+  else if (id === "new") ws.newPicture = true;
   else if (id === "open") ws.openFile?.();
   else if (id === "import") {
     ws.view = "library";

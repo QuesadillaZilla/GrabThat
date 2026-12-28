@@ -16,8 +16,8 @@ export class RecentList {
   items = $state<Recent[]>([]);
   thumbs = $state<Record<number, string>>({});
   sort = $state<Sort>(savedSort("grabthat.recentSort"));
-  /** Closed at first, to give the picture the room; then as it was left. */
-  shown = $state(localStorage.getItem("grabthat.recentShown") === "on");
+  /** Open at first; then as it was left. */
+  shown = $state(localStorage.getItem("grabthat.recentShown") !== "off");
 
   constructor(ed: Ed) {
     this.ed = ed;

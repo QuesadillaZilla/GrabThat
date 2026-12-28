@@ -1,6 +1,7 @@
 // Buttons that gray out while they can't be used, on the capture bar (CaptureBar.svelte) and in the
 // menu (MenuPanel.svelte), fade to gray and back in half a second. The styles fade the icon.
 import { untrack } from "svelte";
+import { still } from "./motion";
 
 /** Fades what the styles can't: the blue of one that's `set`, as its background changes quicker when
  *  it's clicked, and with `swaps` the seconds that take the clock's place. */
@@ -9,7 +10,7 @@ export function fades(on: () => boolean, set: () => unknown, swaps = false) {
     let was: boolean | null = null;
     $effect(() => {
       const now = on();
-      if (was !== null && now !== was && untrack(set)) {
+      if (was !== null && now !== was && !still() && untrack(set)) {
         const timing = { duration: 500, easing: "ease-in-out" };
         const [from, to] = now ? ["var(--petal)", "var(--moon)"] : ["var(--moon)", "var(--petal)"];
         el.animate([{ backgroundColor: from }, { backgroundColor: to }], timing);
@@ -23,6 +24,6 @@ export function fades(on: () => boolean, set: () => unknown, swaps = false) {
 /** A small shake from side to side, for one that's clicked while it's gray: the same as the capture
  *  bar's "Drag to select", but less far. */
 export function refuse(el: HTMLElement | undefined) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (still()) return;
   el?.animate({ translate: ["0", "-4px", "3px", "0"], offset: [0, 0.3, 0.65, 1], easing: "ease" }, 360);
 }

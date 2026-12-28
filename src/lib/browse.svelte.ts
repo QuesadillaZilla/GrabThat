@@ -1,6 +1,7 @@
 // Going through a pile of captures by scrolling, by touch or with the arrow keys
 // (docs/MENU-AND-CARD-SPEC.md, "Scrolling and keys"). The pile has one continuous position, so
 // the cards follow the fingers, and it always comes to rest on a whole card.
+import { still } from "./motion";
 
 /** Points of scrolling, and of dragging a finger, to one card. */
 const PER_CARD = 92;
@@ -79,8 +80,7 @@ export class Browse {
     const step = (now: number) => {
       const dt = Math.max(0, Math.min(40, now - this.#clock));
       this.#clock = now;
-      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      this.pos += (this.#goal - this.pos) * (still ? 1 : 1 - Math.exp(-dt / (this.#held ? 32 : 75)));
+      this.pos += (this.#goal - this.pos) * (still() ? 1 : 1 - Math.exp(-dt / (this.#held ? 32 : 75)));
       if (!this.#held && Math.abs(this.#goal - this.pos) < 0.004) return this.go(this.#goal);
       this.#frame = requestAnimationFrame(step);
     };
@@ -94,7 +94,7 @@ export class Browse {
     this.#count++;
     if (Math.abs(by) > 0.001) this.#way = Math.sign(by);
     this.#goal = Math.max(-GIVE, Math.min(this.#last() + GIVE, this.#goal + by));
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (still()) return;
     this.#run();
   }
 

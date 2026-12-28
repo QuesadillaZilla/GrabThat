@@ -1,16 +1,17 @@
 <script lang="ts">
-  import Color from "./Color.svelte";
+  import Bar from "./Bar.svelte";
+  import Drop from "./Drop.svelte";
   import FontRow from "./FontRow.svelte";
-  import Num from "./Num.svelte";
   import Opacity from "./Opacity.svelte";
-  import Pick from "./Pick.svelte";
-  import Shadow from "./Shadow.svelte";
-  import { CALLOUTS, DASHES, ENDS, TAILS } from "./choices";
+  import Tiles from "./Tiles.svelte";
+  import { CALLOUTS, DASHES, ENDS, tails } from "./choices";
+  import { colorOf } from "./colors";
   import type { Ed } from "../ed.svelte";
 
-  let { ed }: { ed: Ed } = $props();
+  let { ed, part }: { ed: Ed; part?: string } = $props();
   const tail = $derived(ed.st.vals.tail);
   const callout = $derived(ed.st.single?.type === "callout" ? ed.st.single : null);
+  const colors = $derived([colorOf(ed, "fill", "Fill"), colorOf(ed, "color", "Outline"), colorOf(ed, "textColor", "Text")]);
 
   function addTail() {
     const a = callout!;
@@ -19,31 +20,73 @@
   }
 </script>
 
-<div class="tiles">
-  <Color {ed} label="Fill" key="fill" />
-  <Color {ed} label="Outline" key="color" />
-  <Pick {ed} tile label="Shape" key="shape" options={CALLOUTS} />
-  <Shadow {ed} />
-</div>
-<div class="bars">
-  <Pick {ed} label="Tail" key="tail" options={TAILS} width={190} />
-  <Pick {ed} label="Line" key="dash" options={DASHES} width={150} grow />
-  {#if tail === "line"}<Pick {ed} label="Tail end" key="head" options={ENDS} width={150} />{/if}
-</div>
-<FontRow {ed} colorKey="textColor" />
-<Num {ed} label="Size" key="size" min={8} max={120} step={1} unit="pt" />
-<Num {ed} label="Outline" key="width" min={0} max={10} step={0.5} unit="pt" />
-{#if tail === "wedge"}<Num {ed} label="Tail width" key="tailWidth" min={10} max={90} step={5} pct />{/if}
-<Opacity {ed} />
-{#if callout && tail === "none"}
-  <p class="note">Double-click to edit the text.</p>
-{:else if callout}
-  <div class="prop">
-    <span class="lbl">Tails</span>
-    <div class="btns">
-      <button class="btn" onclick={addTail}>Add</button>
-      <button class="btn" disabled={callout.tails.length === 0} onclick={() => ed.s.update(callout.id, { tails: callout.tails.slice(0, -1) })}>Remove</button>
-    </div>
+{#if !part || part === "colors"}<Tiles {ed} items={colors} shadow />{/if}
+{#if !part || part === "shape"}
+  <div class="drops tall">
+    <Drop {ed} label="Shape" key="shape" options={CALLOUTS} />
+    <Drop {ed} label="Tail" key="tail" options={tails(ed.st.vals.shape as string)} />
+    <Drop {ed} label="Outline style" key="dash" options={DASHES} />
   </div>
-  <p class="note">Drag a yellow handle to point the tail somewhere else. Double-click to edit the text.</p>
+  <div class="pair">
+    {#if tail === "wedge"}<Bar {ed} label="Tail width" key="tailWidth" min={10} max={90} step={5} pct />{/if}
+    {#if tail === "line"}
+      <div class="line">Tail end<div class="drops one"><Drop {ed} label="Tail end" key="head" options={ENDS} /></div></div>
+    {/if}
+    <div class={{ all: tail !== "wedge" && tail !== "line" }}><Bar {ed} label="Outline" key="width" min={0} max={10} step={0.5} unit="pt" /></div>
+    {#if callout && tail !== "none"}
+      <div class="line" title="Drag the yellow handle to aim the tail">
+        Tails
+        <div class="count" role="group" aria-label="Tails">
+          <button aria-label="Remove a tail" disabled={!callout.tails.length} onclick={() => ed.s.update(callout.id, { tails: callout.tails.slice(0, -1) })}>−</button>
+          <span aria-live="polite">{callout.tails.length}</span>
+          <button aria-label="Add a tail" onclick={addTail}>+</button>
+        </div>
+      </div>
+    {/if}
+    <div class={{ all: !callout || tail === "none" }}><Opacity {ed} /></div>
+  </div>
 {/if}
+{#if !part}<div class="gap"></div>{/if}
+{#if !part || part === "font"}<FontRow {ed} />{/if}
+
+<style>
+  /* Its menu is as wide as this row. */
+  .line:has(.one) {
+    padding-right: 2px;
+  }
+  .one {
+    width: 58px;
+  }
+  .count {
+    display: flex;
+    align-items: center;
+  }
+  .count button {
+    width: 24px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: var(--picked);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .count button:hover:not(:disabled) {
+    background: var(--tile-hover);
+  }
+  .count button:focus-visible {
+    outline: 2px solid var(--azure);
+  }
+  .count button:disabled {
+    opacity: 0.35;
+  }
+  .count span {
+    min-width: 20px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+</style>

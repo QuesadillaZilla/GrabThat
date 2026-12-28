@@ -11,25 +11,26 @@ export const nextDelay = (now: number): number => DELAYS[(DELAYS.indexOf(now) + 
 /** Whether this kind can show the pointer and wait for a delay. */
 export const waits = (k: Kind): boolean => k !== "scroll" && k !== "text";
 
-/** The orbit the kinds sit on, around the capture button's middle: its size, and how far apart
- *  the dots are in degrees. */
+/** The orbit the kinds sit on, around the capture button's middle: its size, and where each is on
+ *  it in degrees, small and opened. The last one repeats the last region. */
 export const ORBIT = 66;
-export const DOT_STEP = 26;
+export const RESTING = [-65, -41, -17, 7, 31, 65];
+export const OPENED = [-78, -48, -18, 12, 42, 78];
+/** The circles that spread from the orbit under the captures, all from the same middle and all as
+ *  far apart. The first just misses the panel's edges, and the last ends right of the pile. */
+export const RIPPLES = [120, 174, 228, 282];
 
 /** A place on the dial, as a distance and an angle from the capture button's middle. 0° points
  *  right, and up is negative. */
 export type Polar = { r: number; a: number };
 export const polar = (x: number, y: number): Polar => ({ r: Math.hypot(x, y), a: (Math.atan2(y, x) * 180) / Math.PI });
 
-/** The narrow band around the dots: resting here opens them. */
-export const inBand = ({ r, a }: Polar): boolean => Math.abs(r - ORBIT) <= 10 && Math.abs(a) <= 60;
+/** The narrow band around the kinds: resting here opens them. */
+export const inBand = ({ r, a }: Polar): boolean => Math.abs(r - ORBIT) <= 10 && Math.abs(a) <= 78;
 /** The wider one that keeps them open. */
-export const inBloom = ({ r, a }: Polar): boolean => r >= 45 && r <= 92 && Math.abs(a) <= 84;
-/** Which dot is there, or -1. */
-export function dotAt(p: Polar): number {
-  const i = Math.round(p.a / DOT_STEP) + 2;
-  return inBand(p) && i >= 0 && i < 5 && Math.abs(p.a - (i - 2) * DOT_STEP) < 9 ? i : -1;
-}
+export const inBloom = ({ r, a }: Polar): boolean => r >= 45 && r <= 92 && Math.abs(a) <= 92;
+/** Which of the small ones is there, or -1. */
+export const dotAt = (p: Polar): number => (inBand(p) ? RESTING.findIndex((a) => Math.abs(p.a - a) < 11) : -1);
 
 /** Whether the menu points out its newest capture: it's newer than the newest there was when the
  *  menu was last open (`seen`, null before the first look), and at most 10 minutes old. */

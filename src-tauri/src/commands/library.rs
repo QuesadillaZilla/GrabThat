@@ -77,6 +77,18 @@ pub async fn library_paste(app: AppHandle) -> Result<library::Imported, String> 
     pasted::paste_new(&app)
 }
 
+/// Makes a blank picture (`color` "#RRGGBB", or none for see-through) and opens it.
+#[tauri::command]
+pub async fn picture_new(app: AppHandle, width: u32, height: u32, color: Option<String>) -> Result<(), String> {
+    editor::open_library(&app, pasted::new_blank(&app, width, height, color.as_deref())?)
+}
+
+/// Makes a new picture of what's on the clipboard and opens it.
+#[tauri::command]
+pub async fn picture_new_pasted(app: AppHandle) -> Result<(), String> {
+    editor::open_library(&app, pasted::new_from_clipboard(&app)?)
+}
+
 /// Asks for images to import. `None` when the user cancels.
 #[tauri::command]
 pub async fn library_import_pick(app: AppHandle) -> Result<Option<library::Imported>, String> {

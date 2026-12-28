@@ -22,6 +22,7 @@ export class TextEditing {
     const { st, scene } = this.ed;
     st.draftCallout = newCallout ?? null;
     this.ready = false;
+    if (!id) st.panelTab = "tool";
     st.textEdit = { id, kind, x, y, value };
     scene.render();
     if (st.draftCallout) {

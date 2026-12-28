@@ -1,8 +1,20 @@
 // @ts-nocheck: node runs this directly; the app's type checker has no node types.
 // Undo history limits. Run with `npm test`.
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import test from "node:test";
-import { Histories, History, reorderAnns } from "../src/lib/editor/doc.ts";
+
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (e) {
+      if (specifier.startsWith(".") && !specifier.endsWith(".ts")) return next(specifier + ".ts", context);
+      throw e;
+    }
+  },
+});
+const { Histories, History, reorderAnns } = await import("../src/lib/editor/doc.ts");
 
 const snap = (n: number, len = 10) => String(n).padEnd(len, ".");
 

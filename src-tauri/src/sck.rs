@@ -266,6 +266,61 @@ pub fn capture_window(window_id: u32, shadow: bool) -> Result<RgbaImage, String>
     Ok(img)
 }
 
+/// How round a window's corners are, in points: top left, top right, bottom right, bottom left.
+/// macOS doesn't say, and they differ from window to window, so they're measured on a small
+/// picture of the window by how much of each corner is see-through.
+pub fn window_corners(window_id: u32) -> Result<[f64; 4], String> {
+    let t = Instant::now();
+    let find = |c: &SCShareableContent| unsafe { c.windows() }.iter().find(|w| unsafe { w.windowID() } == window_id);
+    let window = match find(&*cached_content(false)?) {
+        Some(w) => w,
+        None => find(&*cached_content(true)?).ok_or("that window is no longer available")?,
+    };
+    let img = unsafe {
+        let filter = SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window);
+        let size = SCShareableContent::infoForFilter(&filter).contentRect().size;
+        let config = config();
+        // A pixel a point is enough: half-covered pixels count as half.
+        config.setWidth(size.width.round() as _);
+        config.setHeight(size.height.round() as _);
+        config.setShowsCursor(false);
+        config.setIgnoreShadowsSingleWindow(true);
+        config.setShouldBeOpaque(false);
+        screenshot(&filter, &config, true, t)?.0
+    };
+    let corners = corners_of(&img);
+    log::info!("window {window_id} has corners of {corners:?} pt, measured in {} ms", t.elapsed().as_millis());
+    Ok(corners)
+}
+
+/// The radius of each corner of a picture of a window: a round corner leaves out
+/// `(1 - pi / 4) * r * r` of its square.
+fn corners_of(img: &RgbaImage) -> [f64; 4] {
+    let (w, h) = img.dimensions();
+    let side = 40.min(w / 2).min(h / 2);
+    if side == 0 {
+        return [0.0; 4];
+    }
+    [(false, false), (true, false), (true, true), (false, true)].map(|(right, bottom)| {
+        let alpha = |x: u32, y: u32| img.get_pixel(if right { w - 1 - x } else { x }, if bottom { h - 1 - y } else { y })[3] as f64;
+        // Some windows are see-through all over.
+        let full = alpha(side - 1, side - 1);
+        if full < 8.0 {
+            return 0.0;
+        }
+        // How much of a row is see-through, from the side in to where the window starts: there can
+        // be see-through parts inside. Some windows also have a clear strip along a side or the
+        // top, which isn't part of the corner.
+        let clear = |at: &dyn Fn(u32) -> f64| (0..side).map(|i| 1.0 - (at(i) / full).min(1.0)).take_while(|g| *g > 0.1).sum::<f64>();
+        let strip = clear(&|x| alpha(x, side - 1));
+        let above = clear(&|y| alpha(side - 1, y)).round() as u32;
+        let gone: f64 = (above..side).map(|y| clear(&|x| alpha(x, y))).filter(|g| *g > strip + 0.1).sum();
+        let r = (gone / (1.0 - std::f64::consts::FRAC_PI_4)).sqrt();
+        // Less is a stray pixel, not a corner.
+        if r < 2.0 { 0.0 } else { (r * 2.0).round() / 2.0 }.min(side as f64)
+    })
+}
+
 /// The box (x, y, width, height) around the fully opaque pixels (the window without its
 /// shadow), or None if there are none.
 pub fn opaque_box(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
@@ -328,6 +383,38 @@ fn to_rgba(image: &CGImage, keep_alpha: bool) -> Result<RgbaImage, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn measures_round_corners() {
+        // A window with corners of 26, 10, 0 and 16 points, half see-through.
+        let (w, h, r) = (300u32, 200u32, [26.0f64, 10.0, 0.0, 16.0]);
+        let img = image::RgbaImage::from_fn(w, h, |x, y| {
+            let mut inside = 0;
+            for s in 0..64 {
+                let (px, py) = (x as f64 + ((s % 8) as f64 + 0.5) / 8.0, y as f64 + ((s / 8) as f64 + 0.5) / 8.0);
+                let (right, bottom) = (px > w as f64 / 2.0, py > h as f64 / 2.0);
+                let r = r[match (right, bottom) { (false, false) => 0, (true, false) => 1, (true, true) => 2, (false, true) => 3 }];
+                let dx = r - if right { w as f64 - px } else { px };
+                let dy = r - if bottom { h as f64 - py } else { py };
+                inside += (dx <= 0.0 || dy <= 0.0 || dx.hypot(dy) <= r) as u32;
+            }
+            image::Rgba([0, 0, 0, (inside * 2) as u8])
+        });
+        for (got, want) in super::corners_of(&img).iter().zip(r) {
+            assert!((got - want).abs() <= 0.5, "{got} is not {want}");
+        }
+        assert_eq!(super::corners_of(&image::RgbaImage::new(0, 0)), [0.0; 4]);
+    }
+
+    /// Measures the windows on screen. Needs Screen Recording permission, as below.
+    #[test]
+    #[ignore]
+    fn measures_windows() {
+        for w in crate::macos::list_windows().iter().take(8) {
+            let t = std::time::Instant::now();
+            println!("{:>5.0}x{:<5.0} {:<20} {:?} {} ms", w.w, w.h, w.app, super::window_corners(w.id), t.elapsed().as_millis());
+        }
+    }
+
     /// Captures the frontmost window on screen, with and without its shadow. Needs Screen
     /// Recording permission for whatever runs it:
     /// `cargo test --lib captures_front_window -- --ignored --nocapture`

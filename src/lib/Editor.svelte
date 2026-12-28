@@ -10,7 +10,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount, tick, untrack } from "svelte";
+  import { onMount, setContext, tick, untrack } from "svelte";
   import { watchShortcuts } from "$lib/shortcuts.svelte";
   import { keys, os } from "./platform";
   import { ws } from "./viewState.svelte";
@@ -22,25 +22,32 @@
   import WindowButtons from "./WindowButtons.svelte";
   import { createEditor } from "./editor/ed.svelte";
   import { onKey, onKeyUp } from "./editor/keymap";
-  import { HINTS, PAN_HINT, TOOLS } from "./editor/tools";
+  import { CORNERS_HINT, DROP_HINT, HINTS, PAN_HINT, TOOLS } from "./editor/tools";
   import OutputMenu from "./editor/OutputMenu.svelte";
   import RecentTray from "./editor/RecentTray.svelte";
   import TagButton from "./editor/TagButton.svelte";
   import SidePanel from "./editor/SidePanel.svelte";
   import { editorTips } from "./tips";
   import TallMap from "./editor/TallMap.svelte";
+  import ColorMixer from "./editor/ColorMixer.svelte";
+  import Dropper from "./editor/Dropper.svelte";
   import TextOverlay from "./editor/TextOverlay.svelte";
   import ZoomMenu from "./editor/ZoomMenu.svelte";
   import Toolbar from "./editor/Toolbar.svelte";
 
   const ed = createEditor();
   const { st, s, view, scene, io, recent } = ed;
+  setContext("colors", ed.colors);
   io.watch();
   recent.watch();
 
   /** The tool tips under the picture, until they're closed. Settings brings them back. */
   let showHints = $state(editorTips.saved());
   onMount(() => editorTips.watch((on) => (showHints = on)));
+  $effect(() => {
+    const on = showHints;
+    untrack(() => view.showTips(on));
+  });
   function hideHints() {
     editorTips.set(false);
     showHints = false;
@@ -53,10 +60,14 @@
   $effect(() => {
     if (!past) panned = false;
   });
-  const hint = $derived(past && !panned ? PAN_HINT : HINTS[st.tool]);
+  const hint = $derived(ed.colors.dropping ? DROP_HINT : past && !panned ? PAN_HINT : st.tool !== "shape" && st.corners ? CORNERS_HINT : HINTS[st.tool]);
 
   $effect(() => {
     ws.hasElement = !!st.selected;
+  });
+  // The words are read again for each capture, however it came to be open.
+  $effect(() => {
+    if ((st.tool === "words" || st.follows) && st.info) untrack(() => ed.words.read());
   });
   $effect(() => scene.rest(ws.view === "library" || !st.info));
 
@@ -138,10 +149,20 @@
     const stage = scene.stage;
     stage.on("mousedown", ed.ptr.onDown);
     stage.on("mousemove", ed.ptr.onMove);
+    stage.on("mousemove", ed.cursor.moved);
     stage.on("mouseup", ed.ptr.onUp);
-    stage.on("mouseleave", () => ed.ptr.ghost(null));
+    stage.on("mouseup", ed.cursor.update);
+    stage.on("contextmenu", ed.ptr.onContext);
+    stage.on("mouseleave", () => {
+      ed.ptr.ghost(null);
+      if (!ed.ptr.drawing) ed.scene.guides([]);
+    });
+    stage.on("mouseleave", ed.cursor.left);
+    const unCursor = ed.cursor.watch();
     stage.on("dblclick", () => {
-      if (st.polyPts) ed.ptr.finishPoly();
+      // Two quick clicks in different places are two corners, not a double-click.
+      const [x1, y1, x2, y2] = st.polyPts?.slice(-4) ?? [];
+      if (y2 !== undefined && Math.hypot(x2 - x1, y2 - y1) < 10 / st.zoom) ed.ptr.finishPoly();
     });
     stage.on("dragmove", (e) => {
       if (e.target !== stage) return;
@@ -223,6 +244,7 @@
     return () => {
       ro.disconnect();
       barRo.disconnect();
+      unCursor();
       unDrop.then((f) => f());
       unLoad.then((f) => f());
       unClose.then((f) => f());
@@ -241,12 +263,9 @@
   const count = $derived(s.doc.anns.length);
   const info = $derived(st.info);
 
-  const shows = (which: "tool" | "image") => st.panelOpen && st.panelTab === which;
-  /** Shows the image's settings or the tool's in the side panel, opening it if it's closed up. */
-  function showSettings(which: "tool" | "image") {
-    st.panelTab = which;
-    view.showPanel(true);
-  }
+  const shows = (which: "tool" | "image") => st.panelTab === which;
+  /** Shows the image's settings or the tool's in the side panel, or in the small menu it shrinks to. */
+  const showSettings = (which: "tool" | "image") => (st.panelTab = which);
 </script>
 
 {#snippet settings(which: "tool" | "image", label: string, tip: string, d: string)}
@@ -284,7 +303,7 @@
     </div>
   </header>
 
-  <div class="body" style:--side={st.panelOpen && !view.narrow ? "320px" : "84px"}>
+  <div class="body" style:--side="{view.sideW(st.panelOpen && !view.narrow)}px">
     <div class="canvas" style:bottom="-{st.footH}px">
       <div class="stage" id="stage" bind:this={view.host}></div>
       {#if !info}
@@ -303,6 +322,7 @@
       {/if}
 
       <TextOverlay {ed} />
+      {#if ed.colors.dropping}<Dropper {ed} />{/if}
 
       {#if info && hint && showHints}
         <div class="hint" style:bottom="{st.footH + 12}px">
@@ -312,12 +332,13 @@
           </button>
         </div>
       {/if}
-      {#if st.toast}<div class="toast" role="status">{st.toast}{#if st.toastUndo}<button onclick={st.toastUndo}>Undo</button>{/if}</div>{/if}
+      {#if st.toast}<div class="toast" role="status">{st.toast}{#if st.toastUndo}<button onclick={st.takeBack} title={keys("Undo  ⌘Z")}>Undo</button>{/if}</div>{/if}
     </div>
 
     {#if st.tall}<TallMap {ed} />{/if}
 
     <SidePanel {ed} />
+    {#if ed.colors.mixing && ed.colors.target}<ColorMixer {ed} />{/if}
   </div>
 
   <footer bind:offsetHeight={st.footH}>
@@ -340,10 +361,19 @@
         </div>
         <button class="flat" onclick={() => showSettings("image")} title="Image size and canvas">{st.outW} × {st.outH} px</button>
       </div>
-      <!-- What the side panel shows. -->
-      <div class="part end" role="group" aria-label="Side panel">
-        {@render settings("image", "Image", "Image effects and size", "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6")}
-        {@render settings("tool", "Tool", "Settings for the tool or what's selected", "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M8 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5")}
+      <div class="part end">
+        {#if info}
+          <button class={["flat", { on: st.tool === "words" }]} aria-pressed={st.tool === "words"} aria-label="Grab Text" title="Select and copy the words in the picture" onclick={ed.words.toggle}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9h8M12 9v7" /></svg>
+            <span class="word">Grab Text</span>
+          </button>
+          <span class="rule"></span>
+        {/if}
+        <!-- What the side panel shows. -->
+        <div class="shows" role="group" aria-label="Side panel">
+          {@render settings("image", "Image", "Image effects and size", "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6")}
+          {@render settings("tool", "Tool", "Settings for the tool or what's selected", "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M8 14.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5")}
+        </div>
       </div>
     </div>
     {#if recent.shown}<RecentTray {ed} />{/if}
@@ -521,6 +551,7 @@
     min-height: 0;
     display: flex;
     justify-content: flex-end;
+    padding-right: 20px; /* beside the side panel; the canvas goes on under it */
   }
   .canvas {
     flex: 1;
@@ -534,6 +565,9 @@
   .stage {
     position: absolute;
     inset: 0;
+  }
+  .stage :global(.konvajs-content) {
+    cursor: var(--cursor, default) !important; /* editor/cursor.ts; Konva sets its own on handles */
   }
   .hint {
     position: absolute;
@@ -623,6 +657,16 @@
   .part.end {
     justify-content: flex-end;
     gap: 4px;
+  }
+  .shows {
+    display: flex;
+    gap: 4px;
+  }
+  .rule {
+    width: 1px;
+    height: 16px;
+    margin: 0 6px;
+    background: light-dark(rgba(0, 0, 0, 0.16), rgba(255, 255, 255, 0.18));
   }
   .part .flat.on {
     background: var(--soft);

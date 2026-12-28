@@ -1,15 +1,8 @@
-<script lang="ts">
-  // The side panel's first tab: Quick Styles and properties for the tool or the selection, and
-  // what Crop, Cut Out and Move do.
+<script module lang="ts">
   import type { Component } from "svelte";
-  import { keys } from "../platform";
-  import { SEAMS } from "./cutout";
-  import QuickStyles from "./QuickStyles.svelte";
-  import { QUICK, type StyledTool } from "./styles";
+  import type { Ed } from "./ed.svelte";
+  import type { StyledTool } from "./styles";
   import AreaProps from "./props/AreaProps.svelte";
-  import Color from "./props/Color.svelte";
-  import Opacity from "./props/Opacity.svelte";
-  import Shadow from "./props/Shadow.svelte";
   import BlurProps from "./props/BlurProps.svelte";
   import CalloutProps from "./props/CalloutProps.svelte";
   import HighlighterProps from "./props/HighlighterProps.svelte";
@@ -21,13 +14,9 @@
   import StampProps from "./props/StampProps.svelte";
   import StepProps from "./props/StepProps.svelte";
   import TextProps from "./props/TextProps.svelte";
-  import type { Ed } from "./ed.svelte";
 
-  let { ed }: { ed: Ed } = $props();
-  const st = $derived(ed.st);
-  const doc = $derived(ed.st.doc);
-
-  const PROPS: Record<StyledTool, Component<{ ed: Ed }>> = {
+  /** Each tool's settings. With a `part` they're only those, for the small menu (SlimPanel). */
+  export const PROPS: Record<StyledTool, Component<{ ed: Ed; part?: string }>> = {
     arrow: LineProps,
     line: LineProps,
     shape: ShapeProps,
@@ -42,105 +31,55 @@
     area: AreaProps,
     magnify: MagnifyProps,
   };
-  /** The tool whose Quick Styles show, if it has any. */
-  const quickTool = $derived(st.panelTool && QUICK[st.panelTool].length ? st.panelTool : null);
-  const Props = $derived(st.panelTool ? PROPS[st.panelTool] : null);
-  /** Whether any of several selected things has a setting. */
-  const anyHas = (key: string) => st.picked.some((a) => key in a);
 </script>
 
-{#if quickTool}
-  <QuickStyles {ed} t={quickTool} />
-{/if}
+<script lang="ts">
+  // The side panel's first tab: Quick Styles and settings for the tool or the selection, and
+  // what Crop, Cut Out and Move do. What you do to an item is in its right-click menu (itemMenu.ts).
+  import { keys } from "../platform";
+  import CropPanel from "./CropPanel.svelte";
+  import CutPanel from "./CutPanel.svelte";
+  import LineUp from "./LineUp.svelte";
+  import Section from "./panel/Section.svelte";
+  import SwitchLine from "./props/SwitchLine.svelte";
+  import QuickStyles from "./QuickStyles.svelte";
+  import SaveStyle from "./SaveStyle.svelte";
+  import Shared from "./Shared.svelte";
+  import { QUICK } from "./styles";
+  import { toolLabel } from "./tools";
+  import WordsPanel from "./WordsPanel.svelte";
 
+  let { ed }: { ed: Ed } = $props();
+  const st = $derived(ed.st);
+  const t = $derived(st.panelTool);
+  /** The tool whose Quick Styles show, if it has any. */
+  const quickTool = $derived(t && QUICK[t].length ? t : null);
+  const Props = $derived(t ? PROPS[t] : null);
+  /** What the settings are for. */
+  const name = $derived(t === "area" && st.selected ? (st.selected.type === "picture" ? "Picture" : "Piece") : t ? toolLabel(t) : "");
+  /** Whether they're for what's selected, or for the next one drawn. */
+  const NEXT: Partial<Record<StyledTool, string>> = { pen: "pen line", magnify: "magnifier" };
+  const says = $derived(!t ? undefined : st.many ? `${st.picked.length} selected` : st.selected ? "Selected" : t === "area" ? undefined : `Next ${NEXT[t] ?? toolLabel(t).toLowerCase()}`);
+</script>
 
-{#if st.many && !Props}
-  <section>
-    <h2>{st.picked.length} elements</h2>
-    {#if anyHas("color") || anyHas("shadow")}
-      <div class="tiles">
-        {#if anyHas("color")}<Color {ed} label="Color" key="color" />{/if}
-        {#if anyHas("shadow")}<Shadow {ed} />{/if}
-      </div>
-    {/if}
-    {#if anyHas("opacity")}<Opacity {ed} />{/if}
-    <p class="note">{keys("Drag one to move them all. ⇧-click adds or removes one.")}</p>
-  </section>
-{:else if Props}
-  <section>
-    <h2>Properties</h2>
-    <Props {ed} />
-  </section>
+{#snippet save()}{#if quickTool}<SaveStyle {ed} t={quickTool} />{/if}{/snippet}
+
+{#if st.many}<Section icon="lineup" title="Line up {st.picked.length} items"><LineUp {ed} /></Section>{/if}
+{#if quickTool}<Section id="quick" icon="styles" title="Quick Styles" action={save}><QuickStyles {ed} t={quickTool} /></Section>{/if}
+
+{#if t && Props}
+  <Section tool={t} title={name} {says}><Props {ed} /></Section>
+{:else if st.many}
+  <Section icon="shared" title="What they share"><Shared {ed} /></Section>
 {:else if st.tool === "crop"}
-  <section>
-    <h2>Crop</h2>
-    <p class="note">Drag over the part to keep. Drag again to change it. Press Return or pick another tool to crop. The original is kept, so you can come back to Crop later.</p>
-    {#if doc.crop}
-      <div class="prop"><span class="lbl">Size</span><span class="num wide">{Math.round(doc.crop.w)} × {Math.round(doc.crop.h)} px</span></div>
-      <button class="btn wide" onclick={() => ed.pickTool("select")}>Crop  ⏎</button>
-      <button class="btn wide" onclick={ed.cancelCrop}>Cancel</button>
-      <button class="btn wide" onclick={() => ed.s.commit((d) => st.setCrop(d, null))}>Remove crop</button>
-    {/if}
-  </section>
+  <Section tool="crop" title="Crop"><CropPanel {ed} /></Section>
 {:else if st.tool === "cut"}
-  <section>
-    <h2>Cut Out</h2>
-    <div class="prop">
-      <span class="lbl">Remove</span>
-      <div class="seg" role="group" aria-label="Direction">
-        <button class={{ on: st.cutOpts.axis === "y" }} aria-pressed={st.cutOpts.axis === "y"} onclick={() => (st.cutOpts.axis = "y")} title="Remove a horizontal strip; the top and bottom join">Rows</button>
-        <button class={{ on: st.cutOpts.axis === "x" }} aria-pressed={st.cutOpts.axis === "x"} onclick={() => (st.cutOpts.axis = "x")} title="Remove a vertical strip; the left and right join">Columns</button>
-      </div>
-    </div>
-    <div class="prop">
-      <span class="lbl">Seam</span>
-      <div class="seg" role="group" aria-label="Seam">
-        {#each SEAMS as [val, text] (val)}
-          <button class={{ on: st.cutOpts.seam === val }} aria-pressed={st.cutOpts.seam === val} onclick={() => (st.cutOpts.seam = val)}>{text}</button>
-        {/each}
-      </div>
-    </div>
-    <p class="note">
-      Drag across the part to remove. {st.cutOpts.axis === "y" ? "The strip spans the full width; what's below moves up." : "The strip spans the full height; what's to the right moves left."}
-      Annotations move with the image. Press X for this tool.
-    </p>
-    {#if doc.cuts.length}
-      <div class="prop"><span class="lbl">Cuts</span><span class="num wide">{doc.cuts.length} · now {st.imgW} × {st.imgH} px</span></div>
-      <button class="btn wide" onclick={ed.ptr.clearCuts}>Remove all cuts</button>
-    {/if}
-  </section>
+  <Section tool="cut" title="Cut Out"><CutPanel {ed} /></Section>
+{:else if st.tool === "words"}
+  <Section icon="words" title="Selected words"><WordsPanel {ed} /></Section>
 {:else}
-  <section>
-    <h2>Move</h2>
-    <p class="note">{keys("Click an annotation to select it, then change it here. ⇧-click, or drag a box around them, to select several. Double-click text or a callout to edit it.")}</p>
-  </section>
+  <Section tool="select" title="Move">
+    <SwitchLine label="Snapping" title={keys("Blue guides line up with other items, pink ones with the picture's edges and middle. Hold ⌘ while you draw or drag to place something freely.")} on={st.snap} onflip={() => (st.snap = !st.snap)} />
+    <p class="note">{keys("Click an item to change it here. ⇧-click, or drag a box, for several. Right-click an item for more.")}</p>
+  </Section>
 {/if}
-
-{#if st.selected}
-  <section>
-    <!-- Its own element: the panel's section styles (a column) would win over the grid. -->
-    <div class="actions">
-      <button onclick={() => ed.s.duplicateSelected()} title={keys("⌘D")}>Duplicate</button>
-      <button onclick={() => ed.s.reorder(1)} title={keys("⌘]")}>Forward</button>
-      <button onclick={() => ed.s.reorder(-1)} title={keys("⌘[")}>Backward</button>
-      <button class="danger" onclick={() => ed.s.removeSelected()} title="Delete">Delete</button>
-    </div>
-  </section>
-{/if}
-
-<style>
-  .actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-    padding: 4px 8px;
-  }
-  .actions button {
-    height: 30px;
-    border-radius: 8px;
-    background: light-dark(rgba(0, 0, 0, 0.056), rgba(255, 255, 255, 0.08));
-  }
-  .actions .danger {
-    color: light-dark(#d70015, #ff6961);
-  }
-</style>

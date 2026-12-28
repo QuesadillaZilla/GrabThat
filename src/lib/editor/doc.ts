@@ -1,7 +1,11 @@
 // The editor's document: plain data, so it can be snapshotted for undo/redo and saved in a
 // `.grabthat` project (PRD ED-13). Coordinates and sizes are image pixels.
 
+import type { AreaShape, Form } from "./region";
 import type { Cut } from "./cutout";
+import { noAdjust, type Adjust } from "./adjust";
+import type { Shadow } from "./shadow";
+import { STAMP_COLOR } from "./stamps";
 
 export type Tool =
   | "select"
@@ -19,17 +23,19 @@ export type Tool =
   | "magnify"
   | "crop"
   | "cut"
-  | "area";
+  | "area"
+  /** Selecting the words in the picture. Not in the top bar: its button is in the bottom one. */
+  | "words";
 
 export type Dash = "solid" | "dash" | "dot";
 export type Head = "none" | "arrow" | "triangle" | "open" | "circle" | "ring" | "square" | "diamond" | "bar";
-export type FontId = "system" | "rounded" | "serif" | "mono" | "marker" | "hand" | "impact" | "avenir";
+/** One of GrabThat's own (`FONTS`), or the name of any font family on the Mac. */
+export type FontId = string;
+export type Align = "left" | "center" | "right" | "justify";
+
+export type { Shadow };
 
 /** Shared look: outline/line colour, opacity, drop shadow. */
-/** Drop shadow: off, on (true: straight down), or a direction 1–9 laid out like a phone
- *  keypad (1 top-left … 5 a glow all round … 9 bottom-right). */
-export type Shadow = boolean | number;
-
 type Look = { color: string; opacity: number; shadow: Shadow };
 
 /** Arrow and line (the line tool is an arrow without heads). `cx/cy` curve it. */
@@ -46,8 +52,9 @@ export type LineAnn = Look & {
   dash: Dash;
   start: Head;
   end: Head;
-  /** Arrowhead size relative to the line width. */
+  /** The size of the head at the end, relative to the line width, and of the one at the start. */
   headSize: number;
+  startSize?: number;
   /** Line gets thicker towards the end, like a brush stroke. */
   taper: boolean;
 };
@@ -75,7 +82,10 @@ export type TextStyle = {
   bold: boolean;
   italic: boolean;
   underline: boolean;
-  align: "left" | "center" | "right";
+  strike: boolean;
+  /** Line height, as a multiple of the size. */
+  spacing: number;
+  align: Align;
 };
 
 export type TextAnn = Look &
@@ -86,6 +96,8 @@ export type TextAnn = Look &
     y: number;
     text: string;
     rotation: number;
+    /** The width its words wrap at. Without one, lines are as long as they were typed. */
+    wrap?: number;
     /** Letter outline. */
     outline: string | null;
     outlineWidth: number;
@@ -119,6 +131,8 @@ export type CalloutAnn = Look &
     tails: Point[];
     /** Width of a wedge tail where it leaves the body, relative to the body. */
     tailWidth: number;
+    /** Turned around its middle; the tails' tips stay where they are. */
+    rotation?: number;
   };
 
 export type StepShape = "circle" | "square" | "pin";
@@ -134,6 +148,7 @@ export type StepAnn = Look & {
   seq: StepSeq;
   /** Start counting again from 1 at this step. */
   restart: boolean;
+  rotation?: number;
 };
 
 export type StampAnn = {
@@ -142,7 +157,10 @@ export type StampAnn = {
   x: number;
   y: number;
   size: number;
+  /** One that comes with the app (stamps.ts), an emoji, or `own:` and a picture's id. */
   value: string;
+  /** Of the one-color drawings and badges; the others have their own. */
+  color: string;
   rotation: number;
   opacity: number;
   shadow: Shadow;
@@ -158,9 +176,9 @@ export type PenAnn = Look & {
 };
 
 /** A highlight drawn as a shape (the pen kind is a PenAnn with `highlight`). No `shape` means a rectangle. */
-export type HighlightAnn = { id: string; type: "highlight"; x: number; y: number; w: number; h: number; color: string; shape?: "rect" | "rounded" | "ellipse" };
+export type HighlightAnn = Form & { id: string; type: "highlight"; x: number; y: number; w: number; h: number; color: string };
 
-export type BlurAnn = {
+export type BlurAnn = Form & {
   id: string;
   type: "blur";
   x: number;
@@ -174,14 +192,15 @@ export type BlurAnn = {
   intensity: number;
 };
 
-export type SpotlightAnn = {
+/** Several share one dimmed background, so `dim`, `dimOpacity` and `blur` are the same on all. */
+export type SpotlightAnn = Form & {
   id: string;
   type: "spotlight";
   x: number;
   y: number;
   w: number;
   h: number;
-  shape: "rect" | "rounded" | "ellipse";
+  shape: AreaShape;
   dim: string;
   dimOpacity: number;
   /** Blur of everything outside, in points; 0 for none. */
@@ -208,14 +227,14 @@ export type MagnifyAnn = {
 
 /** A piece of the image lifted with the Select tool: shows the pixels of `src` (before any
  *  patches) at x/y/w/h. It stays an object you can move, resize or delete. */
-export type PieceAnn = { id: string; type: "piece"; x: number; y: number; w: number; h: number; src: Rect; mask?: Mask; opacity: number; shadow: Shadow;
+export type PieceAnn = { id: string; type: "piece"; x: number; y: number; w: number; h: number; src: Rect; mask?: Mask; opacity: number; shadow: Shadow; rotation?: number;
   /** Redactions that covered `src` when it was lifted. They go with the piece, so moving a
    *  blurred area, or deleting the blur it left behind, never shows what was under it. */
   redact?: BlurAnn[] };
 
 /** An image pasted onto the capture. `picture` is its id (see pictures.ts); `iw`×`ih` its
- *  own size in pixels. */
-export type PictureAnn = { id: string; type: "picture"; x: number; y: number; w: number; h: number; picture: string; iw: number; ih: number; opacity: number; shadow: Shadow };
+ *  own size in pixels. `flip` mirrors it sideways. */
+export type PictureAnn = { id: string; type: "picture"; x: number; y: number; w: number; h: number; picture: string; iw: number; ih: number; opacity: number; shadow: Shadow; rotation?: number; flip?: boolean };
 
 /** The shape of a selection inside its bounding box: an ellipse filling it, or a freehand
  *  outline as x/y pairs from 0 to 1 across the box (so it still fits after the box is
@@ -228,7 +247,9 @@ export type Fill = "auto" | "clear" | string;
 /** A filled hole in the image (after cuts, under annotations). */
 export type Patch = { x: number; y: number; w: number; h: number; fill: Fill; mask?: Mask };
 
-export type Ann =
+/** Any item. Those with the same `group` are picked and moved as one, and clicks go through a
+ *  `locked` one to what's behind. */
+export type Ann = { group?: string; locked?: boolean } & (
   | PieceAnn
   | PictureAnn
   | LineAnn
@@ -241,7 +262,8 @@ export type Ann =
   | HighlightAnn
   | BlurAnn
   | SpotlightAnn
-  | MagnifyAnn;
+  | MagnifyAnn
+);
 
 export type Rect = { x: number; y: number; w: number; h: number };
 
@@ -262,19 +284,31 @@ export type CanvasStyle = {
   tornSize: number;
   /** Output size relative to the (cropped, padded) image. */
   scale: number;
+  /** The output's height beside what its width asks for: 1 keeps the proportions. */
+  stretch: number;
+  /** The size was typed or picked, so the file has exactly those pixels. */
+  exact: boolean;
+  /** Pixels per inch written into the file. Null: the size the capture had on screen. */
+  ppi: number | null;
   /** Behind the room the page gains when something goes past its edge, if there's no padding
    *  (padding has `background`). See-through unless a colour is picked. */
   beyond: string | null;
 };
 
-/** `cuts` are applied to the image first (PRD ED-16); annotations and the crop are in the
- *  coordinates they leave. */
+/** How the picture is turned: flipped sideways or not, then this many quarters to the right. */
+export type Turn = { q: number; flip: boolean };
+
+/** The image is turned first (PRD ED-23), then `cuts` are applied (PRD ED-16); annotations and
+ *  the crop are in the coordinates they leave. */
 export type Doc = {
+  turn: Turn;
   anns: Ann[];
   crop: Rect | null;
   cuts: Cut[];
   patches: Patch[];
   canvas: CanvasStyle;
+  /** Changes to the picture's colors, not to what's drawn on it. */
+  adjust: Adjust;
   /** What the crop cut off: these don't make the page bigger until they're moved. */
   cropped: string[];
 };
@@ -307,17 +341,27 @@ export const defaultCanvas = (): CanvasStyle => ({
   tornSides: "",
   tornSize: 6,
   scale: 1,
+  stretch: 1,
+  exact: false,
+  ppi: null,
   beyond: null,
 });
 
-export const emptyDoc = (): Doc => ({ anns: [], crop: null, cuts: [], patches: [], canvas: defaultCanvas(), cropped: [] });
+export const emptyDoc = (): Doc => ({ turn: { q: 0, flip: false }, anns: [], crop: null, cuts: [], patches: [], canvas: defaultCanvas(), adjust: noAdjust(), cropped: [] });
 
 /** Fills in fields added after a project was saved. */
 export function upgradeDoc(d: Partial<Doc>): Doc {
-  const anns = (d.anns ?? []).map((a, i, all) =>
-    a.type === "piece" && !a.redact ? { ...a, redact: redactionsOn(all.slice(0, i), a.src) } : a,
-  );
-  return { anns, crop: d.crop ?? null, cuts: d.cuts ?? [], patches: d.patches ?? [], canvas: { ...defaultCanvas(), ...(d.canvas ?? {}) }, cropped: d.cropped ?? (d.crop ? anns.map((a) => a.id) : []) };
+  const anns = (d.anns ?? []).map((a, i, all) => {
+    if (a.type === "piece" && !a.redact) return { ...a, redact: redactionsOn(all.slice(0, i), a.src) };
+    // From before 0.4: every stamp had its own colors.
+    if (a.type === "stamp") return { ...a, color: a.color ?? STAMP_COLOR };
+    // From before 0.4: both heads had the one size.
+    if (a.type === "line") return { ...a, startSize: a.startSize ?? a.headSize };
+    // From before 0.4: no strikethrough, and the line spacing there was.
+    if (a.type === "text" || a.type === "callout") return { ...a, strike: a.strike ?? false, spacing: a.spacing ?? (a.type === "text" ? 1.2 : 1.25) };
+    return a;
+  });
+  return { turn: d.turn ?? emptyDoc().turn, anns, crop: d.crop ?? null, cuts: d.cuts ?? [], patches: d.patches ?? [], canvas: { ...defaultCanvas(), ...(d.canvas ?? {}) }, adjust: { ...noAdjust(), ...(d.adjust ?? {}) }, cropped: d.cropped ?? (d.crop ? anns.map((a) => a.id) : []) };
 }
 
 let seq = 0;
@@ -331,9 +375,26 @@ export const isUnderlay = (a: Ann) => a.type === "blur" || a.type === "spotlight
 
 export const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
+/** An angle in degrees, from just over -180 to 180. */
+export const angle = (deg: number) => 180 - ((((180 - Math.round(deg * 1e6) / 1e6) % 360) + 360) % 360);
+
+/** The box around something turned by its `rotation` about its top left corner. */
+export function turnedBox({ x, y, w, h, rotation }: Rect & { rotation?: number }): Rect {
+  if (!rotation) return { x, y, w, h };
+  const t = (rotation * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(t), Math.sin(t)];
+  return bounds([[0, 0], [w, 0], [w, h], [0, h]].flatMap(([u, v]) => [x + u * cos - v * sin, y + u * sin + v * cos]));
+}
+
 /** Copies of the redactions covering any of `r`, for a piece lifted from there. */
 export function redactionsOn(anns: Ann[], r: Rect): BlurAnn[] {
   return anns.filter((a): a is BlurAnn => a.type === "blur" && overlaps(a, r)).map((a) => ({ ...a }));
+}
+
+export const DIM = ["dim", "dimOpacity", "blur"] as const;
+/** Gives every spotlight the background of this one. */
+export function shareDim(anns: Ann[], { dim, dimOpacity, blur }: Pick<SpotlightAnn, (typeof DIM)[number]>) {
+  for (const a of anns) if (a.type === "spotlight") Object.assign(a, { dim, dimOpacity, blur });
 }
 
 /** Adds an annotation in its place in the stack: effects on the image go under the others,
@@ -342,7 +403,8 @@ export function insertAnn(anns: Ann[], a: Ann) {
   if (!isUnderlay(a)) return void anns.push(a);
   const first = anns.findIndex((x) => !isUnderlay(x));
   let at = first < 0 ? anns.length : first;
-  if (a.type === "blur") anns.forEach((x, i) => isPixels(x) && overlaps(x, a) && (at = Math.max(at, i + 1)));
+  if (a.type === "spotlight") shareDim(anns, a);
+  if (a.type === "blur") anns.forEach((x, i) => isPixels(x) && overlaps(turnedBox(x), a) && (at = Math.max(at, i + 1)));
   anns.splice(at, 0, a);
 }
 
@@ -368,7 +430,7 @@ export function raiseBlur(anns: Ann[], id: string) {
   const a = anns[i];
   if (a?.type !== "blur") return;
   let to = i;
-  anns.forEach((x, j) => j > i && isPixels(x) && overlaps(x, a) && (to = j));
+  anns.forEach((x, j) => j > i && isPixels(x) && overlaps(turnedBox(x), a) && (to = j));
   if (to > i) anns.splice(to, 0, anns.splice(i, 1)[0]);
 }
 
@@ -540,7 +602,9 @@ export const FONTS: { id: FontId; label: string; css: string }[] = [
   { id: "hand", label: "Bradley Hand", css: "'Bradley Hand', Noteworthy, cursive" },
   { id: "impact", label: "Impact", css: "Impact, 'Arial Black', sans-serif" },
 ];
-export const fontCss = (id: FontId) => (FONTS.find((f) => f.id === id) ?? FONTS[0]).css;
+/** For CSS and canvases. A font this Mac doesn't have shows as SF Pro. */
+export const fontCss = (id: FontId) => FONTS.find((f) => f.id === id)?.css ?? `'${id.replace(/['"\\<>&,;]/g, "")}', ${FONTS[0].css}`;
+export const fontName = (id: FontId) => FONTS.find((f) => f.id === id)?.label ?? id;
 
 export const HEADS: { id: Head; label: string }[] = [
   { id: "none", label: "None" },
@@ -568,7 +632,3 @@ export const COLORS = [
   "#8E8E93",
   "#1C1C1E",
 ];
-
-/** Built-in stamps: vector badges (`icon:*`) and emoji (PRD ED-15). The user's own are `own:*` (see pictures.ts). */
-export const STAMP_ICONS = ["icon:check", "icon:cross", "icon:warning", "icon:info", "icon:question", "icon:star", "icon:heart", "icon:block", "icon:pointer", "icon:new"];
-export const STAMP_EMOJI = ["👍", "👎", "✅", "❌", "⚠️", "❓", "❗", "💡", "🔥", "⭐", "❤️", "👀", "🎉", "🐛", "🚀", "📌", "👉", "👈", "👆", "👇", "😀", "🤔", "😬", "🙏"];

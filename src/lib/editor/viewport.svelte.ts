@@ -6,6 +6,16 @@ import { tick } from "svelte";
 import type { Rect } from "./doc";
 import type { Ed } from "./ed.svelte";
 import { sameRect } from "./state.svelte";
+import type { TurnOp } from "./turn";
+import { menuScale, onMenuSize } from "../menuSize";
+import { still } from "../motion";
+import { editorTips } from "../tips";
+
+/** Room left around a fitted picture, and under it while the tips show, so they don't cover it. */
+const EDGE = 16;
+const TIP = 48;
+/** How far past its actual size fitting enlarges a picture. Small ones would only get blurry. */
+const GROW = 2;
 
 /** Below this the whole side panel would leave the picture hardly any room. */
 const small = matchMedia("(max-width: 760px)");
@@ -20,6 +30,10 @@ export class Viewport {
   mapEl = $state<HTMLElement>();
   /** A small window: the side panel starts closed up, and opens over the picture. */
   narrow = $state(small.matches);
+  /** How big the side panel is drawn (Settings). */
+  scale = $state(menuScale());
+  /** The tips are showing, under the picture. */
+  #tips = editorTips.saved();
   /** A tall picture is shown whole, not at its width. */
   whole = false;
   /** How far down the picture the middle of the window is, 0 to 1. */
@@ -35,8 +49,10 @@ export class Viewport {
 
   /** How much of the canvas the top bar covers. */
   viewTop = () => (this.bar && this.host ? Math.max(0, this.bar.getBoundingClientRect().bottom - this.host.getBoundingClientRect().top) : 0);
-  /** How much the side panels cover, the panel's margin included. */
-  viewRight = () => (this.narrow ? 84 : this.panelEl ? this.panelEl.offsetWidth + 20 : 0) + (this.mapEl?.offsetWidth ?? 0);
+  /** The side panel's width, or the small menu's, with the margin. */
+  sideW = (open: boolean) => (open ? 300 : 64) * this.scale + 20;
+  /** How much the side panels cover. */
+  viewRight = () => (this.narrow ? this.sideW(false) : this.panelEl ? this.sideW(this.ed.st.panelOpen) : 0) + (this.mapEl?.offsetWidth ?? 0);
   viewW = () => this.#stage.width() - this.viewRight();
   viewH = () => this.#stage.height() - this.viewTop() - this.ed.st.footH;
 
@@ -50,15 +66,30 @@ export class Viewport {
   watchWidth() {
     const change = () => this.#panel(!small.matches && wanted(), small.matches);
     small.addEventListener("change", change);
-    return () => small.removeEventListener("change", change);
+    const off = onMenuSize(() => this.#panel(this.ed.st.panelOpen, this.narrow));
+    return () => {
+      small.removeEventListener("change", change);
+      off();
+    };
   }
+
+  /** The tips were shown or hidden. A fitted picture is fitted again to the new room. */
+  showTips(on: boolean) {
+    if (this.#tips === on) return;
+    const { st, scene } = this.ed;
+    const fitted = !!scene.stage && !!st.info && Math.abs(st.zoom - this.fitZoom()) < 1e-6;
+    this.#tips = on;
+    if (fitted) this.fit();
+  }
+  #under = () => (this.#tips ? TIP : EDGE);
 
   async #panel(on: boolean, narrow: boolean) {
     const { st, scene } = this.ed;
-    if (st.panelOpen === on && this.narrow === narrow) return;
+    if (st.panelOpen === on && this.narrow === narrow && this.scale === menuScale()) return;
     const fitted = !!scene.stage && !!st.info && Math.abs(st.zoom - this.fitZoom()) < 1e-6;
     st.panelOpen = on;
     this.narrow = narrow;
+    this.scale = menuScale();
     await tick();
     if (fitted) this.fit();
     else st.viewTick++;
@@ -73,13 +104,13 @@ export class Viewport {
     return () => (fitted && !st.bare() && !sameRect(was, st.outer) ? this.fit() : this.ed.scene.render());
   }
 
-  /** Frames the picture: all of it, or for a tall one its full width at the place you were
+  /** Frames the picture, filling the view up to GROW times its actual size: all of it, or for a tall one its full width at the place you were
    *  (`at`), unless you asked for the whole. Cropping and cutting always start on the whole. */
   fitZoom(whole = this.whole) {
     const { st } = this.ed;
     const o = st.viewed();
-    const wide = (this.viewW() - 80) / o.w;
-    return st.tall && !whole && !st.bare() ? Math.min(wide, 1 / st.px) : Math.min(wide, (this.viewH() - 80) / o.h, 1 / st.px);
+    const wide = (this.viewW() - 2 * EDGE) / o.w;
+    return st.tall && !whole && !st.bare() ? Math.min(wide, 1 / st.px) : Math.min(wide, (this.viewH() - EDGE - this.#under()) / o.h, GROW / st.px);
   }
 
   fit = () => {
@@ -93,6 +124,21 @@ export class Viewport {
     st.viewTick++;
     scene.render();
   };
+
+  #swing: Animation | null = null;
+  /** After a turn or flip, and once it's drawn: the picture swings into place from how it was,
+   *  `was` being the zoom then. Only the finished canvases move, so nothing is drawn again. */
+  swing(op: TurnOp, was: number) {
+    const { st } = this.ed;
+    this.#swing?.cancel();
+    if (!this.#stage || still()) return;
+    const o = st.viewed();
+    const at = this.#stage.position();
+    const from = op === "side" ? "scaleX(-1)" : op === "down" ? "scaleY(-1)" : `rotate(${op === "right" ? -90 : 90}deg) scale(${was / st.zoom})`;
+    const el = this.#stage.content;
+    el.style.transformOrigin = `${at.x + (o.x + o.w / 2) * st.zoom}px ${at.y + (o.y + o.h / 2) * st.zoom}px`;
+    this.#swing = el.animate([{ transform: from }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(0.3, 0, 0.2, 1)" });
+  }
 
   fitWidth() {
     const { st } = this.ed;
@@ -126,13 +172,14 @@ export class Viewport {
   clampPos(pos: { x: number; y: number }, center = false): { x: number; y: number } {
     const o = this.ed.st.viewed();
     const zoom = this.ed.st.zoom;
-    const axis = (p: number, start: number, size: number, off: number, view: number) => {
+    // `after` is kept clear past the picture, as far as there's room.
+    const axis = (p: number, start: number, size: number, off: number, view: number, after = 0) => {
       const s = size * zoom;
-      const mid = off + (view - s) / 2 - start * zoom;
+      const mid = off + Math.min((view - s) / 2, Math.max(0, view - s - after)) - start * zoom;
       if (center || s <= view) return mid;
       return Math.min(off - start * zoom, Math.max(off + view - s - start * zoom, p));
     };
-    return { x: axis(pos.x, o.x, o.w, 0, this.viewW()), y: axis(pos.y, o.y, o.h, this.viewTop(), this.viewH()) };
+    return { x: axis(pos.x, o.x, o.w, 0, this.viewW()), y: axis(pos.y, o.y, o.h, this.viewTop(), this.viewH(), this.#under()) };
   }
 
   /** Zooms about the middle of the window. A picture that fits stays centered; one that's

@@ -2,12 +2,15 @@
 // marquees for the Select tool and the crop, and Cut Out's bands.
 
 import Konva from "konva";
-import { bounds, dragRect, newId, type Ann, type Rect, type Tool } from "./doc";
+import { bounds, dragRect, newId, snap45, type Ann, type Rect, type Tool } from "./doc";
 import { applyCut, removeCuts, seamSize, type Cut } from "./cutout";
 import { draft } from "./draft";
-import { buildNode } from "./render";
+import { snapAlong, snapCorner, snapMove, snapPoint, type Guide, type Line } from "./lineup";
+import { fromCorners, ROOM, trace } from "./region";
+import { boxOf, buildNode, lineBox } from "./render";
 import { freeSelection, inMask, snapRect } from "./selection";
-import { adds } from "../platform";
+import { itemMenu, pictureMenu } from "./itemMenu";
+import { adds, cmd, os } from "../platform";
 import type { Ed } from "./ed.svelte";
 
 type P = { x: number; y: number };
@@ -15,7 +18,9 @@ type KEvent = Konva.KonvaEventObject<MouseEvent>;
 
 export class Pointer {
   ed: Ed;
-  drawing: { kind: Tool; x0: number; y0: number; node: Konva.Node | null; points?: number[] } | null = null;
+  drawing: { kind: Tool; x0: number; y0: number; node: Konva.Node | null; points?: number[]; strips?: (p: P, q: P) => Rect[] | null; /** What it can snap to. */ lines?: Line[] } | null = null;
+  /** What a click could snap to, until something changes. */
+  #still: { key: string; lines: Line[] } | null = null;
 
   constructor(ed: Ed) {
     this.ed = ed;
@@ -34,9 +39,84 @@ export class Pointer {
     return { x, y, w: Math.min(p.x + p.w, r.x + r.w) - x, h: Math.min(p.y + p.h, r.y + r.h) - y };
   };
 
-  #draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, points?: number[]): Ann | null {
+  /** Following the text: what finds the strips under a drag, once the words have been read. */
+  #strips() {
+    const { st, words } = this.ed;
+    const f = st.follows && words.follower(ROOM[st.follows]);
+    if (!f) return undefined;
+    return (p: P, q: P) => {
+      const found = f.drag(p, q)?.map(this.clampRect).filter((r) => r.w > 0 && r.h > 0);
+      return found?.length ? found : null;
+    };
+  }
+
+  #draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, points?: number[], strips?: (p: P, q: P) => Rect[] | null): Ann | null {
     const { st } = this.ed;
-    return draft(kind, x0, y0, p, shift, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect });
+    return draft(kind, x0, y0, p, shift, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect, strips });
+  }
+
+  // ---- Lining up while drawing (./lineup.ts) ---------------------------------------------------
+
+  /** Where a click puts something, lined up: a step or stamp by its box, and the first point of
+   *  what's drawn. Shows the guides. Holding ⌘ leaves it where it is. */
+  #placed(p: P, e: MouseEvent): P {
+    const { st, scene } = this.ed;
+    const none = { p, guides: [] as Guide[] };
+    const to = !st.snap || cmd(e) ? none : this.#place(p) ?? none;
+    scene.guides(to.guides);
+    return to.p;
+  }
+
+  #place(p: P): { p: P; guides: Guide[] } | null {
+    const { st, scene } = this.ed;
+    const { tool, styles } = st;
+    const lines = this.#stillLines();
+    if (tool === "step" || tool === "stamp") {
+      const { dx, dy, guides } = snapMove(lineBox(this.#mark(tool, p), st.px), lines, scene.near);
+      return { p: { x: p.x + dx, y: p.y + dy }, guides };
+    }
+    if (st.corners || tool === "arrow" || tool === "line" || (tool === "highlighter" && styles.highlighter.draw === "line")) return snapPoint(p, lines, scene.near);
+    // What follows the text goes by the words, and a pen by the hand.
+    if (st.follows || tool === "pen" || (tool === "highlighter" && styles.highlighter.draw === "pen")) return null;
+    return tool === "text" || tool === "shape" || tool === "highlighter" || tool === "blur" || tool === "spotlight" || tool === "magnify" ? snapPoint(p, lines, scene.near, true) : null;
+  }
+
+  #stillLines(): Line[] {
+    const { st, s, scene } = this.ed;
+    const key = [st.info?.id, s.rev, st.px].join();
+    if (this.#still?.key !== key) this.#still = { key, lines: scene.linesBut([]) };
+    return this.#still.lines;
+  }
+
+  /** The step or stamp a click makes. */
+  #mark(tool: "step" | "stamp", p: P): Ann {
+    const { px, styles } = this.ed.st;
+    if (tool === "step") return { id: newId(), type: "step", x: p.x, y: p.y, ...styles.step, size: styles.step.size * px, restart: false };
+    const { value, color, size, opacity, shadow } = styles.stamp;
+    return { id: newId(), type: "stamp", x: p.x, y: p.y, value, color, size: size * px, rotation: 0, opacity, shadow };
+  }
+
+  /** Where the end of what's being drawn goes, lined up. Shows the guides. */
+  #drawnTo(p: P, e: MouseEvent): P {
+    const { st, scene } = this.ed;
+    const d = this.drawing;
+    const to = !d?.lines?.length || cmd(e) ? null : this.#end(d.kind, { x: d.x0, y: d.y0 }, p, e.shiftKey, d.lines);
+    if (d?.lines) scene.guides(to?.guides ?? []);
+    return to?.p ?? p;
+  }
+
+  #end(kind: Tool, from: P, p: P, shift: boolean, lines: Line[]): { p: P; guides: Guide[] } | null {
+    const { st, scene } = this.ed;
+    const line = kind === "arrow" || kind === "line" || (kind === "highlighter" && st.styles.highlighter.draw === "line");
+    if (line) return shift ? snapAlong(from, snap45(from.x, from.y, p.x, p.y), lines, scene.near) : snapPoint(p, lines, scene.near);
+    if (kind === "callout") {
+      // By its bubble, once it's away from what it points at.
+      const a = this.#draft(kind, from.x, from.y, p, shift);
+      if (a?.type !== "callout" || (a.tail !== "none" && Math.hypot(p.x - from.x, p.y - from.y) <= 12 * st.px)) return null;
+      const { dx, dy, guides } = snapMove(lineBox(a, st.px), lines, scene.near);
+      return { p: { x: p.x + dx, y: p.y + dy }, guides };
+    }
+    return snapCorner(from, p, kind === "magnify" || (shift && (kind === "shape" || kind === "spotlight")), lines, scene.near);
   }
 
   /** The id of the annotation a click landed on, if any. With a drawing tool, a shape with no
@@ -77,6 +157,44 @@ export class Pointer {
     return !inner;
   }
 
+  /** The locked item at a point, if there's one on top of `above` (an item that was hit).
+   *  Clicks go through these, so their boxes are what's looked at; one that's only an outline
+   *  counts when nothing else is there. */
+  #lockedAt(p: P, above: string | null): string | null {
+    const { st } = this.ed;
+    const { anns } = st.doc;
+    const from = anns.findIndex((a) => a.id === above);
+    const tol = 6 / st.zoom;
+    const on = (a: Ann) => {
+      const r = a.type === "line" || a.type === "pen" ? boxOf(a, st.px) : lineBox(a, st.px);
+      return p.x > r.x - tol && p.x < r.x + r.w + tol && p.y > r.y - tol && p.y < r.y + r.h + tol;
+    };
+    const solid = (a: Ann) => a.type !== "line" && a.type !== "pen" && !(a.type === "shape" && !a.fill);
+    return anns.findLast((a, i) => a.locked && i > from && (!above || solid(a)) && on(a))?.id ?? null;
+  }
+
+  /** Right-click on an item: picks it (locked ones too) and shows its menu. */
+  onContext = (e: KEvent) => {
+    const { st, scene } = this.ed;
+    e.evt.preventDefault();
+    if (!st.info || st.textEdit || st.polyPts || st.bare() || st.tool === "words") return;
+    const p = this.pointer();
+    // A handle, or the box around what's selected, stands for the item it's on.
+    const onHandle = e.target !== scene.stage && e.target.getLayer() === scene.uiLayer;
+    const under = onHandle ? scene.annLayer.getIntersection(scene.stage.getPointerPosition()!) : e.target;
+    const hit = (under && this.annAt(under, p)) ?? (onHandle ? (st.selectedIds[0] ?? null) : null);
+    const id = this.#lockedAt(p, hit) ?? hit;
+    const a = st.doc.anns.find((x) => x.id === id);
+    if (!id || !a) {
+      if (this.ed.areaTool.clip) pictureMenu(this.ed).catch((err) => console.error("the picture menu failed", err));
+      return;
+    }
+    if (st.tool !== "select") this.ed.pickTool("select");
+    if (!st.selectedIds.includes(id)) st.selectedIds = st.reach(id);
+    scene.renderUi();
+    itemMenu(this.ed, a).catch((err) => console.error("the item menu failed", err));
+  };
+
   /** The Select tool's marquee in progress: a box (an ellipse in one) or a lasso. */
   #marquee(r: Rect, mask?: "ellipse" | number[]) {
     const { scene } = this.ed;
@@ -88,11 +206,12 @@ export class Pointer {
   onDown = (e: KEvent) => {
     queueMicrotask(() => this.ghost(this.drawing ? null : this.pointer()));
     const { st, s, scene, areaTool, text } = this.ed;
-    if (e.evt.button !== 0 || !st.info || st.textEdit || st.spaceHeld) return;
+    if (e.evt.button !== 0 || (os === "mac" && e.evt.ctrlKey) || !st.info || st.textEdit || st.spaceHeld) return;
     // Handles and the transformer handle their own drags.
     if (e.target !== scene.stage && e.target.getLayer() === scene.uiLayer) return;
     const p = this.pointer();
     const tool = st.tool;
+    if (tool === "words") return this.ed.words.down(p, e.evt);
     const area = st.area;
     // Clicking an element with a drawing tool picks it up instead of drawing on top of it
     // (owner request, like Snagit): switch to Move, select it, and let the drag carry on.
@@ -102,7 +221,7 @@ export class Pointer {
       const add = adds(e.evt);
       this.ed.pickTool("select");
       if (add) st.togglePicked(hit);
-      else st.selectedId = hit;
+      else st.selectedIds = st.reach(hit);
       scene.renderUi();
       if (add) return;
       (scene.annLayer.findOne("#" + hit) as Konva.Node | undefined)?.startDrag();
@@ -134,25 +253,26 @@ export class Pointer {
     }
     if (tool === "text") {
       e.evt.preventDefault();
-      text.start("text", p.x, p.y, null, "");
+      const at = this.#placed(p, e.evt);
+      text.start("text", at.x, at.y, null, "");
       return;
     }
     if (tool === "step") {
-      const st0 = st.styles.step;
-      s.addAnn({ id: newId(), type: "step", x: p.x, y: p.y, ...st0, size: st0.size * st.px, restart: false });
+      s.addAnn(this.#mark(tool, this.#placed(p, e.evt)));
       return;
     }
     if (tool === "stamp") {
-      const st0 = st.styles.stamp;
-      s.addAnn({ id: newId(), type: "stamp", x: p.x, y: p.y, value: st0.value, size: st0.size * st.px, rotation: 0, opacity: st0.opacity, shadow: st0.shadow });
+      s.addAnn(this.#mark(tool, this.#placed(p, e.evt)));
+      this.ed.ownStamps.used(st.styles.stamp.value);
       return;
     }
-    if (tool === "shape" && st.styles.shape.shape === "polygon") {
-      this.addPolyPoint(p);
+    if (st.corners) {
+      this.addPolyPoint(p, e.evt);
       return;
     }
     if (tool === "callout") e.evt.preventDefault();
-    this.drawing = { kind: tool, x0: p.x, y0: p.y, node: null, points: [p.x, p.y] };
+    if (st.follows) this.ed.words.read();
+    this.drawing = { kind: tool, x0: p.x, y0: p.y, node: null, points: [p.x, p.y], strips: this.#strips() };
     if (tool === "cut") {
       scene.uiLayer.find(".cutband").forEach((n) => n.destroy());
       const at = st.cutOpts.axis === "y" ? p.y : p.x;
@@ -163,6 +283,11 @@ export class Pointer {
       return;
     }
     scene.renderUi();
+    // After that, which clears the guides.
+    const at = this.#placed(p, e.evt);
+    const { highlighter } = st.styles;
+    const free = tool === "pen" || (tool === "highlighter" && highlighter.draw === "pen") || !!st.follows;
+    if (tool !== "crop" && !free) Object.assign(this.drawing, { x0: at.x, y0: at.y, lines: this.#stillLines() });
   };
 
   /** The stroke width a brush tool (pen, highlighter pen or line) would draw with, in image
@@ -213,8 +338,9 @@ export class Pointer {
   onMove = (e: KEvent) => {
     const { st, scene, areaTool } = this.ed;
     const { uiLayer, annLayer } = scene;
+    if (st.tool === "words") return st.info && !st.spaceHeld ? this.ed.words.move(this.pointer(), e.evt) : undefined;
     this.ghost(this.pointer());
-    if (st.polyPts) return this.drawPolyPreview();
+    if (st.polyPts) return this.drawPolyPreview(e.evt);
     if (areaTool.lift) return areaTool.moveLift(this.pointer());
     const drawing = this.drawing;
     if (st.tool === "cut" && !drawing && st.info) {
@@ -226,8 +352,16 @@ export class Pointer {
       uiLayer.batchDraw();
       return;
     }
-    if (!drawing) return;
-    const p = this.pointer();
+    if (!drawing) {
+      // Where a click would line something up. What's drawn with a drag shows that as it goes.
+      if (st.info && !st.spaceHeld && !st.textEdit && (st.tool === "step" || st.tool === "stamp") && !Konva.isDragging() && !Konva.isTransforming()) {
+        const q = this.pointer();
+        if (this.annAt(e.target, q) || e.target.getLayer() === uiLayer) scene.guides([]);
+        else this.#placed(q, e.evt);
+      }
+      return;
+    }
+    const p = this.#drawnTo(this.pointer(), e.evt);
     const { kind, x0, y0 } = drawing;
     if (kind === "cut") {
       const r = st.cutOpts.axis === "y" ? this.cutBand(y0, p.y) : this.cutBand(x0, p.x);
@@ -265,22 +399,28 @@ export class Pointer {
       return;
     }
     // Preview with the real annotation, so an ellipse looks like an ellipse while you drag.
-    const a = this.#draft(kind, x0, y0, p, e.evt.shiftKey, drawing.points);
+    const a = this.#draft(kind, x0, y0, p, e.evt.shiftKey, drawing.points, (drawing.strips ??= this.#strips()));
     drawing.node?.destroy();
     drawing.node = null;
     if (a?.type === "blur" && a.mode !== "solid") {
       // Not the real blur: that's a full-resolution filter run (and a cached canvas) on every
       // move, gigabytes on a big screen. The real one is made once, on release.
       const zoom = st.zoom;
-      const n = new Konva.Rect({ x: a.x, y: a.y, width: a.w, height: a.h, fill: "rgba(142,142,147,0.45)", stroke: "#FFFFFF", strokeWidth: 1.5 / zoom, dash: [6 / zoom, 4 / zoom], listening: false });
+      const n = new Konva.Shape({
+        sceneFunc: (ctx, shape) => {
+          ctx.beginPath();
+          trace(ctx, a, a.w, a.h, st.px);
+          ctx.fillStrokeShape(shape);
+        },
+        x: a.x, y: a.y, width: a.w, height: a.h, fill: "rgba(142,142,147,0.45)", stroke: "#FFFFFF", strokeWidth: 1.5 / zoom, dash: [6 / zoom, 4 / zoom], listening: false });
       uiLayer.add(n);
       drawing.node = n;
     } else if (a) {
       const all = [...scene.anns(), a];
       const n = buildNode(a, "", scene.ctxFor(all, all.length - 1, scene.rctx(false)));
       n.listening(false);
-      if (a.type === "highlight" || (a.type === "pen" && a.highlight)) {
-        // Multiply needs the image beneath it on the same canvas.
+      if (a.type === "highlight" || a.type === "spotlight" || (a.type === "pen" && a.highlight)) {
+        // Multiply needs the image beneath it on the same canvas, and a spotlight the others.
         annLayer.add(n as Konva.Shape);
       } else uiLayer.add(n as Konva.Shape);
       drawing.node = n;
@@ -291,10 +431,12 @@ export class Pointer {
 
   onUp = (e: KEvent) => {
     const { st, s, scene, areaTool, text } = this.ed;
+    if (st.tool === "words") return this.ed.words.up();
     if (areaTool.lift) return areaTool.endLift();
     const drawing = this.drawing;
     if (!drawing) return;
-    const p = this.pointer();
+    const p = this.#drawnTo(this.pointer(), e.evt);
+    scene.guides([]);
     const { kind, x0, y0, points } = drawing;
     drawing.node?.destroy();
     this.drawing = null;
@@ -326,7 +468,19 @@ export class Pointer {
       scene.renderUi();
       return;
     }
-    const a = this.#draft(kind, x0, y0, p, e.evt.shiftKey, points);
+    if (st.follows && !drawing.strips && !this.ed.words.done && !this.ed.words.error) {
+      // Let go before the words were read: it waits for them.
+      const id = st.info?.id;
+      const shift = e.evt.shiftKey;
+      this.ed.words.read().then(() => {
+        if (st.info?.id !== id || st.tool !== kind) return;
+        const late = this.#draft(kind, x0, y0, p, shift, points, this.#strips());
+        if (late) s.addAnn({ ...late, id: newId() } as Ann);
+      });
+      scene.annLayer.batchDraw();
+      return;
+    }
+    const a = this.#draft(kind, x0, y0, p, e.evt.shiftKey, points, drawing.strips ?? this.#strips());
     if (kind === "callout" && a?.type === "callout") {
       text.start("callout", a.x, a.y, null, "", a);
       return;
@@ -340,25 +494,33 @@ export class Pointer {
 
   // ---- Polygon: click corners, then double-click, press Return, or click the first corner ----
 
-  addPolyPoint(p: P) {
+  addPolyPoint(p: P, e: MouseEvent) {
     const { st } = this.ed;
     const pts = st.polyPts;
     if (pts && pts.length >= 6 && Math.hypot(p.x - pts[0], p.y - pts[1]) < 10 / st.zoom) return this.finishPoly();
-    st.polyPts = [...(pts ?? []), p.x, p.y];
-    this.drawPolyPreview();
+    const at = this.#placed(p, e);
+    st.polyPts = [...(pts ?? []), at.x, at.y];
+    this.drawPolyPreview(e);
   }
 
-  drawPolyPreview() {
+  drawPolyPreview(e: MouseEvent) {
     const { st, scene } = this.ed;
     const { uiLayer } = scene;
     uiLayer.find(".poly").forEach((n) => n.destroy());
     const pts = st.polyPts;
     if (!pts) return;
-    const p = this.pointer();
+    const p = this.#placed(this.pointer(), e);
     const s = st.styles.shape;
     const zoom = st.zoom;
     uiLayer.add(
-      new Konva.Line({ name: "poly", points: [...pts, p.x, p.y], closed: pts.length >= 4, stroke: s.color, strokeWidth: s.width * st.px, fill: s.fill ?? undefined, lineJoin: "round", listening: false }),
+      new Konva.Line({
+        name: "poly",
+        points: [...pts, p.x, p.y],
+        closed: pts.length >= 4,
+        ...(st.tool === "shape" ? { stroke: s.color, strokeWidth: s.width * st.px, fill: s.fill ?? undefined } : { stroke: "#1E8CFF", strokeWidth: 1.5 / zoom, dash: [5 / zoom, 4 / zoom], fill: "rgba(30,140,255,0.14)" }),
+        lineJoin: "round",
+        listening: false,
+      }),
     );
     uiLayer.add(new Konva.Circle({ name: "poly", x: pts[0], y: pts[1], radius: 5 / zoom, fill: "#FFFFFF", stroke: "#1E8CFF", strokeWidth: 2 / zoom, listening: false }));
     uiLayer.batchDraw();
@@ -368,8 +530,20 @@ export class Pointer {
     const { st, s, scene } = this.ed;
     const pts = st.polyPts;
     st.polyPts = null;
+    scene.guides([]);
     scene.uiLayer.find(".poly").forEach((n) => n.destroy());
     if (!pts || pts.length < 6) return scene.renderUi();
+    if (st.tool !== "shape") {
+      const paper = st.paper;
+      const area = fromCorners(pts.map((v, i) => (i % 2 ? Math.min(Math.max(v, paper.y), paper.y + paper.h) : Math.min(Math.max(v, paper.x), paper.x + paper.w))));
+      if (area.w < 3 * st.px || area.h < 3 * st.px) return scene.renderUi();
+      const { highlighter, blur, spotlight } = st.styles;
+      const id = newId();
+      if (st.tool === "highlighter") s.addAnn({ id, type: "highlight", ...area, color: highlighter.color, shape: "polygon" });
+      else if (st.tool === "blur") s.addAnn({ id, type: "blur", ...area, ...blur });
+      else if (st.tool === "spotlight") s.addAnn({ id, type: "spotlight", ...area, ...spotlight });
+      return;
+    }
     const b = bounds(pts);
     const style = st.styles.shape;
     s.addAnn({ id: newId(), type: "shape", ...style, shape: "polygon", ...b, points: pts, rotation: 0, width: style.width * st.px });
@@ -379,6 +553,7 @@ export class Pointer {
   cancelPoly() {
     const { st, scene } = this.ed;
     st.polyPts = null;
+    scene.guides([]);
     scene.uiLayer.find(".poly").forEach((n) => n.destroy());
     scene.uiLayer.batchDraw();
   }
