@@ -8,7 +8,7 @@
   import Bar from "./Bar.svelte";
   import type { Ed } from "../ed.svelte";
 
-  let { ed }: { ed: Ed } = $props();
+  let { ed, brief = false }: { ed: Ed; /** For one line of words: no alignment or line spacing. */ brief?: boolean } = $props();
   const v = (k: string) => ed.st.vals[k];
   const set = (k: string, x: unknown) => ed.s.setProp(k, x);
   const ALIGN = [
@@ -50,10 +50,10 @@
   {#each STYLES as [key, name, letter] (key)}
     <button class={[key, { on: v(key) }]} aria-label={name} title={name} aria-pressed={!!v(key)} onclick={() => set(key, !v(key))}>{letter}</button>
   {/each}
-  <hr />
-  <button class="more" aria-expanded={more} title="Strikethrough, alignment and line spacing" onclick={() => (more = !more)}>{#if changed && !more}<i></i>{/if}More<Caret to={more ? "down" : "right"} /></button>
+  {#if !brief}<hr />
+  <button class="more" aria-expanded={more} title="Strikethrough, alignment and line spacing" onclick={() => (more = !more)}>{#if changed && !more}<i></i>{/if}More<Caret to={more ? "down" : "right"} /></button>{/if}
 </div>
-{#if more}
+{#if more && !brief}
   <div class="segs filled" role="group" aria-label="Strikethrough and alignment">
     <button class={["strike", { on: v("strike") }]} aria-label="Strikethrough" title="Strikethrough" aria-pressed={!!v("strike")} onclick={() => set("strike", !v("strike"))}>S</button>
     {#each ALIGN as [al, name, d] (al)}

@@ -7,7 +7,7 @@
   // done with the front one sits on its bottom edge.
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { pngUrl } from "./blobUrl";
   import { Browse } from "./browse.svelte";
   import { dragOut } from "./dragOut";
@@ -47,6 +47,7 @@
     pin: "M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v6",
     repeat: "M4 11a8 8 0 0 1 13.7-5.7L20 7.5M20 3.5v4h-4M20 13a8 8 0 0 1-13.7 5.7L4 16.5M4 20.5v-4h4",
     library: "M3 3h7.5v7.5H3zM13.5 3H21v7.5h-7.5zM3 13.5h7.5V21H3zM13.5 13.5H21V21h-7.5z",
+    back: "M9 5L4.5 9.5L9 14M5 9.5H14.5a5 5 0 0 1 0 10H9",
     power: "M12 3v8M7 6a8 8 0 1 0 10 0",
   };
   /** The panel's size, as in panel.rs. */
@@ -59,7 +60,7 @@
       and while the pointer is over the pile. */
   const ACTS_REST = [20, 46, 72];
   const ACTS_OUT = [9, 40, 72];
-  /** How many captures the pile holds, before the card that opens the Library. */
+  /** How many captures the pile holds, before the card that goes back to the top. */
   const PILE = 10;
   /** Resting on the dots for this long opens them, and leaving for this long closes them (ms). */
   const HOLD = 100;
@@ -149,7 +150,7 @@
     reach = (settingsWord?.scrollWidth ?? 0) + 6;
   });
   const browse = new Browse(() => captures.length);
-  /** The card that opens the Library is in front, or as good as: `at` waits for the pile to stop. */
+  /** The card after the last capture is in front, or as good as: `at` waits for the pile to stop. */
   const atEnd = $derived(Math.round(browse.pos) === captures.length);
   let tuck: ReturnType<typeof setTimeout> | undefined;
   let fade: ReturnType<typeof setTimeout> | undefined;
@@ -175,8 +176,16 @@
     nudges = [];
   });
 
-  /** The capture in front, unless that's the card that opens the Library. */
+  /** The capture in front, unless that's the card at the end. */
   const front = $derived(captures[browse.at] as Capture | undefined);
+  /** The end card has none of the captures' buttons, and one that goes from under the pointer never says so. */
+  const ended = $derived(!front);
+  $effect.pre(() => {
+    void ended;
+    untrack(() => {
+      if (over === "copy" || over === "edit" || over === "pin") over = null;
+    });
+  });
   /** How far a card has come to the front, 0 to 1. One that's leaving counts as there. */
   const nearness = (i: number) => Math.min(1, Math.max(0, 1 - (i - browse.pos)));
   /** The cards behind the front one are a little faded, so it's clear which one the buttons are for. */
@@ -524,7 +533,9 @@
   }
 
   /** Drag the front capture into another app or a folder. */
+  let pressed = { x: 0, y: 0 };
   function drag(e: PointerEvent, id: number) {
+    pressed = { x: e.screenX, y: e.screenY };
     if ((e.target as HTMLElement).closest("button")) return;
     dragOut(e, {
       lazy: true,
@@ -538,6 +549,11 @@
         if (taken) invoke("panel_close", { back: true });
       },
     });
+  }
+
+  /** A click on the front capture goes on to the one behind it. A drag that came to nothing isn't one. */
+  function onward(e: MouseEvent, i: number) {
+    if (Math.hypot(e.screenX - pressed.x, e.screenY - pressed.y) < 4) browse.go(i + 1);
   }
 
   function onKey(e: KeyboardEvent) {
@@ -690,6 +706,7 @@
         </button>
       </div>
 
+      <!-- Only Tab stops here. After a click the panel keeps the keys, or the next arrow key would bring up the ring. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions: the arrow keys browse it (onKey) -->
       <div
         class={["pile", { fan: overPile, gliding: browse.gliding }]}
@@ -698,14 +715,15 @@
         tabindex={captures.length ? 0 : -1}
         bind:this={pileEl}
         {@attach browse.attach}
+        onfocus={(e) => e.currentTarget.matches(":focus-visible") || panel?.focus()}
         onpointerenter={() => (overPile = true)}
         onpointermove={(e) => ((overPile = true), browse.stir(e.clientX, e.clientY))}
         onpointerleave={() => (overPile = false)}
       >
         {#each captures as c, i (c.id)}
           <div class={["leaf", { front: i === browse.at }]} style="{poseStyle(i - browse.pos, MENU_POSES)};--veil:{veil(i)};--near:{nearness(i)}" inert={i < browse.at || i > browse.at + 3}>
-            <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Copy does the same by button -->
-            <div class={["pic", { dragging: dragging && i === browse.at }]} onpointerdown={(e) => i === browse.at && drag(e, c.id)}>
+            <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: mouse gestures; Copy and the arrow keys do the same -->
+            <div class={["pic", { dragging: dragging && i === browse.at }]} onpointerdown={(e) => i === browse.at && drag(e, c.id)} onclick={(e) => i === browse.at && onward(e, i)}>
               {#if c.slip !== null}<Slip text={c.slip} />{:else}{#key `${c.thumb_rev}${starts[c.id] ?? ""}`}
                 <PilePicture src={starts[c.id] ?? `${convertFileSrc(c.thumb)}?v=${c.thumb_rev}`} w={c.edited ? null : c.width} h={c.edited ? null : c.height} perPoint={c.scale} cardW={CARD_W} cardH={CARD_H} seed={c.id} alt={nameOf(c)} />
               {/key}{/if}
@@ -720,16 +738,26 @@
         {/each}
         {#if captures.length}
           <div class={["leaf", "end", { front: atEnd }]} style="{poseStyle(captures.length - browse.pos, MENU_POSES)};--veil:{veil(captures.length)};--near:{nearness(captures.length)}" inert={captures.length > Math.round(browse.pos) + 3}>
-            <button class="pic" aria-label="Open Library" onclick={() => (atEnd ? leave("open_library") : browse.go(captures.length))}>
-              {@render icon(ICONS.library, 26)}
-              <span class="go">Open Library</span>
-            </button>
+            <div class="pic" inert={!atEnd}>
+              <button class="half" onclick={() => browse.nudge(-Infinity)}>
+                {@render icon(ICONS.back, 26)}
+                <span>Back to<br />Top</span>
+              </button>
+              <!-- Not on a quick click right after another: that's still going through the pile. -->
+              <button class="half" onclick={(e) => e.detail < 2 && leave("open_library")}>
+                {@render icon(ICONS.library, 22)}
+                <span>Open<br />Library</span>
+              </button>
+            </div>
+            {#if !atEnd}
+              <button class="behind" aria-label="Go to the end" title="Bring forward" tabindex="-1" onclick={() => browse.go(captures.length)}></button>
+            {/if}
           </div>
           {#if front}
             <div class={["acts", { tucked }]} role="group" aria-label="This capture">
               {#if front.slip === null}
-                {@render act("copy", 0, front)}
-                {@render act("edit", 1, front)}
+                {@render act("edit", 0, front)}
+                {@render act("copy", 1, front)}
                 {@render act("pin", 2, front)}
               {:else}{@render act("copy", 2, front)}{/if}
             </div>
@@ -953,6 +981,14 @@
   .on .words {
     grid-template-columns: 1fr;
     opacity: 1;
+  }
+  /* Reached by Tab with its word out: the ring goes around the whole pill. */
+  .tools .on:focus-visible {
+    outline: none;
+  }
+  .on:focus-visible .words {
+    outline: 2px solid var(--azure);
+    outline-offset: 2px;
   }
   .tools .quit {
     color: var(--muted);
@@ -1232,26 +1268,40 @@
       0 0 0 1px var(--rim),
       0 12px 22px light-dark(rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0.38));
   }
-  .pile:focus:not(.fan) .front .pic {
+  .pile:focus-visible .front .pic {
     box-shadow:
       0 0 0 2px var(--azure),
       0 12px 22px rgba(0, 0, 0, 0.38);
   }
   .end .pic {
     display: flex;
+    background: var(--petal);
+  }
+  /* The end card's two sides: back to the newest, and the Library. */
+  .half {
+    display: flex;
+    flex: 1;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 8px;
-    background: var(--petal);
-  }
-  .go {
-    padding: 4px 12px;
-    border-radius: 12px;
-    background: var(--moon);
+    gap: 6px;
     font-size: 12px;
-    line-height: 16px;
+    line-height: 15px;
     font-weight: 600;
+    transition: background 0.15s;
+  }
+  .half + .half {
+    box-shadow: inset 1px 0 0 var(--line);
+  }
+  .half:hover {
+    background: var(--lift);
+  }
+  .half:focus-visible {
+    outline-offset: -4px;
+    border-radius: 12px;
+  }
+  .half :global(svg) {
+    height: 26px;
   }
   .pic.dragging {
     opacity: 0.55;

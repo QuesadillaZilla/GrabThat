@@ -31,8 +31,8 @@ export const LEN = new Set(["width", "size", "outlineWidth"]);
 export const HINTS: Partial<Record<Tool, string>> = {
   select: "Click to select · ⇧-click or drag a box for several · drag to move, ⌘ to skip snapping · double-click text to edit",
   area: "Drag to select part of the image (⇧ for a square or circle) · drag inside to move it · ⌫ deletes · ⌘C copies",
-  arrow: "Drag to draw · ⇧ snaps to 45° · drag the yellow handle to curve",
-  line: "Drag to draw · ⇧ snaps to 45° · drag the yellow handle to curve",
+  arrow: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label",
+  line: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label",
   shape: "Drag to draw · ⇧ for a square or circle",
   text: "Click to type",
   callout: "Drag from what you're pointing at to where the bubble goes, or just click",

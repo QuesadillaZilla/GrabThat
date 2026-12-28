@@ -36,5 +36,6 @@
     onstart={ed.s.beginLive}
     oninput={(x) => ed.s.setProp(key, x / k, true)}
     onend={ed.s.endLive}
+    onback={ed.s.forgetLive}
   />
 </div>

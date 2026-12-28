@@ -4,21 +4,22 @@
 // up to be selected, moved and resized.
 
 import Konva from "konva";
-import { angle, moveAnn, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type PenAnn, type Rect, type Turn } from "./doc";
+import { angle, moveAnn, snapAngle, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type PenAnn, type Rect, type Turn } from "./doc";
 import { free, newTurn, tidy } from "./canvasStore";
 import { cutImage, type Cut } from "./cutout";
 import { ItemsLayer } from "./itemsLayer";
-import { around, linesOf, snapMove, snapResize, type Guide, type Line } from "./lineup";
+import { around, linesOf, snapAlong, snapMove, snapResize, type Guide, type Line } from "./lineup";
 import { MarksLayer } from "./marksLayer";
 import { resized } from "./several";
 import { tornOutline, traceOutline } from "./effects";
 import { outSize } from "./size";
 import { beneath, magnified } from "./redact";
-import { boxOf, buildNode, lineBox, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
+import { boxOf, buildNode, labelReach, lineBox, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
 import { applyPatches, traceMask } from "./selection";
 import { redactBox } from "./redactScan.svelte";
 import { eachStep, hasAngle, sameTurn, spin, stepsBack, stepsTo, turnImage, turnPoint, turnRect, turnSides } from "./turn";
 import type { Does } from "./cursor";
+import { typedLabel } from "./text.svelte";
 import { adds, cmd } from "../platform";
 import { stepsFor } from "./adjust";
 import { adjusted } from "./adjustGpu";
@@ -348,6 +349,7 @@ export class Scene {
       const node = buildNode(a, label, this.ctxFor(all, i, r));
       if (editing === a.id) {
         if (a.type === "callout") (node as Konva.Group).findOne("Text")?.visible(false);
+        else if (a.type === "line") (node as Konva.Shape).setAttr("ann", typedLabel(a, st.textEdit!.value));
         else node.visible(false);
       }
       each(node, a);
@@ -443,8 +445,9 @@ export class Scene {
     return { ...b, x: box.x * zoom + o.x, y: box.y * zoom + o.y, width: box.w * zoom, height: box.h * zoom };
   }
 
-  /** A round handle to drag. One that `snaps` lines up with other items. `does` is for the pointer. */
-  handle(x: number, y: number, color: string, onMove: (p: P, shift: boolean) => void, onEnd: (p: P) => void, { snaps = false, does = "item" as Does } = {}) {
+  /** A round handle to drag. One that `snaps` lines up with other items, and with
+   *  ⇧ keeps to steps of 15° around `about`. `does` is for the pointer. */
+  handle(x: number, y: number, color: string, onMove: (p: P, shift: boolean) => void, onEnd: (p: P) => void, { snaps = false, about, does = "item" as Does }: { snaps?: boolean; about?: () => P; does?: Does } = {}) {
     const zoom = this.ed.st.zoom;
     const h = new Konva.Circle({
       name: "ui",
@@ -459,7 +462,12 @@ export class Scene {
       does,
     });
     h.on("dragmove", (e) => {
-      if (snaps) {
+      if (about && e.evt?.shiftKey) {
+        const o = about();
+        const to = snapAlong(o, snapAngle(o.x, o.y, h.x(), h.y()), cmd(e.evt) ? [] : this.#lines, this.near);
+        this.guides(to.guides);
+        h.position(to.p);
+      } else if (snaps) {
         const by = this.#snapped({ x: h.x(), y: h.y(), w: 0, h: 0 }, e.evt);
         h.position({ x: h.x() + by.dx, y: h.y() + by.dy });
       }
@@ -549,7 +557,7 @@ export class Scene {
 
   /** Crop dimming, selection transformer and the drag handles. */
   renderUi = () => {
-    const { st, s } = this.ed;
+    const { st, s, text } = this.ed;
     const { uiLayer, tr, annLayer } = this;
     if (!uiLayer || !st.info) return;
     const { zoom, px } = st;
@@ -623,12 +631,15 @@ export class Scene {
         /** Where the turning handle goes: off the line's middle, on its upper side. */
         const beside = () => {
           const [dx, dy] = [live.x2 - live.x1, live.y2 - live.y1];
-          const k = (zoomed * (dx < 0 ? -1 : 1)) / (Math.hypot(dx, dy) || 1);
           const m = lineMid(live);
-          return { m, x: m.x + (dy * k || 0), y: m.y - (dx * k || (dy ? 0 : zoomed)) };
+          const off = labelReach(live);
+          const l = Math.hypot(dx, dy);
+          const [u, v] = l ? [((dx < 0 ? -1 : 1) * dy) / l, ((dx < 0 ? 1 : -1) * dx) / l] : [0, -1];
+          // The yellow one is on the middle, or on the edge of a label there, at the other side.
+          return { from: { x: m.x + u * off, y: m.y + v * off }, x: m.x + u * (off + zoomed), y: m.y + v * (off + zoomed), curve: { x: m.x - u * off, y: m.y - v * off } };
         };
         const at = beside();
-        const stalk = new Konva.Line({ name: "ui", points: [mid.x, mid.y, at.x, at.y], stroke: "#1E8CFF", strokeWidth: 1 / zoom, listening: false });
+        const stalk = new Konva.Line({ name: "ui", points: [at.from.x, at.from.y, at.x, at.y], stroke: "#1E8CFF", strokeWidth: 1 / zoom, listening: false });
         uiLayer.add(stalk);
         const ends: Konva.Circle[] = [];
         const turnBy = this.handle(at.x, at.y, "#FFFFFF", (p, shift) => {
@@ -643,23 +654,35 @@ export class Scene {
           const [x1, y1, x2, y2, hx, hy, cx = null, cy = null] = spin([a.x1, a.y1, a.x2, a.y2, at.x, at.y, ...c], mid, by);
           Object.assign(live, { x1, y1, x2, y2, cx, cy });
           turnBy.position({ x: hx, y: hy });
-          stalk.points([mid.x, mid.y, hx, hy]);
+          const k = labelReach(live) / (Math.hypot(hx - mid.x, hy - mid.y) || 1);
+          stalk.points([mid.x + (hx - mid.x) * k, mid.y + (hy - mid.y) * k, hx, hy]);
           ends[0].position({ x: x1, y: y1 });
           ends[1].position({ x: x2, y: y2 });
+          curve.position(beside().curve);
           redraw(live);
         }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { does: "turn" });
         const follow = () => {
           const q = beside();
           turnBy.position(q);
-          stalk.points([q.m.x, q.m.y, q.x, q.y]);
+          stalk.points([q.from.x, q.from.y, q.x, q.y]);
         };
-        const curve = this.handle(mid.x, mid.y, "#FFD60A", (p) => {
-          const c = ctrlThrough(live, p);
+        const curve = this.handle(at.curve.x, at.curve.y, "#FFD60A", (p) => {
+          const c = ctrlThrough(live, { x: p.x + mid.x - at.curve.x, y: p.y + mid.y - at.curve.y });
           live.cx = c.x;
           live.cy = c.y;
           follow();
           redraw(live);
         }, () => s.update(a.id, { cx: live.cx, cy: live.cy }));
+        // A double-click on it straightens the line. One on the line's middle picks the line first, so
+        // only the second click lands here: that's for the label, as it is while there's no bend.
+        let both = false;
+        curve.on("click", (e) => {
+          if (e.evt.detail === 2) {
+            if (both && a.cx != null) s.update(a.id, { cx: null, cy: null });
+            else text.start("label", 0, 0, a.id, a.text ?? "");
+          }
+          both = true;
+        });
         for (const end of [1, 2] as const) {
           ends.push(this.handle(end === 1 ? a.x1 : a.x2, end === 1 ? a.y1 : a.y2, "#FFFFFF", (p) => {
             // Keep the curve's shape: move the control point by half the end's movement.
@@ -670,10 +693,10 @@ export class Scene {
             }
             if (end === 1) Object.assign(live, { x1: p.x, y1: p.y });
             else Object.assign(live, { x2: p.x, y2: p.y });
-            curve.position(lineMid(live));
+            curve.position(beside().curve);
             follow();
             redraw(live);
-          }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { snaps: true }));
+          }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { snaps: true, about: () => (end === 1 ? { x: live.x2, y: live.y2 } : { x: live.x1, y: live.y1 }) }));
         }
       } else if (a.type === "magnify" && node) {
         const live = { ...$state.snapshot(a) } as MagnifyAnn;
@@ -784,6 +807,7 @@ export class Scene {
         st.selectedId = a.id;
         this.renderUi();
       } else if (a.type === "text" || a.type === "callout") text.start(a.type, a.x, a.y, a.id, a.text);
+      else if (a.type === "line") text.start("label", 0, 0, a.id, a.text ?? "");
     });
     /** The rest of the selection, which follows along. */
     let others: { n: Konva.Node; x: number; y: number }[] = [];

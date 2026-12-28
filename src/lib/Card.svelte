@@ -285,6 +285,7 @@
     const mine = shown;
     const ids = note ? [note.id] : all ? live.map((i) => i.id).reverse() : front ? [front.id] : [];
     if (!ids.length) return;
+    pressed = { x: e.screenX, y: e.screenY };
     problem = null;
     dragging = true;
     dragOut(e, {
@@ -297,6 +298,13 @@
         if (taken && (note || ids.length === live.length)) dismiss();
       },
     });
+  }
+
+  /** A click on the front picture opens it in the editor; a press that moved was a drag. The second
+   *  click of two is still on its way there. */
+  let pressed = { x: 0, y: 0 };
+  function click(e: MouseEvent) {
+    if (Math.hypot(e.screenX - pressed.x, e.screenY - pressed.y) < 4 && said !== SAID.edit) act("edit");
   }
 
   onMount(() => {
@@ -326,19 +334,20 @@
 <!-- svelte-ignore a11y_no_static_element_interactions: hovering only holds the countdown -->
 <div class="card" onmouseenter={() => (hovering = true)} onmouseleave={() => (hovering = false)}>
   {#if note}
-    {#key run}<CardNote info={note} scanning={landing !== "no"} scanned={() => (landing = "no")} {thumb} {savedAs} {problem} {dragging} {busy} {act} {drag} />{/key}
+    {#key run}<CardNote info={note} scanning={landing !== "no"} scanned={() => (landing = "no")} {thumb} {savedAs} {problem} {dragging} {busy} {act} {drag} {click} />{/key}
   {:else}
     <div class={["shot", landing, { filed: done, gliding: browse.gliding }]} {@attach browse.attach} onwheel={() => (landing = "no")}>
       <span class="spot" aria-hidden="true"></span>
       {#each items as c, i (c.id)}
-        <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Save does the same by button -->
+        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: mouse gestures; Edit and Save do the same by button -->
         <div
           class={["pic", { fly: i === 0 && landing !== "no", back: i > 0, dragging: dragging && (done || c === front) }]}
           style={done
             ? `transform:translate(${3 * live.indexOf(c)}px,${-5 * live.indexOf(c)}px) rotate(-3deg);opacity:${live.indexOf(c) < 4 ? 1 : 0};z-index:${Math.max(0, 4 - live.indexOf(c))}`
             : poseStyle(c.gone ? -1 : live.indexOf(c) - browse.pos, CARD_POSES)}
-          title={done ? `Drag all ${done} into another app or a folder` : "Drag into another app or a folder"}
+          title={done ? `Click to edit the front one, or drag all ${done} into another app or a folder` : "Click to edit, or drag into another app or a folder"}
           onpointerdown={(e) => drag(e)}
+          onclick={click}
         >
           {#if c.src}<span class="inside"><PilePicture src={c.src} w={c.w} h={c.h} perPoint={c.scale} cardW={168} cardH={104} seed={c.id} alt="Capture preview" /></span>{/if}
           {#if c.glow && c.id === newest}<NewGlow wait={c.glow} over={() => (c.glow = 0)} />{/if}

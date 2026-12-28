@@ -30,7 +30,7 @@
 </script>
 
 {#snippet bar(label: string, key: "distance" | "softness" | "strength", max: number, unit: string, k = 1)}
-  <SlideBar {label} value={now[key] * k} usual={base[key] * k} mixed={shadow.mixed(key)} min={0} {max} step={k > 1 ? 1 : 0.5} {unit} onstart={ed.s.beginLive} oninput={(v) => ed.s.setShadow({ [key]: v / k }, true)} onend={ed.s.endLive} />
+  <SlideBar {label} value={now[key] * k} usual={base[key] * k} mixed={shadow.mixed(key)} min={0} {max} step={k > 1 ? 1 : 0.5} {unit} onstart={ed.s.beginLive} oninput={(v) => ed.s.setShadow({ [key]: v / k }, true)} onend={ed.s.endLive} onback={ed.s.forgetLive} />
 {/snippet}
 
 <div class={["pair", { dim: !shadow.now }]} inert={!shadow.now}>

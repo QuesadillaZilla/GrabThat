@@ -3,9 +3,9 @@
 
 import type { AreaShape } from "./region";
 import { freeName, NAME_MAX, styleName } from "./styleNames";
-import type { Align, CalloutShape, Dash, FontId, Head, Shadow, StepSeq, StepShape, TailKind, Tool } from "./doc";
+import { noLabel, type Align, type CalloutShape, type Dash, type FontId, type Head, type LineLabel, type Shadow, type StepSeq, type StepShape, type TailKind, type Tool } from "./doc";
 
-export type LineStyle = { color: string; width: number; dash: Dash; start: Head; end: Head; /** Each end's head has its own size. */ startSize: number; headSize: number; taper: boolean; opacity: number; shadow: Shadow };
+export type LineStyle = LineLabel & { color: string; width: number; dash: Dash; start: Head; end: Head; /** Each end's head has its own size. */ startSize: number; headSize: number; taper: boolean; opacity: number; shadow: Shadow };
 export type ShapeStyle = { shape: "rect" | "rounded" | "ellipse" | "polygon"; color: string; fill: string | null; width: number; dash: Dash; opacity: number; shadow: Shadow };
 export type TextToolStyle = {
   color: string;
@@ -76,8 +76,8 @@ export type StyledTool = keyof Styles;
 export const isStyled = (t: Tool): t is StyledTool => t !== "select" && t !== "crop" && t !== "cut" && t !== "words";
 
 export const defaultStyles = (): Styles => ({
-  arrow: { color: "#FF3B30", width: 5, dash: "solid", start: "none", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: true },
-  line: { color: "#FF3B30", width: 4, dash: "solid", start: "none", end: "none", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false },
+  arrow: { color: "#FF3B30", width: 5, dash: "solid", start: "none", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false, ...noLabel() },
+  line: { color: "#FF3B30", width: 4, dash: "solid", start: "none", end: "none", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false, ...noLabel() },
   shape: { shape: "rounded", color: "#FF3B30", fill: null, width: 4, dash: "solid", opacity: 1, shadow: true },
   text: {
     color: "#FF3B30",
@@ -146,19 +146,19 @@ export type Quick<S> = { name: string; short?: string; style: Partial<S> };
  *  same color, so they're easy to tell apart (Spotlight's only darken). */
 export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
   arrow: [
-    { name: "Arrow", style: { color: R, start: "none", end: "arrow", taper: false, dash: "solid", width: 5 } },
-    { name: "Tapered", style: { color: O, start: "none", end: "arrow", taper: true, dash: "solid", width: 9 } },
-    { name: "Double", style: { color: K, start: "arrow", end: "arrow", taper: false, dash: "solid", width: 4 } },
-    { name: "Dashed", style: { color: G, start: "none", end: "open", taper: false, dash: "dash", width: 4 } },
-    { name: "Dotted", style: { color: B, start: "circle", end: "triangle", taper: false, dash: "dot", width: 4 } },
-    { name: "Pointer", style: { color: W, start: "circle", end: "arrow", taper: false, dash: "solid", width: 5, shadow: true } },
+    { name: "Plain", style: { color: R, start: "none", end: "arrow", taper: false, dash: "solid", width: 5, label: "none", shadow: false } },
+    { name: "Tapered", style: { color: O, start: "none", end: "arrow", taper: true, dash: "solid", width: 9, label: "none", shadow: true } },
+    { name: "Double", style: { color: K, start: "arrow", end: "arrow", taper: false, dash: "solid", width: 4, label: "none", shadow: true } },
+    { name: "Dashed", style: { color: G, start: "none", end: "open", taper: false, dash: "dash", width: 4, label: "none", shadow: true } },
+    { name: "Labeled", style: { color: B, start: "bar", end: "arrow", startSize: 1.1, headSize: 1.1, taper: false, dash: "solid", width: 9, label: "rounded", text: "+A", fill: null, textColor: null, font: "system", size: 35, bold: true, italic: false, underline: false, shadow: true } },
+    { name: "Pointer", style: { color: W, start: "circle", end: "arrow", taper: false, dash: "solid", width: 5, label: "none", shadow: true } },
   ],
   line: [
-    { name: "Line", style: { color: R, start: "none", end: "none", dash: "solid" } },
-    { name: "Dashed", style: { color: G, dash: "dash", start: "none", end: "none" } },
-    { name: "Dotted", style: { color: O, dash: "dot", start: "none", end: "none" } },
-    { name: "Measure", style: { color: B, dash: "solid", start: "bar", end: "bar", width: 3 } },
-    { name: "Dots", style: { color: K, dash: "solid", start: "circle", end: "circle", width: 3 } },
+    { name: "Line", style: { color: R, start: "none", end: "none", dash: "solid", label: "none" } },
+    { name: "Dashed", style: { color: G, dash: "dash", start: "none", end: "none", label: "none" } },
+    { name: "Dotted", style: { color: O, dash: "dot", start: "none", end: "none", label: "none" } },
+    { name: "Measure", style: { color: B, dash: "solid", start: "bar", end: "bar", width: 3, label: "none" } },
+    { name: "Dots", style: { color: K, dash: "solid", start: "circle", end: "circle", width: 3, label: "none" } },
   ],
   shape: [
     { name: "Frame", style: { shape: "rounded", color: R, fill: null, dash: "solid", width: 4 } },
@@ -224,9 +224,17 @@ export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
   area: [],
 };
 
+/** The label's settings on a line. */
+export const LABEL_KEYS = Object.keys(noLabel());
+/** A look without what doesn't show: the settings of a label that's off. */
+export const seenLook = (t: StyledTool, look: Look): Look => ((t === "arrow" || t === "line") && look.label === "none" ? { ...look, ...noLabel() } : look);
+
+/** What a style is known by: all it sets but a label's words, which are each arrow's own. */
+export const styleKeys = (style: Look) => Object.keys(style).filter((k) => k !== "text");
+
 /** Whether a look has everything a Quick Style sets. */
 export function hasStyle(look: Look, style: Look): boolean {
-  const keys = Object.keys(style);
+  const keys = styleKeys(style);
   const upper = (l: Look) => Object.fromEntries(keys.map((k) => [k, typeof l[k] === "string" && l[k].startsWith("#") ? l[k].toUpperCase() : (l[k] ?? null)]));
   return sameLook(upper(look), upper(style));
 }

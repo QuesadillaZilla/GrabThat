@@ -25,7 +25,7 @@
 </script>
 
 {#each ADJUSTS as a (a.key)}
-  <SlideBar middle label={a.label} icon={ICONS[a.key]} value={ed.st.doc.adjust[a.key]} min={-a.max} max={a.max} usual={0} onstart={s.beginLive} oninput={(v) => s.setAdjust({ [a.key]: v }, true)} onend={s.endLive} />
+  <SlideBar middle label={a.label} icon={ICONS[a.key]} value={ed.st.doc.adjust[a.key]} min={-a.max} max={a.max} usual={0} onstart={s.beginLive} oninput={(v) => s.setAdjust({ [a.key]: v }, true)} onend={s.endLive} onback={s.forgetLive} />
 {/each}
 <button
   class="btn"

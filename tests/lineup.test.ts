@@ -15,6 +15,7 @@ registerHooks({
   },
 });
 const { alignMoves, linesOf, placeMove, snapAlong, snapCorner, snapMove, snapPoint, snapResize, spaceMoves } = await import("../src/lib/editor/lineup.ts");
+const { snapAngle } = await import("../src/lib/editor/doc.ts");
 
 const box = (x, y, w, h) => ({ x, y, w, h });
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 0.01, `${msg ?? ""} ${a} is not ${b}`);
@@ -161,4 +162,13 @@ test("drawing a line at 45°: it reaches the guide without turning", () => {
   assert.equal(guides.length, 1);
   const flat = snapAlong({ x: 0, y: 103 }, { x: 96, y: 103 }, lines, 6);
   assert.deepEqual(flat.p, { x: 100, y: 103 }, "a level line isn't pulled off its level");
+});
+
+test("⇧ on the end of a line: the nearest 15°, as long as it was", () => {
+  for (const [at, to] of [[4, 0], [11, 15], [33, 30], [50, 45], [64, 60], [70, 75], [86, 90], [-100, -105]]) {
+    const [r, t] = [at, to].map((d) => (d * Math.PI) / 180);
+    const p = snapAngle(10, 20, 10 + 200 * Math.cos(r), 20 + 200 * Math.sin(r));
+    near(p.x, 10 + 200 * Math.cos(t), `${at}°`);
+    near(p.y, 20 + 200 * Math.sin(t), `${at}°`);
+  }
 });

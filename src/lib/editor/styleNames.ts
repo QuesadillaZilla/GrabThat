@@ -40,6 +40,8 @@ export function styleName(t: StyledTool, look: Look): string {
   switch (t) {
     case "arrow":
     case "line":
+      if (look.label !== "none" && typeof look.text === "string" && look.text.trim()) return look.text.trim().slice(0, NAME_MAX);
+      return say(color, dash, t);
     case "text":
     case "step":
       return say(color, dash, t);

@@ -47,10 +47,35 @@ pub fn display_under_cursor() -> Result<(Display, Monitor), String> {
 /// Grabs a whole display at native resolution: ScreenCaptureKit first, the deprecated
 /// CoreGraphics path (via xcap) only if that fails.
 pub(super) fn grab(display: &Display, monitor: &Monitor) -> Result<RgbaImage, String> {
+    grab_with(
+        display,
+        monitor,
+        #[cfg(target_os = "macos")]
+        None,
+    )
+}
+
+/// The same, and the picture goes up over the display the moment it's taken (`macos::put_up_still`),
+/// so what moves on it stops there and not when the capture screen has drawn itself.
+pub(super) fn freeze(app: &AppHandle, display: &Display, monitor: &Monitor) -> Result<RgbaImage, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let (on, d) = (app.clone(), *display);
+        let seen: crate::sck::Seen = std::sync::Arc::new(move |shot| crate::macos::put_up_still(&on, shot, (d.x, d.y, d.w, d.h)));
+        grab_with(display, monitor, Some(seen))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        grab_with(display, monitor)
+    }
+}
+
+fn grab_with(display: &Display, monitor: &Monitor, #[cfg(target_os = "macos")] seen: Option<crate::sck::Seen>) -> Result<RgbaImage, String> {
     #[cfg(target_os = "macos")]
     {
         let (pw, ph) = ((display.w * display.scale).round() as u32, (display.h * display.scale).round() as u32);
-        match crate::sck::capture_display(display.id, pw, ph) {
+        match crate::sck::capture_display(display.id, pw, ph, seen) {
             Ok(img) => return Ok(img),
             Err(e) => log::warn!("ScreenCaptureKit capture failed ({e}); falling back to CoreGraphics"),
         }
@@ -123,6 +148,7 @@ pub(super) fn restore_focus(pid: Option<i32>) {
 pub(super) fn windows_on(display: &Display) -> Vec<OverlayWindow> {
     #[cfg(target_os = "macos")]
     {
+        let covers = crate::macos::covering_windows();
         crate::macos::list_windows()
             .into_iter()
             .filter_map(|w| {
@@ -139,6 +165,7 @@ pub(super) fn windows_on(display: &Display) -> Vec<OverlayWindow> {
                     h: y1 - y0,
                     app: w.app,
                     title: w.title,
+                    clear: crate::macos::is_clear(&covers, w.id),
                 })
             })
             .collect()

@@ -98,7 +98,7 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
     let (app_name, app_pid) = front_app();
     let (display, monitor) = display_under_cursor()?;
     let pointer = Pointer::now();
-    let image = grab(&display, &monitor)?;
+    let image = freeze(app, &display, &monitor)?;
     let windows = windows_on(&display);
     log::info!(
         "froze {}x{} px display in {} ms",
@@ -535,6 +535,8 @@ pub fn finish_window(app: &AppHandle, id: u32, delay: Option<u32>) -> Result<(),
     let win = frozen.windows.iter().find(|w| w.id == id).cloned().ok_or("that window is not on this screen")?;
     let d = frozen.display;
     let rect = (d.x + win.x, d.y + win.y, win.w, win.h);
+    #[cfg(target_os = "macos")]
+    let clear = win.clear && !crate::macos::under_dock(rect);
     let app = app.clone();
     // ScreenCaptureKit blocks while it works: keep it off the main thread.
     std::thread::spawn(move || {
@@ -559,6 +561,18 @@ pub fn finish_window(app: &AppHandle, id: u32, delay: Option<u32>) -> Result<(),
         #[cfg(not(target_os = "macos"))]
         let live: Result<RgbaImage, String> = Err("not supported".into());
         let alone = live.is_ok();
+        // Without a countdown it's the window as it was when the screen froze: that has what shows
+        // of it, and the live picture its shape and shadow. If something was over it, it's live.
+        #[cfg(target_os = "macos")]
+        let live = live.map(|mut img| {
+            if delay.is_none() && clear {
+                let s = frozen.image.width() as f64 / d.w;
+                let whole = crate::macos::list_windows().iter().find(|w| w.id == id).map(|w| (w.x - d.x, w.y - d.y, w.w, w.h));
+                let done = whole.is_some_and(|at| as_frozen(&mut img, &frozen.image, at, s));
+                log::info!("the window is {}", if done { "as it was when the screen froze" } else { "live: its frozen picture doesn't match" });
+            }
+            img
+        });
         let img = live.unwrap_or_else(|e| {
             log::warn!("window capture failed ({e}); cutting it out of the frozen screen");
             let s = frozen.image.width() as f64 / d.w;
@@ -580,6 +594,29 @@ pub fn finish_window(app: &AppHandle, id: u32, delay: Option<u32>) -> Result<(),
         }
     });
     Ok(())
+}
+
+/// Puts what the frozen display shows of a window into a live picture of it and its shadow, which
+/// keeps its round, see-through edges. `at` is the window on the display in points, `s` pixels a
+/// point. False, with the picture as it was, if the window isn't all on the display or has changed size.
+fn as_frozen(img: &mut RgbaImage, screen: &RgbaImage, at: (f64, f64, f64, f64), s: f64) -> bool {
+    let (x, y, w, h) = ((at.0 * s).round(), (at.1 * s).round(), (at.2 * s).round(), (at.3 * s).round());
+    if x < 0.0 || y < 0.0 || x + w > screen.width() as f64 || y + h > screen.height() as f64 {
+        return false;
+    }
+    let Some((ox, oy, ow, oh)) = crate::sck::opaque_box(img) else { return false };
+    if (ow as f64 - w).abs() > 2.0 || (oh as f64 - h).abs() > 2.0 {
+        return false;
+    }
+    for dy in 0..oh.min(h as u32) {
+        for dx in 0..ow.min(w as u32) {
+            let p = img.get_pixel_mut(ox + dx, oy + dy);
+            if p[3] == 255 {
+                *p = *screen.get_pixel(x as u32 + dx, y as u32 + dy);
+            }
+        }
+    }
+    true
 }
 
 /// The pointer on a window captured alone. The window sits inside the picture with its shadow
@@ -623,6 +660,8 @@ pub fn cancel_region(app: &AppHandle) {
 pub(super) fn hide_overlay(app: &AppHandle) {
     if let Some(o) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = o.hide();
+        #[cfg(target_os = "macos")]
+        let _ = app.run_on_main_thread(crate::macos::take_down_still);
         // It can let go of the frozen screen now.
         let _ = o.emit("overlay:hidden", ());
         super::idle::swap_later(app);
@@ -652,6 +691,53 @@ mod tests {
         };
         assert_eq!(window_origin(&window(10, 6, 100, 80, 255), 100.0, 80.0), (10.0, 6.0));
         assert_eq!(window_origin(&window(10, 6, 100, 80, 200), 100.0, 80.0), (10.0, 10.0), "see-through: centered");
+    }
+
+    #[test]
+    fn a_window_is_taken_from_the_frozen_screen() {
+        let screen = RgbaImage::from_fn(200, 160, |x, y| image::Rgba([x as u8, y as u8, 7, 255]));
+        // A 100×80 px window with a shadow around it and a see-through corner.
+        let live = RgbaImage::from_fn(120, 100, |x, y| {
+            let on = (10..110).contains(&x) && (6..86).contains(&y);
+            image::Rgba([200, 200, 200, if !on { 40 } else if x == 10 && y == 6 { 90 } else { 255 }])
+        });
+        let mut img = live.clone();
+        assert!(as_frozen(&mut img, &screen, (20.0, 15.0, 50.0, 40.0), 2.0));
+        assert_eq!(img.get_pixel(11, 6).0, [41, 30, 7, 255]);
+        assert_eq!(img.get_pixel(109, 85).0, [139, 109, 7, 255]);
+        assert_eq!((img.get_pixel(10, 6), img.get_pixel(0, 0)), (live.get_pixel(10, 6), live.get_pixel(0, 0)), "its edge and shadow stay");
+        for at in [(80.0, 15.0, 50.0, 40.0), (-5.0, 15.0, 50.0, 40.0), (20.0, 15.0, 40.0, 40.0)] {
+            let mut img = live.clone();
+            assert!(!as_frozen(&mut img, &screen, at, 2.0) && img == live);
+        }
+    }
+
+    /// Needs Screen Recording: cargo test -- --ignored --nocapture real_windows
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "macos")]
+    fn real_windows_line_up_with_the_frozen_screen() {
+        let (d, m) = display_under_cursor().unwrap();
+        let screen = grab(&d, &m).unwrap();
+        let s = screen.width() as f64 / d.w;
+        let all = crate::macos::list_windows();
+        for w in windows_on(&d).iter().take(8) {
+            let at = all.iter().find(|a| a.id == w.id).map(|a| (a.x - d.x, a.y - d.y, a.w, a.h)).unwrap();
+            for shadow in [true, false] {
+                let Ok(live) = crate::sck::capture_window(w.id, shadow) else { continue };
+                // How much differs in place, and a pixel off each way, which should be worse.
+                let differs = |dx: f64, dy: f64| {
+                    let mut img = live.clone();
+                    if !as_frozen(&mut img, &screen, (at.0 + dx / s, at.1 + dy / s, at.2, at.3), s) {
+                        return None;
+                    }
+                    let solid = || live.pixels().zip(img.pixels()).filter(|(a, _)| a[3] == 255);
+                    let off = solid().filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 24)).count();
+                    Some((off as f64 * 1000.0 / solid().count().max(1) as f64).round() / 10.0)
+                };
+                println!("window {}, clear {}, shadow {shadow}: {:?}% differs; a pixel off: {:?}", w.id, w.clear, differs(0.0, 0.0), [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].map(|(x, y)| differs(x, y)));
+            }
+        }
     }
 
     #[test]

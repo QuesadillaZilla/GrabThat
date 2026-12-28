@@ -15,7 +15,7 @@ registerHooks({
   },
 });
 const { colorName, freeName, styleName } = await import("../src/lib/editor/styleNames.ts");
-const { defaultStyles, hasStyle, isNewLook, pickLook, QUICK, quickOf, readSaved, toSave, usualLook } = await import("../src/lib/editor/styles.ts");
+const { defaultStyles, hasStyle, isNewLook, pickLook, QUICK, quickOf, readSaved, seenLook, toSave, usualLook } = await import("../src/lib/editor/styles.ts");
 
 test("a saved look keeps only the settings its tool has", () => {
   const look = pickLook("arrow", { color: "#FF0000", x: 5, id: "a", points: [1] }, { width: 9 });
@@ -99,4 +99,17 @@ test("a saved arrow from when both heads had one size keeps it at both ends", ()
   const { startSize: _, ...old } = { ...defaultStyles().arrow, headSize: 1.8 };
   const { look } = readSaved({ arrow: [old] }).arrow[0];
   assert.deepEqual([look.startSize, look.headSize], [1.8, 1.8]);
+});
+
+test("a label's look is saved with its words, and one that's off doesn't count", () => {
+  const labeled = QUICK.arrow.find((q) => q.name === "Labeled").style;
+  const look = pickLook("arrow", { ...defaultStyles().arrow, ...labeled });
+  // Other words are still the Labeled style, but can be kept as one of your own.
+  assert.ok(hasStyle({ ...look, text: "Click" }, labeled));
+  assert.ok(isNewLook("arrow", { ...look, text: "Click" }, []));
+  assert.equal(styleName("arrow", { ...look, text: "Click" }), "Click");
+  assert.equal(styleName("arrow", defaultStyles().arrow), "Red arrow");
+  // Taken off again: only the line is left.
+  const off = seenLook("arrow", { ...defaultStyles().arrow, text: "Click", size: 60 });
+  assert.deepEqual(off, defaultStyles().arrow);
 });

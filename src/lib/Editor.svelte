@@ -31,6 +31,7 @@
   import TallMap from "./editor/TallMap.svelte";
   import ColorMixer from "./editor/ColorMixer.svelte";
   import Dropper from "./editor/Dropper.svelte";
+  import CanvasEdge from "./editor/CanvasEdge.svelte";
   import TextOverlay from "./editor/TextOverlay.svelte";
   import ZoomMenu from "./editor/ZoomMenu.svelte";
   import Toolbar from "./editor/Toolbar.svelte";
@@ -305,7 +306,9 @@
 
   <div class="body" style:--side="{view.sideW(st.panelOpen && !view.narrow)}px">
     <div class="canvas" style:bottom="-{st.footH}px">
-      <div class="stage" id="stage" bind:this={view.host}></div>
+      <CanvasEdge {ed} />
+      <!-- A layer of its own only while there's a picture to see: 20 MB either way (CanvasEdge.svelte). -->
+      <div class="stage" id="stage" style:will-change={info && ws.view !== "library" ? "transform" : null} bind:this={view.host}></div>
       {#if !info}
         <div class="nothing" style:bottom="{st.footH}px">
           <div class={["start", { dropping }]}>

@@ -49,6 +49,16 @@ export function headSvg(kind: Head, side: "start" | "end"): string {
   return svg(42, 16, `<path d="${line}" stroke-width="2"/>${headAt(kind, tip, end ? 1 : -1)}`);
 }
 
+/** A line with a label: the box around it, or none. */
+export const labelSvg = (label: string) =>
+  svg(
+    42,
+    16,
+    label === "none"
+      ? `<path d="M4 8H38" stroke-width="2"/>`
+      : `<path d="M3 8H${label === "words" ? 11 : 10}M${label === "words" ? 31 : 32} 8H39" stroke-width="2"/>${label === "words" ? "" : `<rect x="11" y="1.5" width="20" height="13" rx="${label === "pill" ? 6.5 : label === "square" ? 0.5 : 3.5}" stroke-width="1.8"/>`}<path d="M18 11.2L21 4.8L24 11.2M19.1 9.2H22.9" stroke-width="1.4"/>`,
+  );
+
 export const blurSvg = (mode: string) =>
   mode === "noise"
     ? svg(28, 20, `<g fill="currentColor" stroke="none">${Array.from({ length: 40 }, (_, i) => `<rect x="${4 + (i % 8) * 2.5}" y="${4 + Math.floor(i / 8) * 2.5}" width="2.5" height="2.5" opacity="${[0.9, 0.25, 0.6, 0.4, 0.75][(i * i + i * 3) % 5]}"/>`).join("")}</g>`)

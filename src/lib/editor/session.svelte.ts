@@ -5,14 +5,14 @@
 import { neverClear, solid } from "./color";
 import type { Adjust } from "./adjust";
 import { reshade, type OwnShadow, type Shadow } from "./shadow";
-import { DIM, emptyDoc, Histories, History, inkOn, insertAnn, moveAnn, reorderAnns, newId, raiseBlur, shareDim, upgradeDoc, type Ann, type Doc } from "./doc";
+import { DIM, emptyDoc, Histories, History, inkOn, insertAnn, moveAnn, reorderAnns, newId, raiseBlur, shareDim, upgradeDoc, type Ann, type Doc, type LabelShape, type LineLabel } from "./doc";
 import { KEPT, POINT_FIELDS, SIDES, type EffectPreset } from "./effects";
 import { alignMoves, around, spaceMoves, type AlignTo } from "./lineup";
 import { calloutTextHeight, lineBox, textSize } from "./render";
 import { copies, kindOf, mates, sharedKey, tidyGroups, unitsOf } from "./several";
 import { canFollow, fromRows, ROOM } from "./region";
 import type { FollowTool } from "./state.svelte";
-import type { StyledTool } from "./styles";
+import { LABEL_KEYS, type StyledTool } from "./styles";
 import { LEN, toolOf } from "./tools";
 import { hasAngle, sameTurn, setAngle, turnBy, turnDoc, turnRect, type TurnOp } from "./turn";
 import type { Ed } from "./ed.svelte";
@@ -48,6 +48,8 @@ export class Session {
   #parked = new Histories();
   #liveSnap: string | null = null;
   #liveFollow: (() => void) | null = null;
+  /** The undo step of the live edit that just ended: `histTick` as it was then. */
+  #liveStep: number | null = null;
   #liveRelease = () => setTimeout(() => this.endLive(), 0); // after the slider's own `change`
 
   canUndo = $derived(this.histTick >= 0 && this.#history.canUndo);
@@ -132,10 +134,13 @@ export class Session {
   // edit also ends when the pointer or key is let go: it must never stay open, or autosave
   // stops and its snapshot leaks into another capture's history.
 
-  beginLive = () => {
+  /** `hold`: until `endLive`, as while words are typed in the panel, not until a key is let go. */
+  beginLive = (hold: unknown = false) => {
     if (this.#liveSnap) return;
     this.#liveFollow = this.ed.view.followPage();
     this.#liveSnap = this.snap();
+    this.#liveStep = null;
+    if (hold === true) return;
     window.addEventListener("pointerup", this.#liveRelease, true);
     window.addEventListener("keyup", this.#liveRelease, true);
     window.addEventListener("blur", this.#liveRelease);
@@ -151,9 +156,17 @@ export class Session {
     if (was && was !== this.snap()) {
       this.#history.push(was);
       this.ed.st.sinceToast++;
-      this.histTick++;
+      this.#liveStep = ++this.histTick;
       follow?.();
     }
+  };
+  /** Takes back the live edit that just ended, and forgets it: neither undo nor redo has it. */
+  forgetLive = () => {
+    if (this.#liveStep !== this.histTick) return;
+    const prev = this.#history.forget();
+    if (!prev) return;
+    this.ed.st.sinceToast--;
+    this.#restore(prev);
   };
   /** Takes back everything since the live edit began. */
   cancelLive = () => {
@@ -413,6 +426,25 @@ export class Session {
     } else this.commit(apply);
   };
 
+  /** Changes the label of a line, or only its words, on the selection and as the tool's default. Words
+   *  put a label there, and a label has some words to start with. */
+  setLabel(to: { label?: LabelShape; text?: string }, live = false) {
+    const { st } = this.ed;
+    const t = st.panelTool;
+    const given = (a: Partial<LineLabel>) => ({
+      ...to,
+      ...(to.text && !to.label && (a.label ?? "none") === "none" ? { label: "rounded" as const } : {}),
+      ...(to.label && to.label !== "none" && to.text === undefined && !a.text?.trim() ? { text: "Label" } : {}),
+    });
+    if (t === "arrow" || t === "line") Object.assign(st.styles[t], given(st.styles[t]));
+    const patches = st.picked.flatMap((a) => (a.type === "line" ? [[a.id, given(a)] as const] : []));
+    if (!patches.length) return;
+    if (live) {
+      this.live((d) => patches.forEach(([id, p]) => patchAnn(d, id, p)));
+      this.ed.scene.render();
+    } else this.updateEach(patches);
+  }
+
   /** Changes some settings of the shadow, on everything selected that has one on, and as the
    *  tool's default. Each keeps its other settings. */
   setShadow(to: Partial<OwnShadow>, live = false) {
@@ -435,7 +467,9 @@ export class Session {
     const patches = st.picked
       .filter((a) => toolOf(a) === t)
       .map((a) => {
-        const keys = Object.entries(style).filter(([k]) => k !== "draw" && !(k === "shape" && a.type === "pen"));
+        // An arrow's words stay its own: a style without a label only hides them, for when it has one again.
+        const kept = (k: string) => a.type === "line" && ((style.label === "none" && k !== "label" && LABEL_KEYS.includes(k)) || (k === "text" && !!a.text?.trim()));
+        const keys = Object.entries(style).filter(([k]) => k !== "draw" && !(k === "shape" && a.type === "pen") && !kept(k));
         return [a.id, Object.assign({}, ...keys.map(([k, v]) => this.#patchFor(a, k, v))) as Record<string, unknown>] as const;
       });
     if (patches.length) this.commit((d) => patches.forEach(([id, p]) => patchAnn(d, id, p)));

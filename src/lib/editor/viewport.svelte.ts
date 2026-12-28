@@ -28,6 +28,8 @@ export class Viewport {
   host = $state<HTMLDivElement>();
   panelEl = $state<HTMLElement>();
   mapEl = $state<HTMLElement>();
+  /** The line around the picture (CanvasEdge.svelte). */
+  edgeEl = $state<HTMLElement>();
   /** A small window: the side panel starts closed up, and opens over the picture. */
   narrow = $state(small.matches);
   /** How big the side panel is drawn (Settings). */
@@ -125,19 +127,22 @@ export class Viewport {
     scene.render();
   };
 
-  #swing: Animation | null = null;
+  #swing: Animation[] = [];
   /** After a turn or flip, and once it's drawn: the picture swings into place from how it was,
    *  `was` being the zoom then. Only the finished canvases move, so nothing is drawn again. */
   swing(op: TurnOp, was: number) {
     const { st } = this.ed;
-    this.#swing?.cancel();
+    for (const a of this.#swing) a.cancel();
     if (!this.#stage || still()) return;
     const o = st.viewed();
     const at = this.#stage.position();
     const from = op === "side" ? "scaleX(-1)" : op === "down" ? "scaleY(-1)" : `rotate(${op === "right" ? -90 : 90}deg) scale(${was / st.zoom})`;
-    const el = this.#stage.content;
-    el.style.transformOrigin = `${at.x + (o.x + o.w / 2) * st.zoom}px ${at.y + (o.y + o.h / 2) * st.zoom}px`;
-    this.#swing = el.animate([{ transform: from }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(0.3, 0, 0.2, 1)" });
+    const origin = `${at.x + (o.x + o.w / 2) * st.zoom}px ${at.y + (o.y + o.h / 2) * st.zoom}px`;
+    this.#swing = [this.#stage.content, this.edgeEl].flatMap((el) => {
+      if (!el) return [];
+      el.style.transformOrigin = origin;
+      return el.animate([{ transform: from }, { transform: "none" }], { duration: 240, easing: "cubic-bezier(0.3, 0, 0.2, 1)" });
+    });
   }
 
   fitWidth() {

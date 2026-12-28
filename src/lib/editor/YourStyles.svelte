@@ -14,7 +14,7 @@
   const st = $derived(ed.st);
   const own = $derived(ed.own.of(t));
   const look = (o: Own) => ({ ...st.styles[t], ...o.look }) as Styles[StyledTool];
-  const failed = (e: unknown) => st.flash(`Couldn't save your styles: ${e}`, 5000);
+  const failed = (e: unknown) => st.flash(`Couldn't save your looks: ${e}`, 5000);
 
   let grid = $state<HTMLElement>();
 
@@ -120,7 +120,7 @@
   }}
 />
 
-<h2><HeadIcon name="yours" />Your styles</h2>
+<h2><HeadIcon name="yours" />Your looks</h2>
 <div class={["quick", t, { scenes: SCENES.includes(t) }]} style:--n={3} bind:this={grid}>
   {#each shown as o (o)}
     <div class={["own", { held: drag?.o === o && drag.to >= 0 }]} style:transform={drag?.o === o && drag.to >= 0 ? `translate(${drag.dx / menuScale()}px, ${drag.dy / menuScale()}px)` : undefined}>
@@ -132,7 +132,7 @@
             bind:value={draft}
             maxlength={NAME_MAX}
             spellcheck="false"
-            aria-label="Name of this style"
+            aria-label="Name of this look"
             onblur={done}
             onkeydown={(e) => {
               e.stopPropagation();
@@ -145,7 +145,7 @@
         <button
           class={["q", faint(t, look(o)), { on: mine === o }]}
           title="{o.name}. Double-click to rename"
-          aria-label="{o.name}, your style"
+          aria-label="{o.name}, your look"
           aria-pressed={mine === o}
           onpointerdown={(e) => grab(e, o)}
           onclick={() => {
@@ -158,7 +158,7 @@
           {@html quickSvg(t, look(o))}
           <span>{o.name}</span>
         </button>
-        <button class="x" title="Remove this style" aria-label="Remove {o.name}" onclick={() => forget(o)}><CloseX /></button>
+        <button class="x" title="Remove this look" aria-label="Remove {o.name}" onclick={() => forget(o)}><CloseX /></button>
       {/if}
     </div>
   {/each}

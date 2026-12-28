@@ -21,6 +21,7 @@
     busy,
     act,
     drag,
+    click,
   }: {
     info: Done;
     thumb: string | null;
@@ -36,6 +37,7 @@
     busy: boolean;
     act: (a: Action) => void;
     drag: (e: PointerEvent) => void;
+    click: (e: MouseEvent) => void;
   } = $props();
 
   /** More than this doesn't fit beside a full-size picture. */
@@ -67,8 +69,8 @@
         <!-- Its entrance is only for a scan; the class stays, or the slip would come in again. -->
         {#if thumb || !scanning}<div class={["pic", { peel: thumb }]} style={poseStyle(0, CARD_POSES)} onanimationend={scanned}><Slip text={info.text ?? ""} /></div>{/if}
       {:else}
-        <!-- svelte-ignore a11y_no_static_element_interactions: a mouse gesture; Save does the same by button -->
-        <div class={["pic", "grab", { dragging }]} style={poseStyle(0, CARD_POSES)} title="Drag into another app or a folder" onpointerdown={drag}>
+        <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: mouse gestures; Edit and Save do the same by button -->
+        <div class={["pic", "grab", { dragging }]} style={poseStyle(0, CARD_POSES)} title="Click to edit, or drag into another app or a folder" onpointerdown={drag} onclick={click}>
           {#if thumb}<PilePicture src={thumb} w={info.width} h={info.height} perPoint={info.scale} cardW={168} cardH={104} seed={info.id} alt="Capture preview" />{/if}
         </div>
         {#if info.problem && !savedAs}<span class="badge">{@render icon("M12 6v7M12 17v.01", 18)}</span>{/if}

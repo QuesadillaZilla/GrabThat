@@ -11,11 +11,11 @@
   async function keep() {
     try {
       const own = await ed.own.add(t, st.lookOf(t));
-      st.flash(own ? `Added as "${own.name}". Double-click it to rename` : "That look is already in your styles", 4000);
+      st.flash(own ? `Added as "${own.name}". Double-click it to rename` : "That look is already in your looks", 4000);
     } catch (e) {
-      st.flash(`Couldn't save your styles: ${e}`, 5000);
+      st.flash(`Couldn't save your looks: ${e}`, 5000);
     }
   }
 </script>
 
-{#if fresh}<button class="link" title="Keep the current look as a Quick Style of your own" onclick={keep}>Save Style</button>{/if}
+{#if fresh}<button class="link" title="Keep the current look as one of your own" onclick={keep}>Save Look</button>{/if}

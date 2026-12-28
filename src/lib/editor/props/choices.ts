@@ -2,7 +2,7 @@
 
 import { SEAMS } from "../cutout";
 import { HEADS } from "../doc";
-import { blurSvg, cutSvg, dashSvg, headSvg, highlightSvg, lens, marquee, seamSvg, softShape, softSvg, solidShape, spotShape, type Choice } from "../panel/icons";
+import { blurSvg, cutSvg, dashSvg, headSvg, highlightSvg, labelSvg, lens, marquee, seamSvg, softShape, softSvg, solidShape, spotShape, type Choice } from "../panel/icons";
 import type { Ed } from "../ed.svelte";
 
 const pics = (list: [id: string, label: string, name?: string][], draw: (id: string) => string): Choice[] => list.map(([id, label, name]) => ({ id, label, name, svg: draw(id) }));
@@ -10,6 +10,7 @@ const pics = (list: [id: string, label: string, name?: string][], draw: (id: str
 export const DASHES = pics([["solid", "Solid"], ["dash", "Dashed"], ["dot", "Dotted"]], (id) => dashSvg(id as "solid"));
 export const STARTS: Choice[] = HEADS.map((h) => ({ id: h.id, label: h.label, svg: headSvg(h.id, "start") }));
 export const ENDS: Choice[] = HEADS.map((h) => ({ id: h.id, label: h.label, svg: headSvg(h.id, "end") }));
+export const LABELS = pics([["none", "No label", "None"], ["rounded", "Rounded"], ["pill", "Pill"], ["square", "Square"], ["words", "Words only", "Words"]], labelSvg);
 
 const FOUR: [string, string, string?][] = [["rect", "Rectangle"], ["rounded", "Rounded rectangle", "Rounded"], ["ellipse", "Ellipse"], ["polygon", "Polygon"]];
 export const SHAPES = pics(FOUR, softShape);

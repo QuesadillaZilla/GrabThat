@@ -2,7 +2,7 @@
 // marquees for the Select tool and the crop, and Cut Out's bands.
 
 import Konva from "konva";
-import { bounds, dragRect, newId, snap45, type Ann, type Rect, type Tool } from "./doc";
+import { bounds, dragRect, newId, snapAngle, type Ann, type Rect, type Tool } from "./doc";
 import { applyCut, removeCuts, seamSize, type Cut } from "./cutout";
 import { draft } from "./draft";
 import { snapAlong, snapCorner, snapMove, snapPoint, type Guide, type Line } from "./lineup";
@@ -108,7 +108,7 @@ export class Pointer {
   #end(kind: Tool, from: P, p: P, shift: boolean, lines: Line[]): { p: P; guides: Guide[] } | null {
     const { st, scene } = this.ed;
     const line = kind === "arrow" || kind === "line" || (kind === "highlighter" && st.styles.highlighter.draw === "line");
-    if (line) return shift ? snapAlong(from, snap45(from.x, from.y, p.x, p.y), lines, scene.near) : snapPoint(p, lines, scene.near);
+    if (line) return shift ? snapAlong(from, snapAngle(from.x, from.y, p.x, p.y, kind === "highlighter" ? 45 : 15), lines, scene.near) : snapPoint(p, lines, scene.near);
     if (kind === "callout") {
       // By its bubble, once it's away from what it points at.
       const a = this.#draft(kind, from.x, from.y, p, shift);

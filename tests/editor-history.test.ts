@@ -18,6 +18,16 @@ const { Histories, History, reorderAnns } = await import("../src/lib/editor/doc.
 
 const snap = (n: number, len = 10) => String(n).padEnd(len, ".");
 
+test("a forgotten step can't be undone or redone", () => {
+  const h = new History();
+  h.push("a");
+  h.push("b");
+  assert.equal(h.forget(), "b");
+  assert.equal(h.canRedo, false);
+  assert.equal(h.undo("b"), "a");
+  assert.equal(h.forget(), null);
+});
+
 test("undo and redo walk the snapshots back and forth", () => {
   const h = new History();
   h.push("a");

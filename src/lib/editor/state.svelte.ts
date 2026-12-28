@@ -10,7 +10,7 @@ import type { Paper } from "./redact";
 import type { Seam } from "./cutout";
 import type { Found } from "./redactScan.svelte";
 import { mates, sharedKey } from "./several";
-import { defaultStyles, isStyled, pickLook, type Look, type StyledTool, type Styles } from "./styles";
+import { defaultStyles, isStyled, pickLook, seenLook, type Look, type StyledTool, type Styles } from "./styles";
 import { LEN, toolOf } from "./tools";
 import { Session } from "./session.svelte";
 
@@ -33,7 +33,8 @@ export type Sel = Rect & { mask?: Mask };
 
 export type TextEdit = {
   id: string | null;
-  kind: "text" | "callout";
+  /** "label": the words on a line. */
+  kind: "text" | "callout" | "label";
   x: number;
   y: number;
   value: string;
@@ -89,7 +90,7 @@ export class EditorState {
   /** Each tool's look right after a Quick Style was used, so it isn't offered for saving. */
   applied = $state.raw<Partial<Record<StyledTool, Look>>>({});
   /** The look the panel shows for a tool, with all its settings. */
-  lookOf = (t: StyledTool): Look => pickLook(t, $state.snapshot(this.vals) as Look, $state.snapshot(this.styles[t]) as Look);
+  lookOf = (t: StyledTool): Look => seenLook(t, pickLook(t, $state.snapshot(this.vals) as Look, $state.snapshot(this.styles[t]) as Look));
   polyPts = $state<number[] | null>(null);
   area = $state<Sel | null>(null);
   /** Image size after cuts: the space annotations and the crop live in. */

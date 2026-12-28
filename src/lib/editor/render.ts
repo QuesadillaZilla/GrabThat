@@ -13,12 +13,14 @@ import { Context as KonvaContext, type Context } from "konva/lib/Context";
 import {
   bounds,
   fontCss,
+  hasLabel,
   inkOn,
   type Ann,
   type CalloutAnn,
   type Dash,
   type Head,
   type LineAnn,
+  type LineLabel,
   type MagnifyAnn,
   type Point,
   type Rect,
@@ -247,7 +249,81 @@ const quad = (p0: Point, c: Point, p1: Point, t: number) => ({
   y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * c.y + t * t * p1.y,
 });
 
-type LineLook = Pick<LineAnn, "x1" | "y1" | "x2" | "y2" | "cx" | "cy" | "width" | "dash" | "start" | "end" | "headSize" | "startSize" | "taper" | "color" | "shadow">;
+type LineLook = Pick<LineAnn, "x1" | "y1" | "x2" | "y2" | "cx" | "cy" | "width" | "dash" | "start" | "end" | "headSize" | "startSize" | "taper" | "color" | "shadow"> & Partial<LineLabel>;
+
+let measuring: CanvasRenderingContext2D | undefined;
+const labelFont = (a: LineLook, size: number) => `${a.italic ? "italic " : ""}${a.bold ? "bold" : "normal"} ${size}px ${fontCss(a.font ?? "system")}`;
+
+/** Where a line's label goes, level over the line's middle, and the size of its words. Too big for
+ *  a short line, it's drawn smaller, so both ends still show. Null without a label. */
+export function labelBox(a: LineLook): (Rect & { size: number }) | null {
+  if (!hasLabel(a)) return null;
+  const c = (measuring ??= document.createElement("canvas").getContext("2d")!);
+  const set = a.size ?? a.width * 4.8;
+  c.font = labelFont(a, set);
+  const words = c.measureText(a.text!).width / set;
+  const [w, h] = [a.label === "words" ? words + 0.5 : Math.max(1.86, words + (a.label === "pill" ? 1.2 : 0.78)), 1.86];
+  const d = unit(a.x2 - a.x1, a.y2 - a.y1);
+  const room = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) / 2 - Math.max(headLen(a.start, a.width, a.startSize ?? a.headSize), headLen(a.end, a.width, a.headSize)) - a.width * 1.5;
+  const size = Math.max(set * 0.3, Math.min(set, Math.max(0, room) / reach(w, h, d)));
+  const m = lineMid(a);
+  return { x: m.x - (w * size) / 2, y: m.y - (h * size) / 2, w: w * size, h: h * size, size };
+}
+/** How far a box goes from its middle, along `d`. */
+const reach = (w: number, h: number, d: Point) => Math.min(w / 2 / (Math.abs(d.x) || 1e-9), h / 2 / (Math.abs(d.y) || 1e-9));
+/** How far a line's handles have to be from its middle to be off its label. */
+export function labelReach(a: LineAnn): number {
+  const b = labelBox(a);
+  const d = unit(a.x2 - a.x1, a.y2 - a.y1);
+  return b ? reach(b.w, b.h, { x: -d.y, y: d.x }) : 0;
+}
+/** The color of a label's words. */
+export const labelInk = (a: LineLook) => a.textColor ?? (a.label === "words" ? a.color : inkOn(a.fill ?? a.color));
+
+function drawLabel(c: CanvasRenderingContext2D, a: LineLook, b: Rect & { size: number }) {
+  c.setLineDash([]);
+  if (a.label !== "words") {
+    c.fillStyle = a.fill ?? a.color;
+    c.beginPath();
+    c.roundRect(b.x, b.y, b.w, b.h, a.label === "pill" ? b.h / 2 : b.size * (a.label === "square" ? 0.05 : 0.27));
+    c.fill();
+  }
+  c.font = labelFont(a, b.size);
+  c.fillStyle = labelInk(a);
+  c.textAlign = "center";
+  c.textBaseline = "alphabetic";
+  // By its capitals, so it sits in the middle in any font.
+  const y = b.y + b.h / 2 + c.measureText("H").actualBoundingBoxAscent / 2;
+  c.fillText(a.text!, b.x + b.w / 2, y);
+  if (a.underline) {
+    const w = c.measureText(a.text!).width;
+    c.fillRect(b.x + (b.w - w) / 2, y + b.size * 0.12, w, Math.max(1, b.size * 0.07));
+  }
+}
+
+/** The parts of the curve that are drawn, as stretches from 0 to 1: all of it, or with a gap where a
+ *  label without a solid box goes. */
+function stretches(at: (t: number) => Point, b: Rect | null, room: number): [number, number][] {
+  if (!b) return [[0, 1]];
+  const inside = (t: number) => {
+    const p = at(t);
+    return p.x > b.x - room && p.x < b.x + b.w + room && p.y > b.y - room && p.y < b.y + b.h + room;
+  };
+  const N = 64;
+  const steps = Array.from({ length: N + 1 }, (_, i) => i / N).filter(inside);
+  if (!steps.length) return [[0, 1]];
+  /** Where it crosses the box, between a place outside and one inside. */
+  const edge = (out: number, within: number) => {
+    for (let i = 0; i < 12; i++) {
+      const t = (out + within) / 2;
+      if (inside(t)) within = t;
+      else out = t;
+    }
+    return out;
+  };
+  const [first, last] = [steps[0], steps.at(-1)!];
+  return [...(first > 0 ? [[0, edge(first - 1 / N, first)] as [number, number]] : []), ...(last < 1 ? [[edge(last + 1 / N, last), 1] as [number, number]] : [])];
+}
 
 /** Scratch canvas for shadowed lines, reused between draws. */
 let lineScratch: HTMLCanvasElement | undefined;
@@ -259,9 +335,11 @@ export function drawLine(c: CanvasRenderingContext2D, a: LineLook, px: number) {
   if (!shadowVec(a.shadow, px) && c.globalAlpha === 1) return drawLineBody(c, a);
   // The line's box on the device canvas: its points, plus room for the heads and the stroke.
   const pad = Math.max(headLen(a.start, a.width, a.startSize ?? a.headSize), headLen(a.end, a.width, a.headSize)) + a.width * 2;
+  const b = labelBox(a);
   const pts = [
     { x: a.x1, y: a.y1 },
     { x: a.x2, y: a.y2 },
+    ...(b ? [{ x: b.x, y: b.y }, { x: b.x + b.w, y: b.y + b.h }] : []),
     ...(a.cx != null && a.cy != null ? [{ x: a.cx, y: a.cy }] : []),
   ];
   const m = c.getTransform();
@@ -313,35 +391,48 @@ function drawLineBody(c: CanvasRenderingContext2D, a: LineLook) {
   const q1 = { x: p1.x - dStart.x * t1, y: p1.y - dStart.y * t1 };
   const q2 = { x: p2.x - dEnd.x * t2, y: p2.y - dEnd.y * t2 };
 
+  const cp = ctrl ?? { x: (q1.x + q2.x) / 2, y: (q1.y + q2.y) / 2 };
+  const box = labelBox(a);
+  // Behind a see-through box the line would show.
+  const open = box && (a.label === "words" || (a.fill ?? a.color).length > 7);
+  const gap = open ? (a.label === "words" ? { ...box, y: box.y + box.h * 0.08, h: box.h * 0.84 } : box) : null;
+  const parts = stretches((t) => quad(q1, cp, q2, t), gap, w / 2);
+
   c.save();
   c.strokeStyle = a.color;
   c.fillStyle = a.color;
   if (a.taper) {
     // Filled outline that widens from a quarter of the width to the full width.
     const N = 28;
-    const cp = ctrl ?? { x: (q1.x + q2.x) / 2, y: (q1.y + q2.y) / 2 };
-    const left: Point[] = [];
-    const right: Point[] = [];
-    for (let i = 0; i <= N; i++) {
-      const t = i / N;
-      const p = quad(q1, cp, q2, t);
-      const p2b = quad(q1, cp, q2, Math.min(1, t + 0.01));
-      const p0b = quad(q1, cp, q2, Math.max(0, t - 0.01));
-      const d = unit(p2b.x - p0b.x, p2b.y - p0b.y);
-      const half = (w * (0.22 + 0.78 * t)) / 2;
-      left.push({ x: p.x - d.y * half, y: p.y + d.x * half });
-      right.push({ x: p.x + d.y * half, y: p.y - d.x * half });
+    for (const [from, to] of parts) {
+      const left: Point[] = [];
+      const right: Point[] = [];
+      for (let i = 0; i <= N; i++) {
+        const t = from + ((to - from) * i) / N;
+        const p = quad(q1, cp, q2, t);
+        const p2b = quad(q1, cp, q2, Math.min(1, t + 0.01));
+        const p0b = quad(q1, cp, q2, Math.max(0, t - 0.01));
+        const d = unit(p2b.x - p0b.x, p2b.y - p0b.y);
+        const half = (w * (0.22 + 0.78 * t)) / 2;
+        left.push({ x: p.x - d.y * half, y: p.y + d.x * half });
+        right.push({ x: p.x + d.y * half, y: p.y - d.x * half });
+      }
+      c.beginPath();
+      left.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+      right.reverse().forEach((p) => c.lineTo(p.x, p.y));
+      c.closePath();
+      c.fill();
     }
-    c.beginPath();
-    left.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
-    right.reverse().forEach((p) => c.lineTo(p.x, p.y));
-    c.closePath();
-    c.fill();
   } else {
     c.beginPath();
-    c.moveTo(q1.x, q1.y);
-    if (ctrl) c.quadraticCurveTo(ctrl.x, ctrl.y, q2.x, q2.y);
-    else c.lineTo(q2.x, q2.y);
+    for (const [from, to] of parts) {
+      const [p, q] = [quad(q1, cp, q2, from), quad(q1, cp, q2, to)];
+      // The part of a curve between two places on it is a curve too, with this in its middle.
+      const mix = (u: number, v: number, z: number) => (1 - from) * (1 - to) * u + (from + to - 2 * from * to) * v + from * to * z;
+      c.moveTo(p.x, p.y);
+      if (ctrl) c.quadraticCurveTo(mix(q1.x, cp.x, q2.x), mix(q1.y, cp.y, q2.y), q.x, q.y);
+      else c.lineTo(q.x, q.y);
+    }
     c.lineWidth = w;
     c.lineCap = a.dash === "dash" ? "butt" : "round";
     c.lineJoin = "round";
@@ -350,6 +441,7 @@ function drawLineBody(c: CanvasRenderingContext2D, a: LineLook) {
   }
   drawHead(c, p2, dEnd, a.end, w, s2, a.color);
   drawHead(c, p1, dStart, a.start, a.taper ? w * 0.5 : w, s1, a.color);
+  if (box) drawLabel(c, a, box);
   c.restore();
 }
 
@@ -371,12 +463,17 @@ function lineNode(a: LineAnn, r: RenderCtx) {
       if (l.cx != null && l.cy != null) ctx.quadraticCurveTo(l.cx, l.cy, l.x2, l.y2);
       else ctx.lineTo(l.x2, l.y2);
       ctx.fillStrokeShape(shape);
+      const b = labelBox(l);
+      if (!b) return;
+      const c = raw(ctx);
+      c.fillStyle = shape.colorKey;
+      c.fillRect(b.x, b.y, b.w, b.h);
     },
   });
 }
 
 /** Where the curve handle sits: the curve's midpoint. */
-export function lineMid(a: LineAnn): Point {
+export function lineMid(a: Pick<LineAnn, "x1" | "y1" | "x2" | "y2" | "cx" | "cy">): Point {
   if (a.cx == null || a.cy == null) return { x: (a.x1 + a.x2) / 2, y: (a.y1 + a.y2) / 2 };
   return quad({ x: a.x1, y: a.y1 }, { x: a.cx, y: a.cy }, { x: a.x2, y: a.y2 }, 0.5);
 }
@@ -932,7 +1029,8 @@ export function extent(a: Ann, px: number): { core: Rect; full: Rect } | null {
       break;
     case "line": {
       const bend = a.cx != null && a.cy != null ? [(a.x1 + 2 * a.cx + a.x2) / 4, (a.y1 + 2 * a.cy + a.y2) / 4] : [];
-      core = bounds([a.x1, a.y1, a.x2, a.y2, ...bend]);
+      const b = labelBox(a);
+      core = bounds([a.x1, a.y1, a.x2, a.y2, ...bend, ...(b ? [b.x, b.y, b.x + b.w, b.y + b.h] : [])]);
       edge = a.width * 2;
       break;
     }

@@ -84,13 +84,14 @@ fn fetch_shareable_content() -> Result<Retained<SCShareableContent>, String> {
 }
 
 /// Captures one display at native pixel size, without the cursor.
-pub fn capture_display(display_id: u32, width_px: u32, height_px: u32) -> Result<RgbaImage, String> {
+/// `seen` gets the picture the moment it's there, before its pixels are read, which takes a while.
+pub fn capture_display(display_id: u32, width_px: u32, height_px: u32, seen: Option<Seen>) -> Result<RgbaImage, String> {
     let t = Instant::now();
-    let result = capture_with(cached_content(false)?, display_id, width_px, height_px, t)
+    let result = capture_with(cached_content(false)?, display_id, width_px, height_px, t, seen.clone())
         .or_else(|e| {
             // The cached list may predate a display change: refresh once and retry.
             log::info!("retrying with a fresh display list ({e})");
-            capture_with(cached_content(true)?, display_id, width_px, height_px, Instant::now())
+            capture_with(cached_content(true)?, display_id, width_px, height_px, Instant::now(), seen)
         });
     // Keep the cache warm for the next capture without making this one wait.
     std::thread::spawn(prefetch);
@@ -103,6 +104,7 @@ fn capture_with(
     width_px: u32,
     height_px: u32,
     t: Instant,
+    seen: Option<Seen>,
 ) -> Result<RgbaImage, String> {
     let out = LEAVE_OUT.load(Ordering::Relaxed);
     let find = |c: &SCShareableContent| unsafe { c.windows() }.iter().filter(|w| out != 0 && unsafe { w.windowID() } == out).collect::<Vec<_>>();
@@ -128,7 +130,7 @@ fn capture_with(
         config.setWidth(width_px as _);
         config.setHeight(height_px as _);
         config.setShowsCursor(false);
-        screenshot(&filter, &config, false, t)?
+        screenshot(&filter, &config, false, t, seen)?
     };
     log::info!(
         "SCK timing: display list {t_list} ms, screenshot {} ms, pixel convert {} ms",
@@ -176,7 +178,7 @@ impl AreaGrabber {
     }
 
     pub fn grab(&self) -> Result<RgbaImage, String> {
-        screenshot(&self.filter, &self.config, false, Instant::now()).map(|(img, _)| img)
+        screenshot(&self.filter, &self.config, false, Instant::now(), None).map(|(img, _)| img)
     }
 }
 
@@ -191,12 +193,20 @@ fn config() -> Retained<SCStreamConfiguration> {
     }
 }
 
+/// A screenshot as macOS made it.
+pub struct Shot(pub Retained<CGImage>);
+// SAFETY: a CGImage doesn't change once made, and can be used from any thread.
+unsafe impl Send for Shot {}
+/// What to do with a screenshot as soon as it's there. Called from another thread.
+pub type Seen = std::sync::Arc<dyn Fn(Shot) + Send + Sync>;
+
 /// Runs one screenshot and waits for it. Returns the image and when it arrived (ms after `t`).
 fn screenshot(
     filter: &SCContentFilter,
     config: &SCStreamConfiguration,
     keep_alpha: bool,
     t: Instant,
+    seen: Option<Seen>,
 ) -> Result<(RgbaImage, u128), String> {
     let (tx, rx) = sync_channel(1);
     let handler = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
@@ -206,6 +216,11 @@ fn screenshot(
             let t_shot = t.elapsed().as_millis();
             unsafe { Retained::retain(image) }
                 .ok_or_else(|| "ScreenCaptureKit returned no image".to_string())
+                .inspect(|img| {
+                    if let Some(seen) = &seen {
+                        seen(Shot(img.clone()));
+                    }
+                })
                 .and_then(|img| to_rgba(&img, keep_alpha))
                 .map(|img| (img, t_shot))
         };
@@ -243,7 +258,7 @@ pub fn capture_window(window_id: u32, shadow: bool) -> Result<RgbaImage, String>
         config.setCaptureResolution(SCCaptureResolutionType::Best);
         config.setIgnoreShadowsSingleWindow(!shadow);
         config.setShouldBeOpaque(false);
-        screenshot(&filter, &config, true, t).map(|(img, _)| img)
+        screenshot(&filter, &config, true, t, None).map(|(img, _)| img)
     };
     let mut img = shoot(w, h)?;
     if shadow {
@@ -286,7 +301,7 @@ pub fn window_corners(window_id: u32) -> Result<[f64; 4], String> {
         config.setShowsCursor(false);
         config.setIgnoreShadowsSingleWindow(true);
         config.setShouldBeOpaque(false);
-        screenshot(&filter, &config, true, t)?.0
+        screenshot(&filter, &config, true, t, None)?.0
     };
     let corners = corners_of(&img);
     log::info!("window {window_id} has corners of {corners:?} pt, measured in {} ms", t.elapsed().as_millis());

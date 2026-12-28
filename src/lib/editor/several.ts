@@ -87,7 +87,7 @@ export function resized(a: Ann, box: Rect, from: Rect, to: Rect, corner: boolean
   const len = (v: number) => (corner ? v * kx : v);
 
   if (a.type === "line")
-    return { x1: X(a.x1), y1: Y(a.y1), x2: X(a.x2), y2: Y(a.y2), cx: a.cx == null ? null : X(a.cx), cy: a.cy == null ? null : Y(a.cy), width: len(a.width) };
+    return { x1: X(a.x1), y1: Y(a.y1), x2: X(a.x2), y2: Y(a.y2), cx: a.cx == null ? null : X(a.cx), cy: a.cy == null ? null : Y(a.cy), width: len(a.width), ...(a.size ? { size: len(a.size) } : {}) };
   if (a.type === "pen") return { points: points(a.points), width: len(a.width) };
   if (a.type === "shape" && a.shape === "polygon") return { x: X(a.x), y: Y(a.y), w: a.w * kx, h: a.h * ky, points: points(a.points), width: len(a.width) };
 

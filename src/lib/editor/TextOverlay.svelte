@@ -2,7 +2,8 @@
   // The box text is typed into, over the annotation it's for (which is hidden meanwhile),
   // looking as much like it as a text box can.
   import { fontCss, type CalloutAnn } from "./doc";
-  import { CALLOUT_MAX, textPad, textSize } from "./render";
+  import { HOLDER, typedLabel } from "./text.svelte";
+  import { CALLOUT_MAX, labelBox, labelInk, textPad, textSize } from "./render";
   import { middle } from "./turn";
   import type { Ed } from "./ed.svelte";
 
@@ -45,6 +46,31 @@
         color: a.textColor,
         bg: a.fill,
         align: a.align,
+      };
+    }
+    if (t.kind === "label") {
+      const a = st.doc.anns.find((x) => x.id === t.id);
+      if (a?.type !== "line") return null;
+      // Its box is drawn on the picture, and grows with the words.
+      const as = typedLabel(a, t.value);
+      const b = labelBox(as)!;
+      return {
+        left: ox + S(b.x + b.w / 2),
+        top: oy + S(b.y + b.h / 2),
+        center: true,
+        width: null,
+        minW: Math.max(0, S(b.w) - EDGE_X * 2),
+        maxW: null,
+        wraps: false,
+        spacing: 1.2,
+        lines: a.underline ? "underline" : "none",
+        font: fontCss(a.font ?? "system"),
+        size: S(b.size),
+        weight: a.bold ? 700 : 400,
+        italic: !!a.italic,
+        color: labelInk({ ...as, textColor: a.textColor }),
+        bg: "transparent",
+        align: "center" as const,
       };
     }
     const a = st.doc.anns.find((x) => x.id === t.id && x.type === "text");
@@ -96,12 +122,13 @@
     style:max-width={box.maxW == null ? undefined : `${box.maxW + EDGE_X * 2}px`}
     style:text-align={box.align}
     rows="1"
-    placeholder="Type here"
+    placeholder={HOLDER}
+    oninput={ed.text.typed}
     aria-label="Annotation text"
     onkeydown={(e) => {
       // Keep these keys away from the editor's own shortcuts (Return would reopen the text).
       e.stopPropagation();
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && (!e.shiftKey || st.textEdit?.kind === "label")) {
         e.preventDefault();
         ed.text.finish(true);
       } else if (e.key === "Escape") {

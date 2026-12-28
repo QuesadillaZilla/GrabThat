@@ -37,6 +37,8 @@ pub fn overlay_ready(app: AppHandle, state: State<'_, CaptureState>) -> Result<(
     let window = app.get_webview_window(OVERLAY_LABEL).ok_or("overlay window missing")?;
     window.show().map_err(err)?;
     window.set_focus().map_err(err)?;
+    #[cfg(target_os = "macos")]
+    crate::macos::still_done(&app);
     if let Some(f) = state.frozen.lock().unwrap().as_ref() {
         log::info!("overlay visible {} ms after hotkey", f.started.elapsed().as_millis());
     }

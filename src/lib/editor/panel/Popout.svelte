@@ -46,8 +46,9 @@
     if (e.key !== "Escape" || colors.mixing || colors.dropping || el?.querySelector(".pop") || (e.target as Element).closest?.(".drawer, .find")) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    const button = at; // closing lets go of it
     onclose();
-    at.focus();
+    button.focus();
   }
 
   onMount(() => {

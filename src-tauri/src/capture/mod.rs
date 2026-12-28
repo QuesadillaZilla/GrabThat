@@ -82,6 +82,9 @@ pub struct OverlayWindow {
     pub h: f64,
     pub app: String,
     pub title: String,
+    /// Nothing was in front of it.
+    #[serde(skip)]
+    pub clear: bool,
 }
 
 /// A display frozen at the moment the capture hotkey was pressed.

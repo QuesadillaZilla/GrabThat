@@ -65,7 +65,7 @@
 {#snippet save()}{#if quickTool}<SaveStyle {ed} t={quickTool} />{/if}{/snippet}
 
 {#if st.many}<Section icon="lineup" title="Line up {st.picked.length} items"><LineUp {ed} /></Section>{/if}
-{#if quickTool}<Section id="quick" icon="styles" title="Quick Styles" action={save}><QuickStyles {ed} t={quickTool} /></Section>{/if}
+{#if quickTool}<Section id="quick" icon="styles" title="Looks" action={save}><QuickStyles {ed} t={quickTool} /></Section>{/if}
 
 {#if t && Props}
   <Section tool={t} title={name} {says}><Props {ed} /></Section>

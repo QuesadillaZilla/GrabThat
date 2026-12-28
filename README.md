@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.4.0). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.4.1). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.4
 
@@ -55,7 +55,7 @@ A callout's settings used to be a long scroll. Now each tool's settings fit in o
   <img src="docs/images/compare-light.webp" alt="Side by side: in 0.3 the side menu is scrolled a long way to reach its last settings. In 0.4 the same settings are all in view" width="100%">
 </picture>
 
-**Try a look, then make it yours.** Click a Quick Style, change its colors, and save it if you like it. Need more room? The menu shrinks to a strip of buttons, with everything still one click away.
+**Try a look, then make it yours.** Click one, change its colors, and save it if you like it. Need more room? The menu shrinks to a strip of buttons, with everything still one click away.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/styles-dark.png">
@@ -66,13 +66,13 @@ A callout's settings used to be a long scroll. Now each tool's settings fit in o
 
 ### A new menu bar panel
 
-Every kind of capture is in view, and one click repeats your last region. Your newest captures sit beside them: scroll through the pile, then copy, edit or pin the one on top.
+Every kind of capture is in view, and one click repeats your last region. Your newest captures sit beside them: scroll through the pile, then edit, copy or pin the one on top.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/menu-dark.png">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/menu-light.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/menu-dark.webp">
-  <img src="docs/images/menu-light.webp" alt="Animation: the menu bar panel drops out of its icon. The kinds of capture open around the orange button, each with its name, and a delay is set. The pile of recent captures is scrolled through, with Copy, Edit and Pin on the one in front" width="80%">
+  <img src="docs/images/menu-light.webp" alt="Animation: the menu bar panel drops out of its icon. The kinds of capture open around the orange button, each with its name, and a delay is set. The pile of recent captures is scrolled through, with Edit, Copy and Pin on the one in front" width="80%">
 </picture>
 
 ### Everything lines up
@@ -151,6 +151,10 @@ Up from 34: checks, arrows, pointers, badges, emoji and more. Type a word such a
 - **A closer fit around windows.** When you pick a window to capture, its highlight follows the window's own rounded corners.
 - **Make it yours.** Settings has a new Appearance page, with the size of the side menus and a switch for animations.
 - **Smoother dragging** on pictures with a lot on them.
+- **Labels on arrows and lines** (0.4.1). Double-click one and type. Hold <kbd>⇧</kbd> to snap it to every 15°, or double-click its yellow handle to straighten it.
+- **A screen that holds still** (0.4.1). Even with a video playing, what you see when you press the shortcut is what you capture.
+- **Easier sliders** (0.4.1). They move on the first click, and a double-click on the number lets you type your own.
+- **Rotate and Flip in easy reach** (0.4.1), as four big buttons in the Image panel.
 
 <details>
 <summary><b>What was new in 0.3</b></summary>
@@ -208,9 +212,9 @@ While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd
   <img src="docs/images/countdown-light.webp" alt="Animation: a selection with a 3 second delay. The controls fold into the orange button, which counts down while a menu is opened, and the capture includes the open menu" width="100%">
 </picture>
 
-**Your menu bar.** Click the GrabThat icon to choose what to capture, set the pointer and delay, and get to your newest captures, ready to copy, edit, pin or drag out. [See it move](#a-new-menu-bar-panel). Right-click it for the full menu.
+**Your menu bar.** Click the GrabThat icon to choose what to capture, set the pointer and delay, and get to your newest captures, ready to edit, copy, pin or drag out. [See it move](#a-new-menu-bar-panel). Right-click it for the full menu.
 
-After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. You can drag the picture from the card straight into another app, or pin it so it floats on top while you work.
+After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. Click the picture to open it in the editor, drag it straight into another app, or pin it so it floats on top while you work.
 
 **Several at once.** Captures taken close together share one card as a pile. Scroll through it, press **Copy all** to copy them together, or drag the whole pile out.
 
@@ -250,7 +254,7 @@ After a capture, a small card appears in the corner with **Edit**, **Save** and 
 | **Crop** and **Cut** | Trimming the edges, or removing a strip from the middle and joining the two sides |
 | **Select** | Lifting part of the image to move, copy or delete it |
 
-**Quick Styles** give each tool a set of ready-made looks, and you can save your own. Captures also reopen with their annotations still editable, so you can fix a typo next week.
+**Looks** are ready-made styles for each tool, and you can save your own. Captures also reopen with their annotations still editable, so you can fix a typo next week.
 
 ### Hide private details
 

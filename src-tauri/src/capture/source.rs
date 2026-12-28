@@ -70,7 +70,7 @@ mod tests {
     use super::*;
 
     fn win(id: u32, pid: i32, (x, y, w, h): (f64, f64, f64, f64), title: &str) -> OverlayWindow {
-        OverlayWindow { id, pid, x, y, w, h, app: format!("App {id}"), title: title.into() }
+        OverlayWindow { id, pid, x, y, w, h, app: format!("App {id}"), title: title.into(), clear: true }
     }
 
     #[test]

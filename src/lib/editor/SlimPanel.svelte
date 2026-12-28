@@ -9,10 +9,11 @@
   import ImageColors, { changedColors } from "./ImageColors.svelte";
   import ImageEffects, { effectOf, NO_EFFECT } from "./ImageEffects.svelte";
   import ImageRows from "./ImageRows.svelte";
+  import ImageTurns from "./ImageTurns.svelte";
   import ImageSize from "./ImageSize.svelte";
   import LineUp from "./LineUp.svelte";
   import HeadIcon, { type HeadIconName } from "./panel/HeadIcon.svelte";
-  import { cutSvg, dashSvg, headSvg, shadowSvg, softShape, softSvg, type Choice } from "./panel/icons";
+  import { cutSvg, dashSvg, headSvg, labelSvg, shadowSvg, softShape, softSvg, type Choice } from "./panel/icons";
   import Popout from "./panel/Popout.svelte";
   import Swatch from "./panel/Swatch.svelte";
   import { faint, quickSvg } from "./preview";
@@ -28,7 +29,7 @@
   import { toolLabel } from "./tools";
   import WordsPanel from "./WordsPanel.svelte";
   import type { Ed } from "./ed.svelte";
-  import type { Dash, Head, Tool } from "./doc";
+  import { hasLabel, type Dash, type Head, type Tool } from "./doc";
 
   let { ed }: { ed: Ed } = $props();
   const st = $derived(ed.st);
@@ -64,7 +65,7 @@
       case "arrow":
       case "line": {
         const head = v.end !== "none" ? headSvg(v.end as Head, "end") : v.start !== "none" ? headSvg(v.start as Head, "start") : null;
-        return [one("Color and shadow"), { ...line, title: "Line and ends", face: head && v.dash === "solid" ? { svg: head } : line.face }];
+        return [{ ...one("Color and shadow"), face: hasLabel(v) && v.fill ? color("color", "fill") : color("color") }, { ...line, title: "Line and ends", face: head && v.dash === "solid" ? { svg: head } : line.face }, { id: "label", name: "Label", face: { svg: labelSvg((v.label as string | undefined) ?? "none") } }];
       }
       case "pen":
         return [one("Color and shadow"), line];
@@ -114,13 +115,14 @@
   const items = $derived.by<Item[]>(() => {
     if (st.panelTab === "image")
       return [
-        { id: "effects", name: "Effects", title: "Quick Effects", face: { effect: true }, body: ImageEffects },
-        { id: "image", name: "Image", face: { icon: "shared" }, body: ImageRows },
+        { id: "effects", name: "Effects", face: { effect: true }, body: ImageEffects },
+        { id: "turn", name: "Rotate", title: "Rotate and Flip", face: { icon: "turn" }, body: ImageTurns },
+        { id: "image", name: "Frame", face: { icon: "shared" }, body: ImageRows },
         { id: "adjust", name: "Colors", face: { icon: "colors" }, body: ImageColors },
         { id: "size", name: "Size", face: { text: String(st.outW) }, body: ImageSize },
       ];
     const lineup: Item[] = st.many ? [{ id: "lineup", name: "Line up", title: `Line up ${st.picked.length} items`, face: { icon: "lineup" }, body: LineUp }] : [];
-    if (t) return [...lineup, ...(QUICK[t].length ? [{ id: "styles", name: "Styles", title: "Quick Styles", face: { style: t } } satisfies Item] : []), ...tiles(t)];
+    if (t) return [...lineup, ...(QUICK[t].length ? [{ id: "styles", name: "Looks", face: { style: t } } satisfies Item] : []), ...tiles(t)];
     if (st.many) return [...lineup, { id: "shared", name: "Shared", title: "What they share", face: st.shared("color").length ? color("color") : { icon: "shared" }, body: Shared }];
     if (st.tool === "crop") {
       const size: Item = { id: "size", name: "Size", face: { icon: "size" }, body: CropPanel };

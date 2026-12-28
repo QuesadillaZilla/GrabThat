@@ -86,6 +86,87 @@ pub fn make_overlay_window(ns_window: *mut std::ffi::c_void) {
     window.setHasShadow(false);
 }
 
+thread_local! {
+    /// The still (see `put_up_still`), made once.
+    static STILL: std::cell::OnceCell<Retained<NSWindow>> = const { std::cell::OnceCell::new() };
+}
+/// Which still is up, so a late timer doesn't take down a newer one. Main thread.
+static STILLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Covers a display with the picture just taken of it, until the capture screen is up with the
+/// same picture. That takes a moment, in which a video would play on and then jump back.
+/// `area`: the display, in points from the top left. Clicks go through it, as if it weren't there.
+pub fn put_up_still(app: &tauri::AppHandle, shot: crate::sck::Shot, area: (f64, f64, f64, f64)) {
+    let on = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let shot = shot; // all of it, not only its picture, which can't change threads
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(high) = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height) else { return };
+        let (x, y, w, h) = area;
+        let frame = NSRect::new(NSPoint::new(x, high - y - h), NSSize::new(w, h));
+        STILL.with(|still| {
+            let window = still.get_or_init(|| {
+                // SAFETY: on the main thread, and it's never released by closing.
+                let window = unsafe {
+                    let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                        mtm.alloc(),
+                        frame,
+                        objc2_app_kit::NSWindowStyleMask::Borderless,
+                        objc2_app_kit::NSBackingStoreType::Buffered,
+                        false,
+                    );
+                    window.setReleasedWhenClosed(false);
+                    window
+                };
+                make_overlay_window(&*window as *const NSWindow as *mut _);
+                window.setLevel(999); // right under the capture screen
+                window.setIgnoresMouseEvents(true);
+                if let Some(view) = window.contentView() {
+                    view.setWantsLayer(true);
+                }
+                window
+            });
+            window.setFrame_display(frame, false);
+            let Some(layer) = window.contentView().and_then(|v| v.layer()) else { return };
+            // SAFETY: a CGImage is what a layer shows.
+            unsafe { layer.setContents(Some(&*(&*shot.0 as *const _ as *const AnyObject))) };
+            window.orderFrontRegardless();
+        });
+        let mine = STILLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        // Whatever happens to the capture screen, it doesn't stay.
+        take_down_still_after(&on, mine, std::time::Duration::from_secs(3));
+    });
+}
+
+/// Takes the still down once the capture screen, now up, has had time to appear over it.
+pub fn still_done(app: &tauri::AppHandle) {
+    take_down_still_after(app, STILLS.load(std::sync::atomic::Ordering::Relaxed), std::time::Duration::from_millis(300));
+}
+
+fn take_down_still_after(app: &tauri::AppHandle, which: u32, wait: std::time::Duration) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        let _ = app.run_on_main_thread(move || {
+            if STILLS.load(std::sync::atomic::Ordering::Relaxed) == which {
+                take_down_still();
+            }
+        });
+    });
+}
+
+/// Takes the still down now, and lets go of its picture. Main thread.
+pub fn take_down_still() {
+    STILL.with(|still| {
+        let Some(window) = still.get() else { return };
+        window.orderOut(None);
+        if let Some(layer) = window.contentView().and_then(|v| v.layer()) {
+            // SAFETY: nothing is always allowed.
+            unsafe { layer.setContents(None) };
+        }
+    });
+}
+
 /// Stops the overlay being resized or moved by the user mid-capture (it was possible to drag
 /// a corner and shrink the frozen screen). The resize flag alone isn't enough, so its minimum
 /// and maximum size are pinned to its current size as well; those only limit the user, not
@@ -303,6 +384,43 @@ pub struct WindowInfo {
 /// included, so they can be captured too; its capture tools (overlay, card, countdown, frame,
 /// pins) float above the normal layer, so the layer check leaves them out.
 pub fn list_windows() -> Vec<WindowInfo> {
+    windows_in(|layer| layer == 0.0)
+}
+
+/// Windows that can hide part of another, front to back: the normal ones, panels floating over
+/// them and open menus. Not the menu bar, the Dock and what sits above them.
+pub fn covering_windows() -> Vec<WindowInfo> {
+    windows_in(|layer| (0.0..20.0).contains(&layer) || layer == 101.0)
+}
+
+/// Whether nothing in front of a window hides any of it, by a list from `covering_windows`.
+pub fn is_clear(all: &[WindowInfo], id: u32) -> bool {
+    let Some(at) = all.iter().position(|w| w.id == id) else { return false };
+    let w = &all[at];
+    let over = |a: f64, aw: f64, b: f64, bw: f64| (a + aw).min(b + bw) - a.max(b) > 1.0;
+    !all[..at].iter().any(|f| over(f.x, f.w, w.x, w.w) && over(f.y, f.h, w.y, w.h))
+}
+
+/// Whether the Dock hides part of a window (points from the top left). A full-screen one has no
+/// Dock over it. Main thread.
+pub fn under_dock((x, y, w, h): (f64, f64, f64, f64)) -> bool {
+    let Some(mtm) = MainThreadMarker::new() else { return true };
+    let screens = objc2_app_kit::NSScreen::screens(mtm);
+    let Some(high) = screens.firstObject().map(|s| s.frame().size.height) else { return true };
+    let (mx, my) = (x + w / 2.0, high - y - h / 2.0);
+    let Some((all, free)) = screens.iter().map(|s| (s.frame(), s.visibleFrame())).find(|(f, _)| {
+        mx >= f.origin.x && mx < f.origin.x + f.size.width && my >= f.origin.y && my < f.origin.y + f.size.height
+    }) else {
+        return true;
+    };
+    let bottom = high - y - h;
+    if w >= all.size.width && bottom <= all.origin.y {
+        return false;
+    }
+    bottom < free.origin.y - 1.0 || x < free.origin.x - 1.0 || x + w > free.origin.x + free.size.width + 1.0
+}
+
+fn windows_in(layers: impl Fn(f64) -> bool) -> Vec<WindowInfo> {
     use objc2::runtime::AnyObject;
     use objc2_core_graphics::{kCGNullWindowID, CGWindowListCopyWindowInfo, CGWindowListOption};
     use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString};
@@ -326,7 +444,7 @@ pub fn list_windows() -> Vec<WindowInfo> {
     };
     let mut out = Vec::new();
     for d in list.iter() {
-        if num(&d, "kCGWindowLayer") != Some(0.0)
+        if !num(&d, "kCGWindowLayer").is_some_and(&layers)
             || num(&d, "kCGWindowAlpha").unwrap_or(1.0) <= 0.01
         {
             continue;

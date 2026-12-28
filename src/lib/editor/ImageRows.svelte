@@ -1,6 +1,5 @@
 <script lang="ts">
-  // The effects on the whole picture, each a row that opens to its settings, one at a time, and
-  // turning and flipping it.
+  // The effects around the whole picture, each a row that opens to its settings, one at a time.
   import type { Snippet } from "svelte";
   import { SIDES } from "./effects";
   import Caret from "./panel/Caret.svelte";
@@ -8,7 +7,6 @@
   import Switch from "./panel/Switch.svelte";
   import ColorLine from "./props/ColorLine.svelte";
   import type { ColorOf } from "./props/colors";
-  import type { TurnOp } from "./turn";
   import type { Ed } from "./ed.svelte";
 
   let { ed }: { ed: Ed } = $props();
@@ -90,18 +88,11 @@
     },
     set: (color, live) => s.setCanvas(c.padding > 0 ? "background" : "beyond", color, live),
   };
-
-  const TURNS: [TurnOp, string, string][] = [
-    ["left", "Turn left", "M4 9h9a6 6 0 0 1 0 12H9M4 9l4-4M4 9l4 4"],
-    ["right", "Turn right", "M20 9h-9a6 6 0 0 0 0 12h4M20 9l-4-4M20 9l-4 4"],
-    ["side", "Flip sideways", "M12 3v18M9 7v10H3zM15 7v10h6z"],
-    ["down", "Flip upside down", "M3 12h18M7 9h10V3zM7 15h10v6z"],
-  ];
 </script>
 
 <!-- A size in points, stored in image pixels unless it's `asIs`. -->
 {#snippet size(label: string, key: "padding" | "radius" | "border" | "shadowBlur" | "shadowOffset" | "tornSize", min: number, max: number, step: number, asIs = false)}
-  <SlideBar {label} value={c[key] / (asIs ? 1 : px)} {min} {max} {step} unit="pt" onstart={s.beginLive} oninput={(v) => s.setCanvas(key, v * (asIs ? 1 : px), true)} onend={s.endLive} />
+  <SlideBar {label} value={c[key] / (asIs ? 1 : px)} {min} {max} {step} unit="pt" onstart={s.beginLive} oninput={(v) => s.setCanvas(key, v * (asIs ? 1 : px), true)} onend={s.endLive} onback={s.forgetLive} />
 {/snippet}
 
 {#snippet effect(row: Row, label: string, d: string, body: Snippet)}
@@ -143,7 +134,7 @@
   {#if c.shadow}
     {@render size("Softness", "shadowBlur", 2, 60, 1, true)}
     {@render size("Drop", "shadowOffset", 0, 30, 1, true)}
-    <SlideBar label="Darkness" value={c.shadowOpacity * 100} min={5} max={100} step={5} unit="%" onstart={s.beginLive} oninput={(v) => s.setCanvas("shadowOpacity", v / 100, true)} onend={s.endLive} />
+    <SlideBar label="Darkness" value={c.shadowOpacity * 100} min={5} max={100} step={5} unit="%" onstart={s.beginLive} oninput={(v) => s.setCanvas("shadowOpacity", v / 100, true)} onend={s.endLive} onback={s.forgetLive} />
   {:else}
     <p class="note">Switch it on to change it.</p>
   {/if}
@@ -157,13 +148,6 @@
 {@render effect("border", "Border", "M4 4h16v16H4zM8 8h8v8H8z", border)}
 {@render effect("shadow", "Shadow", "M4 4h12v12H4zM8 20h12V8", shadow)}
 {@render effect("space", "Space", "M8 8h8v8H8zM4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3", space)}
-<div class="turns">
-  {#each TURNS as [op, name, d] (op)}
-    <button class="btn" title={name} aria-label={name} onclick={() => s.turn(op)}>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg>
-    </button>
-  {/each}
-</div>
 
 <style>
   .fx {
@@ -226,14 +210,5 @@
     flex-direction: column;
     gap: 4px;
     padding: 2px 8px 8px;
-  }
-  .turns {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 4px;
-  }
-  .turns .btn {
-    display: grid;
-    place-items: center;
   }
 </style>

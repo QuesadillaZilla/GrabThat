@@ -184,11 +184,13 @@ pub fn fresh_card(app: &AppHandle) -> bool {
     wait_until_listening(&[CARD_LABEL])
 }
 
-/// The overlay: opaque, and set up as a full-screen shield rather than a floating panel.
+/// The overlay: set up as a full-screen shield rather than a floating panel. See-through until its
+/// page has drawn the frozen screen, which fills it: a plain window flashes white first.
 fn make_overlay(app: &AppHandle) -> tauri::Result<()> {
     let overlay = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("index.html".into()))
         .title("GrabThat Capture")
         .decorations(false)
+        .transparent(true)
         .resizable(false)
         .shadow(false)
         .always_on_top(true)

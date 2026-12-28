@@ -229,6 +229,13 @@ struct Press {
     moved: bool,
 }
 
+impl Press {
+    /// On a picture there's something to drag, and no button.
+    fn on_picture(&self) -> bool {
+        self.button.is_none() && !self.ids.is_empty()
+    }
+}
+
 struct Card {
     app: AppHandle,
     win: Window,
@@ -535,6 +542,11 @@ fn released(at: (f64, f64)) {
         if p.asked {
             c.dragging = false;
             c.wake();
+        }
+        // A click on the picture opens it. The second click of two is still on its way to the editor.
+        if p.on_picture() && !p.moved && c.picture_at(at) {
+            let opening = c.said.is_some_and(|(s, _)| s == Do::Edit.said());
+            return if opening { None } else { c.act(Do::Edit) };
         }
         let hit = c.button_at(at).filter(|b| p.button == Some(*b) && !p.asked)?;
         c.act(hit)
@@ -1051,7 +1063,7 @@ impl Card {
 
         let mut tips: Vec<(_, String)> = vec![];
         if drags {
-            tips.push((picture, if self.done > 0 { format!("Drag all {} into another app or a folder", self.done) } else { "Drag into another app or a folder".into() }));
+            tips.push((picture, if self.done > 0 { format!("Click to edit the front one, or drag all {} into another app or a folder", self.done) } else { "Click to edit, or drag into another app or a folder".into() }));
         }
         if let Some(all) = whole {
             tips.push((words, all)); // it may not all fit

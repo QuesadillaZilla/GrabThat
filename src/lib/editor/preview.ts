@@ -1,6 +1,6 @@
 // The pictures of the Quick Styles: most are drawn in a box of 60 by 40, trimmed to what's in it.
 
-import { fontCss, inkOn, type Head } from "./doc";
+import { fontCss, hasLabel, inkOn, type Head } from "./doc";
 import type { StyledTool, Styles } from "./styles";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -93,7 +93,7 @@ export function faint(tool: StyledTool, s: Styles[StyledTool]): "pale" | "dark" 
   const edge = Number(v.width) > 0 ? v.color : null;
   const seen =
     tool === "arrow" || tool === "line" || tool === "pen"
-      ? [v.color]
+      ? [v.color, hasLabel(v) && v.label !== "words" ? v.fill : null]
       : tool === "shape" || tool === "callout"
         ? [v.fill, edge]
         : tool === "text"
@@ -113,14 +113,22 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
     case "arrow":
     case "line": {
       const st = s as Styles["arrow"];
-      const w = Math.min(st.width, 7) * 0.7;
+      const named = hasLabel(st);
+      const w = named ? 2.4 : Math.min(st.width, 7) * 0.7;
       const x1 = 8;
       const x2 = 52;
       const y = 20;
-      const body = st.taper
+      const words = [...(st.text ?? "").trim()];
+      const says = words.length > 3 ? `${words.slice(0, 3).join("")}…` : words.join("");
+      const half = named ? Math.min(13, Math.max(6.9, [...says].length * 2.4 + (st.label === "pill" ? 4.4 : 2.9))) : 0;
+      const box = named && st.label !== "words" ? m`<rect x="${30 - half}" y="13.1" width="${half * 2}" height="13.8" rx="${st.label === "pill" ? 6.9 : st.label === "square" ? 0.4 : 2}" fill="${st.fill ?? st.color}"/>` : none;
+      const ink = st.textColor ?? (st.label === "words" ? st.color : inkOn(st.fill ?? st.color));
+      const label = named ? m`${box}<text x="30" y="22.7" text-anchor="middle" font-size="7.4" font-family="${fontCss(st.font)}" font-weight="${st.bold ? 700 : 400}" font-style="${st.italic ? "italic" : "normal"}" fill="${ink}">${says}</text>` : none;
+      const gap = named && st.label === "words" ? ` H${30 - half} M${30 + half} ${y}` : "";
+      const body = st.taper && !gap
         ? m`<path d="M${x1} ${y - w * 0.15} L${x2 - 8} ${y - w * 0.6} L${x2 - 8} ${y + w * 0.6} L${x1} ${y + w * 0.15}Z" fill="${st.color}"/>`
-        : m`<path d="M${x1 + (st.start !== "none" ? 3 : 0)} ${y} L${x2 - (st.end === "arrow" || st.end === "triangle" ? 6 : st.end === "bar" ? 1 : 0)} ${y}" stroke="${st.color}" stroke-width="${w}" ${dashAttr(st.dash, w)}/>`;
-      return svg(cat(body, head(st.end, x2, y, 1, w, st.color), head(st.start, x1, y, -1, w, st.color)));
+        : m`<path d="M${x1 + (st.start === "none" || st.start === "bar" ? 0 : 3)} ${y}${gap} L${x2 - (st.end === "arrow" || st.end === "triangle" ? 6 : st.end === "bar" ? 1 : 0)} ${y}" stroke="${st.color}" stroke-width="${w}" ${dashAttr(st.dash, w)}/>`;
+      return svg(cat(body, head(st.end, x2, y, 1, w, st.color), head(st.start, x1, y, -1, w, st.color), label));
     }
     case "shape": {
       const st = s as Styles["shape"];

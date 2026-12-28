@@ -38,8 +38,28 @@ export type { Shadow };
 /** Shared look: outline/line colour, opacity, drop shadow. */
 type Look = { color: string; opacity: number; shadow: Shadow };
 
+/** The box around a line's label, or only its words. */
+export type LabelShape = "none" | "rounded" | "pill" | "square" | "words";
+/** Words in the middle of a line. */
+export type LineLabel = {
+  label: LabelShape;
+  text: string;
+  /** Null: the line's own color. */
+  fill: string | null;
+  /** Null: whatever reads best on the fill. */
+  textColor: string | null;
+  font: FontId;
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+};
+/** A line without a label. The size is in points. */
+export const noLabel = (): LineLabel => ({ label: "none", text: "", fill: null, textColor: null, font: "system", size: 24, bold: true, italic: false, underline: false });
+export const hasLabel = (a: Partial<LineLabel>) => !!a.label && a.label !== "none" && !!a.text?.trim();
+
 /** Arrow and line (the line tool is an arrow without heads). `cx/cy` curve it. */
-export type LineAnn = Look & {
+export type LineAnn = Look & Partial<LineLabel> & {
   id: string;
   type: "line";
   x1: number;
@@ -356,7 +376,8 @@ export function upgradeDoc(d: Partial<Doc>): Doc {
     // From before 0.4: every stamp had its own colors.
     if (a.type === "stamp") return { ...a, color: a.color ?? STAMP_COLOR };
     // From before 0.4: both heads had the one size.
-    if (a.type === "line") return { ...a, startSize: a.startSize ?? a.headSize };
+    // From before 0.4.1: no label. Its size goes by the line's, as they do in a new arrow.
+    if (a.type === "line") return { ...noLabel(), size: a.width * 4.8, ...a, startSize: a.startSize ?? a.headSize };
     // From before 0.4: no strikethrough, and the line spacing there was.
     if (a.type === "text" || a.type === "callout") return { ...a, strike: a.strike ?? false, spacing: a.spacing ?? (a.type === "text" ? 1.2 : 1.25) };
     return a;
@@ -477,6 +498,13 @@ export class History {
     this.bytes += size(current) - size(prev);
     return prev;
   }
+  /** Takes back the last step with nothing left to redo. */
+  forget(): string | null {
+    const prev = this.past.pop();
+    if (prev === undefined) return null;
+    this.bytes -= size(prev);
+    return prev;
+  }
   redo(current: string): string | null {
     const next = this.future.pop();
     if (next === undefined) return null;
@@ -583,12 +611,14 @@ export function dragRect(x1: number, y1: number, x2: number, y2: number, square 
   return { x: Math.min(x1, x1 + w), y: Math.min(y1, y1 + h), w: Math.abs(w), h: Math.abs(h) };
 }
 
-/** ⇧ while drawing a line: snap to the nearest 45°. */
-export function snap45(x1: number, y1: number, x2: number, y2: number): Point {
+/** ⇧ on the end of a line: it goes to the nearest angle from its other end, in steps of `step`
+ *  degrees, as long as it was. */
+export function snapAngle(x1: number, y1: number, x2: number, y2: number, step = 15): Point {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const len = Math.hypot(dx, dy);
-  const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  const by = (step * Math.PI) / 180;
+  const a = Math.round(Math.atan2(dy, dx) / by) * by;
   return { x: x1 + Math.cos(a) * len, y: y1 + Math.sin(a) * len };
 }
 

@@ -109,10 +109,11 @@ const RULES: Rule[] = [
   },
   {
     key: "Enter",
-    when: (ed) => ed.st.single?.type === "text" || ed.st.single?.type === "callout",
+    when: (ed) => ed.st.single?.type === "text" || ed.st.single?.type === "callout" || ed.st.single?.type === "line",
     run: (ed) => {
       const a = ed.st.single;
       if (a?.type === "text" || a?.type === "callout") ed.text.start(a.type, a.x, a.y, a.id, a.text);
+      else if (a?.type === "line") ed.text.start("label", 0, 0, a.id, a.text ?? "");
     },
   },
   { key: "i", mod: false, when: (ed) => !ed.st.bare(), run: (ed) => ed.colors.startDrop() },

@@ -1,7 +1,7 @@
 // What a drag with a drawing tool makes: the annotation, before it's added. Used for the
 // preview while dragging and for the real thing on release.
 
-import { dragRect, snap45, type Ann, type CalloutAnn, type Rect, type Tool } from "./doc";
+import { dragRect, snapAngle, type Ann, type CalloutAnn, type Rect, type Tool } from "./doc";
 import { fromRows } from "./region";
 import { fitCallout } from "./render";
 import type { Styles } from "./styles";
@@ -34,9 +34,9 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
     case "arrow":
     case "line": {
       const s = styles[kind];
-      const e = shift ? snap45(x0, y0, p.x, p.y) : p;
+      const e = shift ? snapAngle(x0, y0, p.x, p.y) : p;
       if (Math.hypot(e.x - x0, e.y - y0) < min) return null;
-      return { id, type: "line", x1: x0, y1: y0, x2: e.x, y2: e.y, cx: null, cy: null, ...s, width: L(s.width) };
+      return { id, type: "line", x1: x0, y1: y0, x2: e.x, y2: e.y, cx: null, cy: null, ...s, width: L(s.width), size: L(s.size) };
     }
     case "shape": {
       const s = styles.shape;
@@ -51,7 +51,7 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
       if (s.draw === "pen") return points && points.length >= 4 ? mark(points) : null;
       if (s.draw === "line") {
         // A straight highlight: a two-point stroke; Shift keeps it to 45° steps.
-        const e = shift ? snap45(x0, y0, p.x, p.y) : p;
+        const e = shift ? snapAngle(x0, y0, p.x, p.y, 45) : p;
         return Math.hypot(e.x - x0, e.y - y0) < min ? null : mark([x0, y0, e.x, e.y]);
       }
       const f = lines();
