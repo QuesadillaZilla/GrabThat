@@ -11,6 +11,7 @@
   import PenProps from "./props/PenProps.svelte";
   import ShapeProps from "./props/ShapeProps.svelte";
   import SpotlightProps from "./props/SpotlightProps.svelte";
+  import StackProps from "./props/StackProps.svelte";
   import StampProps from "./props/StampProps.svelte";
   import StepProps from "./props/StepProps.svelte";
   import TextProps from "./props/TextProps.svelte";
@@ -18,6 +19,7 @@
   /** Each tool's settings. With a `part` they're only those, for the small menu (SlimPanel). */
   export const PROPS: Record<StyledTool, Component<{ ed: Ed; part?: string }>> = {
     arrow: LineProps,
+    stack: StackProps,
     line: LineProps,
     shape: ShapeProps,
     text: TextProps,
@@ -41,7 +43,6 @@
   import CutPanel from "./CutPanel.svelte";
   import LineUp from "./LineUp.svelte";
   import Section from "./panel/Section.svelte";
-  import StackProps from "./props/StackProps.svelte";
   import SwitchLine from "./props/SwitchLine.svelte";
   import QuickStyles from "./QuickStyles.svelte";
   import SaveStyle from "./SaveStyle.svelte";
@@ -58,9 +59,9 @@
   const quickTool = $derived(t && QUICK[t].length ? t : null);
   const Props = $derived(t ? PROPS[t] : null);
   /** What the settings are for. */
-  const name = $derived(t === "area" && st.selected ? (st.selected.type === "picture" ? "Picture" : "Piece") : t ? toolLabel(t) : "");
+  const name = $derived(t === "area" && st.selected ? (st.selected.type === "picture" ? "Picture" : "Piece") : t === "stack" ? STACK_NAME : t ? toolLabel(t) : "");
   /** Whether they're for what's selected, or for the next one drawn. */
-  const NEXT: Partial<Record<StyledTool, string>> = { pen: "pen line", magnify: "magnifier" };
+  const NEXT: Partial<Record<StyledTool, string>> = { stack: "arrow", pen: "pen line", magnify: "magnifier" };
   const says = $derived(!t ? undefined : st.many ? `${st.picked.length} selected` : st.selected ? "Selected" : t === "area" ? undefined : `Next ${NEXT[t] ?? toolLabel(t).toLowerCase()}`);
 </script>
 
@@ -69,9 +70,9 @@
 {#if st.many}<Section icon="lineup" title="Line up {st.picked.length} items"><LineUp {ed} /></Section>{/if}
 {#if quickTool}<Section id="quick" icon="styles" title="Looks" action={save}><QuickStyles {ed} t={quickTool} /></Section>{/if}
 
-{#if ed.stack.shows}<Section id="stack" icon="stack" title={STACK_NAME}><StackProps {ed} /></Section>{/if}
 {#if t && Props}
   <Section tool={t} title={name} {says}><Props {ed} /></Section>
+  {#if t === "stack"}<Section id="stackarrows" tool="arrow" title="Arrows" says={st.mixed("width") ? "Mixed" : `${Math.round((st.vals.width as number) * 10) / 10} pt`} closed><Props {ed} part="arrows" /></Section>{/if}
 {:else if st.many}
   <Section icon="shared" title="What they share"><Shared {ed} /></Section>
 {:else if st.tool === "crop"}

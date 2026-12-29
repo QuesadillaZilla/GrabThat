@@ -4,7 +4,6 @@
 import { cmd } from "../platform";
 import { ws } from "../viewState.svelte";
 import { scanRedact } from "./redactScan.svelte";
-import { TOOLS } from "./tools";
 import type { Ed } from "./ed.svelte";
 
 type Rule = {
@@ -123,10 +122,13 @@ const RULES: Rule[] = [
   { key: "i", mod: false, when: (ed) => !ed.st.bare(), run: (ed) => ed.colors.startDrop() },
   {
     // Tool letters.
-    key: (e) => !e.altKey && TOOLS.some((t) => t.key.toLowerCase() === e.key.toLowerCase()),
+    key: (e) => !e.altKey && e.key.length === 1,
     mod: false,
     keepDefault: true,
-    run: (ed, e) => ed.pickTool(TOOLS.find((t) => t.key.toLowerCase() === e.key.toLowerCase())!.id),
+    run: (ed, e) => {
+      const tool = ed.stack.tools.find((t) => t.key.toLowerCase() === e.key.toLowerCase());
+      if (tool) ed.pickTool(tool.id);
+    },
   },
 ];
 

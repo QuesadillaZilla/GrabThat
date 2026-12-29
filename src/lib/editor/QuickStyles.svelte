@@ -28,7 +28,7 @@
   const own = $derived(ed.own.of(t));
   const is = (o: Look, now: Look) => !styleKeys(o).some((k) => st.mixed(k)) && sameLook(o, now);
   /** The style of your own in use, if it's one of those. */
-  const mine = $derived((t === "arrow" && (ed.stack.picked || (!st.selected && ed.stack.inHand)) && ed.stack.look) || (own.find((o) => is(o.look, now)) ?? own.find((o) => is({ ...o.look, text: now.text }, now))) || null);
+  const mine = $derived(own.find((o) => is(o.look, now)) ?? own.find((o) => is({ ...o.look, text: now.text }, now)) ?? null);
   /** Each with its look: the style over the tool's current one. */
   const tiles = $derived(
     (QUICK[t] as Quick<Look>[]).map((q) => ({
@@ -108,10 +108,10 @@
     const e = editing;
     if (!e) return;
     editing = null;
-    const inUse = mine === e.o;
     try {
-      const next = await ed.own.rename(e.t, e.o, draft);
-      if (inUse && e.t === "arrow" && next !== e.o && isStackLook(next)) ed.stack.take();
+      // That name finds the Stack tool. The look keeps the one it had.
+      if (e.t === "arrow" && draft.trim() !== e.o.name && isStackLook({ name: draft })) await ed.stack.take(lookOf(e.o) as Styles["arrow"], strip?.querySelectorAll(".own")[own.indexOf(e.o)] ?? null);
+      else await ed.own.rename(e.t, e.o, draft);
     } catch (e) {
       failed(e);
     }

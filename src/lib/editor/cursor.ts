@@ -88,7 +88,8 @@ export class Cursor {
     return this.#draw(node && ptr.annAt(node, p) ? "item" : tool);
   }
 
-  #draw(name: CursorName, angle?: number): string {
+  #draw(name: CursorName | "stack", angle?: number): string {
+    if (name === "stack") name = "arrow";
     return cursorCss(this.style, name, { angle, step: name === "step" ? this.#next() : undefined });
   }
 

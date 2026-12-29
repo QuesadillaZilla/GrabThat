@@ -1,17 +1,21 @@
-// Tolerance Stack mode, a surprise for mechanical engineers: arrows for the loop of a tolerance
+// The Stack tool, a surprise for mechanical engineers: arrows for the loop of a tolerance
 // stack. They run level or upright. Up and right are +, down and left are −, and each is the next
-// letter in the next color: +A, −B, +C. It shows only for a labeled arrow look of your own with
-// this name (stackMode.svelte.ts). An arrow in a stack knows it is (`stack`), so its sign and
+// letter in the next color: +A, −B, +C. It's only there once you tried to
+// give an arrow look of your own its name, or one like it (stackMode.svelte.ts). An arrow in a stack knows it is (`stack`), so its sign and
 // letter keep up as arrows are turned, deleted or undone.
 
-import { type Ann, type LineAnn } from "./doc";
+import type { Ann, LineAnn } from "./doc";
 import { stepLabel } from "./render";
-import type { Look, Own } from "./styles";
+import type { Own } from "./styles";
 
 export const STACK_NAME = "Tolerance Stack";
-/** Kept once the mode has been found and its how-to shown. After that it's only in the side menu. */
+/** Kept once it has been found and its how-to shown. After that it's only in the side menu. */
 export const SEEN = "grabthat.toleranceStack.seen";
-export const isStackLook = (o: Own) => o.name.trim().replace(/\s+/g, " ").toLowerCase() === STACK_NAME.toLowerCase() && o.look.label !== "none";
+/** Kept once the button was shown to someone who found it in 0.4.4, before it was a tool. */
+export const SHOWN = "grabthat.toleranceStack.shown";
+/** Its name, or one like it: "tol stack", "Tolerance Stack-up", "My tol. stack 2". */
+const NAMED = /\btol(eranc\w*|s)?[\s._-]*stack/i;
+export const isStackLook = (o: Pick<Own, "name">) => NAMED.test(o.name);
 
 export type Ends = Pick<LineAnn, "x1" | "y1" | "x2" | "y2">;
 type P = { x: number; y: number };
@@ -92,18 +96,17 @@ export function marked(text: string | undefined, ends: Ends, n: number): string 
 export const signed = (text: string | undefined, ends: Ends) => (text && MARK.test(text) ? signOf(ends) + text.slice(1) : (text ?? ""));
 
 /** The colors in order, the same for every stack: around the color wheel from yellow. The first is
- *  the look's too: none of the arrow's own looks has it. */
+ *  the tool's too (styles.ts): none of the arrow's own looks has it. */
 export const COLORS = ["#FFD60A", "#30D158", "#30B0C7", "#0A84FF", "#BF5AF2", "#FF6FD8", "#FF3B30", "#FF9F0A"];
-
-/** How the look starts, in points. */
-const SIZES = { width: 5, startSize: 1, headSize: 1, size: 15 };
-
-/** The look once it has the name: in the first color, its label too, and at its own sizes. Any other
- *  look is as it was. */
-export const stackLook = (o: Own): Own => (isStackLook(o) ? { ...o, look: { ...o.look, ...SIZES, color: COLORS[0], fill: null, textColor: null } } : o);
 
 /** The color that goes with the `n`th letter (from 1). */
 export const colorOf = (n: number) => COLORS[(n - 1) % COLORS.length];
+/** One to go beside `color`: the second arrow's, or the first's if they'd look alike. */
+export function partner(color: string) {
+  const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const [a, b] = [rgb(color), rgb(colorOf(2))];
+  return Math.hypot(...a.map((v, i) => v - b[i])) < 110 ? colorOf(1) : colorOf(2);
+}
 
 /** The stack's arrows by their letters, whatever is in front of what. A copy, which has the letter
  *  of the one it's from, goes last. */
@@ -139,7 +142,7 @@ export function markStack(anns: Ann[], colors = true): boolean {
 
 /** Whether a setting is a size. Those can be changed as a stack goes on: the arrows still to come
  *  keep the new one, and the ones already there stay as they are. */
-export const isSize = (key: string) => key in SIZES;
+export const isSize = (key: string) => ["width", "startSize", "headSize", "size"].includes(key);
 
 /** Makes an arrow just drawn the next of the stack, in the next color or (without `colors`) its own. */
 export function stacked(a: LineAnn, anns: Ann[], colors = true): LineAnn {

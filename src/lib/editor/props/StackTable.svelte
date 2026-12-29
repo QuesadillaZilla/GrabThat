@@ -1,6 +1,7 @@
 <script lang="ts">
   // The sizes of a tolerance stack in a table, a row for each arrow. The nominal and tolerance are
   // the ones on the arrow's label, so either can be typed in either place. The description is only here.
+  import { brightness } from "../preview";
   import { inOrder, marked } from "../stack";
   import { cellsOf, sized, toleranced, type Cells } from "../stackGap";
   import type { LineAnn } from "../doc";
@@ -8,6 +9,15 @@
 
   let { ed }: { ed: Ed } = $props();
   const rows = $derived(inOrder(ed.st.doc.anns));
+  const sum = $derived(ed.stack.sum);
+  /** Without its unit, which the cells above have. */
+  const bare = (s = "") => s.replace(/[^\d.]+$/, "");
+  const band = $derived.by(() => {
+    const [up, down] = (sum?.band ?? "").split("/");
+    return [bare(up), bare(down ?? up)].map((s) => s.replace(/^[±+−]/, "") || "–");
+  });
+  /** What can be read on a color. */
+  const ink = (c: string) => (brightness(c) > 0.42 ? "#1d1d1f" : "#fff");
 
   /** Typed, but not a size yet: a tolerance before its nominal, or a slip. It goes once the label
    *  says something else. */
@@ -61,7 +71,7 @@
       <tbody>
         {#each rows as a (a.id)}
           <tr>
-            <th scope="row"><i style:background={a.color}></i>{marked("", a, a.stack!)}</th>
+            <th scope="row"><span class="chip" style:background={a.color} style:color={ink(a.color)}>{marked("", a, a.stack!)}</span></th>
             {@render cell(a, "Description", a.note ?? "", "Part", (v) => v.trim() !== (a.note ?? "") && change(a, { note: v.trim() || undefined }))}
             {@render cell(a, "Nominal", cells(a).nominal, "0", (v) => size(a, "nominal", v), cells(a).wrong === "nominal")}
             {@render cell(a, "Plus", cells(a).up, "0", (v) => size(a, "up", v), cells(a).wrong === "up")}
@@ -69,13 +79,15 @@
           </tr>
         {/each}
       </tbody>
+      {#if sum}
+        <tfoot><tr><th scope="row" colspan="2" title="Gap = {sum.formula}">Gap <small>{sum.formula}</small></th><td>{bare(sum.value) || "–"}</td><td>{band[0]}</td><td>{band[1]}</td></tr></tfoot>
+      {/if}
     </table>
   </div>
 {/if}
 
 <style>
   .sizes {
-    margin-top: 8px;
     animation: open 0.22s ease-out;
   }
   @keyframes open {
@@ -93,24 +105,28 @@
     width: 100%;
     table-layout: fixed;
     border-collapse: separate;
-    border-spacing: 2px;
+    border-spacing: 0 4px;
+    margin: 2px 0 -4px;
     font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
   thead th {
-    padding: 0 0 2px 5px;
+    box-sizing: border-box;
+    padding: 0 0 0 11px;
+    font-size: 11px;
+    line-height: 14px;
     font-weight: 400;
     text-align: left;
-    color: var(--text-4);
+    color: var(--text-5);
   }
   thead th:first-child {
     width: 30px;
   }
   thead th:nth-child(3) {
-    width: 48px;
+    width: 54px;
   }
   thead th:nth-child(n + 4) {
-    width: 42px;
+    width: 47px;
   }
   tbody th {
     padding: 0;
@@ -119,24 +135,46 @@
     white-space: nowrap;
     color: var(--text-2);
   }
-  i {
-    display: inline-block;
-    width: 3px;
-    height: 13px;
-    margin-right: 4px;
-    border-radius: 2px;
-    vertical-align: -2px;
+  .chip {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 20px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 700;
   }
   td {
-    padding: 0;
+    padding: 0 0 0 4px;
+  }
+  tfoot th {
+    padding: 0 0 0 4px;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    color: var(--text);
+  }
+  tfoot small {
+    margin-left: 5px;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-4);
+  }
+  tfoot td {
+    height: 28px;
+    padding-left: 11px;
+    font-weight: 600;
+    color: var(--text);
   }
   input {
     box-sizing: border-box;
     width: 100%;
-    height: 24px;
-    padding: 0 5px;
+    height: 28px;
+    padding: 0 7px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 8px;
     background: var(--tile);
     font: inherit;
     color: var(--text);
@@ -149,9 +187,10 @@
     color: var(--text-4);
     opacity: 0.6;
   }
-  input:focus-visible {
-    outline: 2px solid var(--azure);
-    outline-offset: -1px;
+  input:focus {
+    outline: none;
+    background: light-dark(#f5f5f7, #29292c);
+    box-shadow: 0 0 0 1.5px var(--text-5);
   }
   input[aria-invalid] {
     box-shadow: inset 0 0 0 1px #ff3b30;

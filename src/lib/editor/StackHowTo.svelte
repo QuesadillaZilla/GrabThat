@@ -1,12 +1,12 @@
 <script lang="ts">
-  // How Tolerance Stack mode works (stack.ts): opens by itself the first time the mode is found,
-  // with confetti, and again from the ? beside its switch or from Settings.
+  // How the Stack tool works (stack.ts): opens by itself when it's first found, with confetti, and
+  // again from How It Works in its settings.
   import { still as noMotion } from "$lib/motion";
   import Confetti from "./Confetti.svelte";
   import { COLORS, colorOf, STACK_NAME } from "./stack";
 
-  /** `found`: the mode was just found. `onstart` puts its arrow in hand; Settings has none. */
-  let { found = false, onclose, onstart }: { found?: boolean; onclose: () => void; onstart?: () => void } = $props();
+  /** `found`: it was just found. `onstart` puts it in hand. */
+  let { found = false, onclose, onstart }: { found?: boolean; onclose: () => void; onstart: () => void } = $props();
   const open = (el: HTMLDialogElement) => el.showModal();
 
   // The picture plays over and over: a pointer draws each arrow, then clicks the gap. All of it is
@@ -58,6 +58,7 @@
 </script>
 
 <dialog
+  class={{ found }}
   {@attach open}
   aria-labelledby="stack-title"
   {onclose}
@@ -65,7 +66,7 @@
   onclick={(e) => e.target === e.currentTarget && onclose()}
 >
   <div class="card">
-    <h2 id="stack-title">{found ? "You found " : ""}{STACK_NAME} mode</h2>
+    <h2 id="stack-title">{found ? `You found the ${STACK_NAME} Tool!` : STACK_NAME}</h2>
     <p class="sub">Arrows that keep count while you walk the loop.</p>
 
     <svg viewBox="0 0 380 150" role="img" aria-label="Two parts in a housing. A is drawn right across the housing, then B and C back left across the parts. What's left is the gap, A minus B minus C.">
@@ -105,13 +106,13 @@
       <li><b>Start at one side of the gap</b> and drag along each size in turn, until you reach the other side. The first arrow sets the way, across or up and down, and each one lines up with the last one's tip. Right and up are +, left and down are −.</li>
       <li><b>Letters and colors go in order.</b> Move an arrow and the ones attached to it follow, or hold ⌘ to move it alone. Turn one around and its sign flips. Delete one and the rest move up.</li>
       <li><b>The gap draws itself.</b> Click it to keep it, or drag it out of the way.</li>
-      <li><b>Turn on Gap math</b> in the side menu to work it out. Fill in the table there, or type a size on a label, like <span class="eg">+A 12.5 ±0.1</span>.</li>
+      <li><b>Work out the gap.</b> Under Math in the side menu, choose Worst, RSS or RSS². Then fill in the table there, or type each size on its label, like <span class="eg">+A 12.5 ±0.1</span>.</li>
     </ol>
 
     <div class="foot">
       <button class="btn" onclick={onclose}>Close</button>
       <!-- svelte-ignore a11y_autofocus -->
-      {#if onstart}<button class="btn go" autofocus onclick={onstart}>Start a Stack</button>{/if}
+      <button class="btn go" autofocus onclick={onstart}>Start a Stack</button>
     </div>
   </div>
   {#if found}<Confetti colors={COLORS} />{/if}
@@ -145,6 +146,14 @@
   }
   dialog::backdrop {
     background: rgba(0, 0, 0, 0.22);
+  }
+  /* Its new button in the toolbar shows: over the top bar's edge and through the shade. */
+  .found {
+    top: 100px;
+    max-height: calc(100vh - 112px);
+  }
+  .found::backdrop {
+    background: rgba(0, 0, 0, 0.06);
   }
   h2 {
     margin: 0;

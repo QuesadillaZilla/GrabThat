@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.4.4). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.4.5). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.4
 

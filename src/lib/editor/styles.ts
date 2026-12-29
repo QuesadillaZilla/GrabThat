@@ -60,6 +60,7 @@ export type MagnifyStyle = { zoom: number; shape: "circle" | "square"; color: st
 
 export type Styles = {
   arrow: LineStyle;
+  stack: LineStyle;
   line: LineStyle;
   shape: ShapeStyle;
   text: TextToolStyle;
@@ -79,6 +80,8 @@ export const isStyled = (t: Tool): t is StyledTool => t !== "select" && t !== "c
 
 export const defaultStyles = (): Styles => ({
   arrow: { color: "#FF3B30", width: 5, dash: "solid", start: "none", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false, ...noLabel() },
+  // The arrows of a tolerance stack (stack.ts), from its first color on.
+  stack: { color: "#FFD60A", width: 5, dash: "solid", start: "bar", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: true, ...noLabel(), label: "rounded", text: "+A", bold: true, size: 15 },
   line: { color: "#FF3B30", width: 4, dash: "solid", start: "none", end: "none", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false, ...noLabel() },
   shape: { shape: "rounded", color: "#FF3B30", fill: null, width: 4, dash: "solid", opacity: 1, shadow: true },
   text: {
@@ -157,6 +160,7 @@ export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
     { name: "Labeled", style: { color: B, start: "bar", end: "arrow", startSize: 1.1, headSize: 1.1, taper: false, dash: "solid", width: 9, label: "rounded", text: "+A", fill: null, textColor: null, font: "system", size: 35, bold: true, italic: false, underline: false, shadow: true } },
     { name: "Pointer", style: { color: W, start: "circle", end: "arrow", taper: false, dash: "solid", width: 5, label: "none", shadow: true } },
   ],
+  stack: [],
   line: [
     { name: "Line", style: { color: R, start: "none", end: "none", dash: "solid", label: "none" } },
     { name: "Dashed", style: { color: G, dash: "dash", start: "none", end: "none", label: "none" } },

@@ -10,6 +10,8 @@ import { STAMP_COLOR } from "./stamps";
 export type Tool =
   | "select"
   | "arrow"
+  /** The arrows of a tolerance stack (stack.ts). Only there once it's found. */
+  | "stack"
   | "line"
   | "shape"
   | "text"

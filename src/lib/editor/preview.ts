@@ -88,7 +88,7 @@ function scene(w: number, h: number, body: (id: string) => Raw): string {
 }
 
 /** How bright a color is, from 0 (black) to 1 (white). */
-function brightness(hex: string): number {
+export function brightness(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
@@ -118,6 +118,7 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
     case "area":
       return "";
     case "arrow":
+    case "stack":
     case "line": {
       const st = s as Styles["arrow"];
       const named = hasLabel(st);

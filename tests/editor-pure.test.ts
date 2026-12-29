@@ -35,6 +35,8 @@ test("moveAnn moves every kind of point", () => {
 test("toolOf picks the tool whose styles fit", () => {
   assert.equal(toolOf({ type: "line", start: "none", end: "none" }), "line");
   assert.equal(toolOf({ type: "line", start: "none", end: "arrow" }), "arrow");
+  assert.equal(toolOf({ type: "line", start: "bar", end: "arrow", stack: 1 }), "stack");
+  assert.equal(toolOf({ type: "line", start: "arrow", end: "arrow", gap: {} }), "stack");
   assert.equal(toolOf({ type: "pen", highlight: true }), "highlighter");
   assert.equal(toolOf({ type: "highlight" }), "highlighter");
   assert.equal(toolOf({ type: "piece" }), "area");

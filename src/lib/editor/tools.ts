@@ -10,6 +10,7 @@ export const TOOLS: ToolInfo[] = [
   { id: "select", label: "Move", key: "V", icon: "M6 3.5l12 7.5-5.5 1.5L10 18z" },
   { id: "area", label: "Select", key: "S", icon: "M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4" },
   { id: "arrow", label: "Arrow", key: "A", icon: "M5 19L19 5M10 5h9v9" },
+  { id: "stack", label: "Stack", key: "G", icon: "M4 5v6M4 8h15M16 5l3 3-3 3M20 13v6M20 16H9M12 13l-3 3 3 3" },
   { id: "line", label: "Line", key: "L", icon: "M5 19L19 5" },
   { id: "shape", label: "Shape", key: "R", icon: "M3 5h12v10H3zM17.5 11a3.5 3.5 0 1 1-.01 0" },
   { id: "text", label: "Text", key: "T", icon: "M5 7V5h14v2M12 5v14M9 19h6" },
@@ -50,8 +51,7 @@ export const HINTS: Partial<Record<Tool, string>> = {
 
 /** Shown instead of a tool's tip once you zoom in past the edges, until you move around. */
 export const CORNERS_HINT = "Click each corner · click the first one or press Return to close it · esc to cancel";
-/** Shown for the arrow in Tolerance Stack mode. */
-/** `flat`: the way its first arrow set, if there's one. */
+/** Shown for Stack. `flat`: the way its first arrow set, if there's one. */
 export const stackHint = (flat: boolean | null) =>
   (flat === null ? "Drag up, down, left or right · up and right are +, down and left are −" : flat ? "Drag left or right, like the first arrow · right is +, left is −" : "Drag up or down, like the first arrow · up is +, down is −") + " · each arrow is the next letter";
 /** Shown while its gap is offered. */
@@ -66,6 +66,7 @@ export const toolLabel = (t: Tool) => TOOLS.find((x) => x.id === t)?.label ?? (t
 export function toolOf(a: Ann): StyledTool {
   switch (a.type) {
     case "line":
+      if (a.stack || a.gap) return "stack";
       return a.start === "none" && a.end === "none" ? "line" : "arrow";
     case "pen":
       return a.highlight ? "highlighter" : "pen";

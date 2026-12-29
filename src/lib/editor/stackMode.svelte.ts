@@ -1,15 +1,21 @@
-// The switch of Tolerance Stack mode (stack.ts), which only shows with its look in hand.
+// The Stack tool (stack.ts) at work: whether it has been found, the gap it offers and its settings.
 import { invoke } from "@tauri-apps/api/core";
 import { free } from "./canvasStore";
 import { newId, type Ann } from "./doc";
-import { inOrder, inStack, isSize, isStackLook, SEEN } from "./stack";
+import { colorOf, inOrder, inStack, isSize, SEEN, SHOWN } from "./stack";
 import type { Ed } from "./ed.svelte";
-import { gapOf, HOW, howOf, isGap, sumOf, type How } from "./stackGap";
+import { gapOf, HOW, howOf, isGap, sumOf, type How, type Says, type Way } from "./stackGap";
+import { join, joins, leave } from "./stackJoin";
 import { PICTURE, stackBook } from "./stackSheet";
-import { sameLook, styleKeys, type Look } from "./styles";
+import { defaultStyles, type Styles } from "./styles";
+import { still } from "../motion";
+import { TOOLS } from "./tools";
 
 /** What the side menu has for it: the gap offered or not, how it's worked out, and a color for each letter. */
 type Settings = How & { gap: boolean; colors: boolean };
+/** The tool coming into the toolbar (StackEntrance.svelte): the look it's drawn from, that look's
+ *  picture in the side panel if it's there, and whether a click or a key skips to the end. */
+export type Entrance = { look: Styles["arrow"]; tile: Element | null; skips: boolean };
 const KEY = "grabthat.toleranceStack.settings";
 function saved(): Settings {
   const usual = { ...HOW, gap: true, colors: true };
@@ -23,43 +29,25 @@ function saved(): Settings {
 
 export class StackMode {
   ed: Ed;
-  #on = $state(localStorage.getItem("grabthat.toleranceStack") === "on");
-  /** The how-to is showing (StackHowTo.svelte): as the mode was just found, or asked for. */
+  /** The how-to is showing (StackHowTo.svelte): as it was just found, or asked for. */
   teaching = $state<"found" | "help" | null>(null);
   set = $state(saved());
   constructor(ed: Ed) {
     this.ed = ed;
   }
 
-  /** The look that has the mode, if it's been made. */
-  look = $derived.by(() => this.ed.own.of("arrow").find(isStackLook) ?? null);
+  /** It's in the toolbar once it's found: an arrow look was given its name. */
+  tools = $derived.by(() => (this.ed.own.unlocked && !this.ed.own.waiting ? TOOLS : TOOLS.filter((t) => t.id !== "stack")));
   /** Settings that can be changed as a stack goes on: the arrows still to come keep them. */
   carries = (key: string) => isSize(key) || (key === "color" && !this.set.colors);
-  /** Whether these settings are that look. Its words don't count, nor what it `carries`. */
-  #isLook(now: Look): boolean {
-    if (!this.look) return false;
-    const { look } = this.look;
-    const own = (l: Look) => Object.fromEntries(styleKeys(look).filter((k) => !this.carries(k)).map((k) => [k, l[k]]));
-    return sameLook(own(now), own(look));
-  }
-  /** The next arrow would have it. */
-  inHand = $derived.by(() => this.#isLook($state.snapshot(this.ed.st.styles.arrow) as Look));
   /** The one selected is in a stack, or is its gap. */
   picked = $derived.by(() => {
     const a = this.ed.st.selected;
     return !!a && (inStack(a) || isGap(a));
   });
 
-  shows = $derived.by(() => {
-    const { st } = this.ed;
-    if (st.panelTool !== "arrow" || !this.look) return false;
-    return st.selected ? this.picked || this.#isLook(st.lookOf("arrow")) : this.inHand;
-  });
-  get on() {
-    return this.#on;
-  }
   /** Arrows drawn now join the stack. */
-  drawing = $derived(this.#on && this.inHand);
+  drawing = $derived.by(() => this.ed.st.tool === "stack");
 
   /** The arrow just drawn: its tip starts the next one. Once it's clicked, its tip can be pulled
    *  like any other's. */
@@ -72,7 +60,7 @@ export class StackMode {
   /** The tip of the last arrow, if `p` is on it and the next one would start there. */
   tip(p: { x: number; y: number }) {
     const { st } = this.ed;
-    if (!this.drawing || st.tool !== "arrow") return null;
+    if (!this.drawing) return null;
     const a = inOrder(st.doc.anns).at(-1);
     if (!a || (st.selectedIds.includes(a.id) && this.fresh !== a.id)) return null;
     return Math.hypot(p.x - a.x2, p.y - a.y2) * st.zoom <= 10 ? { x: a.x2, y: a.y2 } : null;
@@ -81,7 +69,7 @@ export class StackMode {
   /** The gap so far, shown faintly until it's kept or the next arrow moves it. */
   gap = $derived.by(() => {
     const { st } = this.ed;
-    return this.set.gap && this.drawing && st.tool === "arrow" && !st.textEdit ? gapOf($state.snapshot(st.doc.anns) as Ann[], "", howOf(this.set)) : null;
+    return this.set.gap && this.drawing && !st.textEdit ? gapOf($state.snapshot(st.doc.anns) as Ann[], "", howOf(this.set)) : null;
   });
   /** Whether `p` is on its line. */
   onGap({ x, y }: { x: number; y: number }): boolean {
@@ -94,29 +82,32 @@ export class StackMode {
     if (gap) this.ed.s.addAnn({ ...gap, id: newId() });
   };
 
-  /** Shows the how-to, unless it has been seen. */
-  #teach() {
-    if (localStorage.getItem(SEEN)) return;
-    localStorage.setItem(SEEN, "yes");
-    this.teaching = "found";
+  done = () => (this.teaching = null);
+
+  entrance = $state.raw<Entrance | null>(null);
+  /** Its button is there to see: not yet while it's on its way. */
+  landed = $state(true);
+  #then = { land() {}, end() {} };
+  land = () => {
+    this.landed = true;
+    this.#then.land();
+  };
+  end = () => {
+    this.entrance = null;
+    this.#then.end();
+  };
+  /** Plays it, with what to do as it lands and once it's over. */
+  #enter(e: Entrance, land = () => {}, end = () => {}) {
+    this.#then = { land, end };
+    if (still()) return land(), end();
+    this.landed = false;
+    this.entrance = e;
   }
 
-  flip = () => {
-    this.#on = !this.#on;
-    localStorage.setItem("grabthat.toleranceStack", this.#on ? "on" : "off");
-    // On, with something else in hand since: the look comes back.
-    if (this.#on && !this.inHand && this.look) Object.assign(this.ed.st.styles.arrow, this.look.look);
-    if (this.#on) this.#teach();
-  };
-
-  /** From the how-to: its arrow comes to hand, with the mode on. */
+  /** From the how-to: its tool comes to hand. */
   start = () => {
-    this.teaching = null;
-    if (this.ed.st.tool !== "arrow") this.ed.pickTool("arrow");
-    if (!this.#on || !this.inHand) {
-      this.#on = false;
-      this.flip();
-    }
+    this.done();
+    if (!this.drawing) this.ed.pickTool("stack");
   };
 
   /** The gap that was kept, if any. It has its own way of being worked out, kept with the picture. */
@@ -163,21 +154,62 @@ export class StackMode {
     if (off && this.kept) this.ed.s.removeAnn(this.kept.id);
     else this.ed.scene.renderUi();
   };
-  flipColors = () => {
-    const colors = !this.set.colors;
-    const held = this.inHand;
-    this.#save({ colors });
-    if (colors && held && this.look) this.ed.st.styles.arrow.color = this.look.look.color as string;
+  /** What its choices show as picked: the gap's label, or none without a gap, and the math. */
+  gapSays = $derived.by<Says | "none">(() => {
+    const { math, says } = this.how;
+    return !this.set.gap && !this.kept ? "none" : !math && says === "result" ? "off" : says;
+  });
+  mathNow = $derived.by<Way | "off">(() => (this.how.math ? this.how.way : "off"));
+  /** The result can't be told without the math, so that comes on too. */
+  pickGap(to: Says | "none") {
+    if ((to === "none") === (this.gapSays !== "none")) this.flipGap();
+    if (to !== "none") this.setHow({ says: to, ...(to === "result" && !this.how.math ? { math: true } : {}) });
+  }
+  flipColors = () => this.#save({ colors: !this.set.colors });
+
+  /** Puts the picked arrows in the stack, one after another, as they're layered. */
+  join = () => {
+    const { st, s } = this.ed;
+    const { stack } = $state.snapshot(st.styles);
+    const style = { ...stack, width: stack.width * st.px, size: stack.size * st.px };
+    const ids = new Set(st.selectedIds);
+    s.commit((d) => {
+      for (const a of [...d.anns]) if (ids.has(a.id) && joins(a, d.anns)) join(a, d.anns, style, this.set.colors);
+    });
+  };
+  leave = () => {
+    const ids = new Set(this.ed.st.selectedIds);
+    this.ed.s.commit((d) => d.anns.forEach((a) => ids.has(a.id) && inStack(a) && !a.locked && leave(a)));
   };
 
-  /** The look was just given its name: the arrow tool has it in hand. What's drawn stays as it is. */
-  take() {
-    const { ed } = this;
-    if (!this.look) return;
-    if (ed.st.tool !== "arrow") ed.pickTool("arrow");
-    ed.st.selectedId = null;
-    Object.assign(ed.st.styles.arrow, this.look.look);
-    ed.scene.render();
-    this.#teach();
+  /** Shows the tool to someone who found it in 0.4.4: only its button, as they know how it works. */
+  welcome() {
+    localStorage.setItem(SHOWN, "yes");
+    this.ed.own.waiting = false;
+    // Said as it lands: before that, the card is where the words go.
+    const say = () => this.ed.st.flash("Tolerance Stack is a tool of its own now. Press G to use it", 5000);
+    this.#enter({ look: { ...defaultStyles().arrow, color: colorOf(1) }, tile: null, skips: false }, say);
+  }
+
+  /** An arrow look was just given the name: the tool is made from it and comes to hand, with the
+   *  how-to unless it has been seen. What's drawn stays as it is. */
+  async take(look: Styles["arrow"], tile: Element | null) {
+    const { own, pickTool } = this.ed;
+    const pick = () => pickTool("stack");
+    const teach = () => {
+      if (localStorage.getItem(SEEN)) return;
+      localStorage.setItem(SEEN, "yes");
+      this.teaching = "found";
+    };
+    if (own.unlocked) return pick(), teach();
+    // Picked as it lands: until then the panel keeps the look it's coming from.
+    this.#enter({ look, tile, skips: true }, () => own.unlocked && pick(), () => own.unlocked && teach());
+    try {
+      await own.unlock();
+    } catch (e) {
+      this.entrance = null;
+      this.landed = true;
+      throw e;
+    }
   }
 }

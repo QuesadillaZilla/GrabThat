@@ -13,9 +13,9 @@ import { reshaped, spaceFor } from "./callout";
 import { copies, kindOf, mates, sharedKey, tidyGroups, unitsOf } from "./several";
 import { canFollow, fromRows, ROOM } from "./region";
 import type { FollowTool } from "./state.svelte";
-import { LABEL_KEYS, sameLook, type StyledTool } from "./styles";
+import { LABEL_KEYS, type StyledTool } from "./styles";
 import { attached, inStack, markStack, type Ends } from "./stack";
-import { holdGap } from "./stackGap";
+import { holdGap, isGap } from "./stackGap";
 import { LEN, toolOf } from "./tools";
 import { hasAngle, sameTurn, setAngle, turnBy, turnDoc, turnRect, type TurnOp } from "./turn";
 import type { Ed } from "./ed.svelte";
@@ -456,9 +456,9 @@ export class Session {
   setProp = (key: string, v: unknown, live = false) => {
     const { st } = this.ed;
     const t = st.panelTool;
-    // One in a tolerance stack changes alone, but the next ones keep its size.
+    // One in a tolerance stack changes alone, but the next ones keep its size. Its gap is only itself.
     const { stack } = this.ed;
-    if (t && key in st.styles[t] && (!stack.picked || (stack.carries(key) && stack.inHand))) {
+    if (t && key in st.styles[t] && (!stack.picked || (stack.carries(key) && !st.picked.every(isGap)))) {
       // The space around a callout's words goes with their size.
       if (t === "callout" && key === "size") st.styles.callout.space = spaceFor(st.styles.callout.space, st.styles.callout.size, v as number);
       (st.styles[t] as Record<string, unknown>)[key] = v;
@@ -483,7 +483,7 @@ export class Session {
       ...(to.text && !to.label && (a.label ?? "none") === "none" ? { label: "rounded" as const } : {}),
       ...(to.label && to.label !== "none" && to.text === undefined && !a.text?.trim() ? { text: "Label" } : {}),
     });
-    if ((t === "arrow" || t === "line") && !this.ed.stack.picked) Object.assign(st.styles[t], given(st.styles[t]));
+    if (t === "arrow" || t === "line") Object.assign(st.styles[t], given(st.styles[t]));
     const patches = st.picked.flatMap((a) => (a.type === "line" ? [[a.id, given(a)] as const] : []));
     if (!patches.length) return;
     if (live) {
@@ -520,11 +520,6 @@ export class Session {
         const kept = (k: string) => a.type === "line" && ((style.label === "none" && k !== "label" && LABEL_KEYS.includes(k)) || (k === "text" && !!a.text?.trim()));
         const keys = Object.entries(from(a)).filter(([k]) => k !== "draw" && !(k === "shape" && a.type === "pen") && !kept(k));
         const patch: Record<string, unknown> = Object.assign({}, ...keys.map(([k, v]) => this.#patchFor(a, k, v)));
-        // One in a tolerance stack keeps its color with that look, and leaves the stack with another.
-        if (inStack(a)) {
-          if (this.ed.stack.look && sameLook(style, this.ed.stack.look.look)) delete patch.color;
-          else patch.stack = undefined;
-        }
         return [a.id, patch] as const;
       });
     if (patches.length) this.commit((d) => patches.forEach(([id, p]) => patchAnn(d, id, p)));

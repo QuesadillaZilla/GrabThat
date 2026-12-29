@@ -2,15 +2,18 @@
   // The editor's tools: the user's picks along the top bar, the rest under More (like Snagit).
   // "Customize toolbar" in More lets tools be dragged along the bar and in and out of More.
   // Tools that don't fit the window (`limit`) wait at the top of More without losing their place.
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
+  import { still } from "../motion";
   import BarButton from "../BarButton.svelte";
   import type { Tool } from "./doc";
-  import { defaultLayout, loadLayout, moveTool, saveLayout, type Layout, type Zone } from "./toolbar";
+  import { defaultLayout, loadLayout, moveTool, only, saveLayout, type Layout, type Zone } from "./toolbar";
 
   type Item = { id: Tool; label: string; key: string; icon: string };
   let {
     tools,
     tool,
+    fresh,
+    landed,
     pick,
     limit,
     tight,
@@ -20,6 +23,9 @@
   }: {
     tools: Item[];
     tool: Tool;
+    /** One that was just added, and whether it has landed in its place. */
+    fresh: Tool | null;
+    landed: boolean;
     pick: (t: Tool) => void;
     /** Most tools the bar has room for. */
     limit: number;
@@ -32,8 +38,9 @@
     onlayout: (wanted: number) => void;
   } = $props();
 
-  // svelte-ignore state_referenced_locally
-  let layout = $state.raw<Layout>(loadLayout(tools.map((t) => t.id)));
+  /** Read again if a tool is found. */
+  const ids = $derived(tools.map((t) => t.id));
+  let layout = $derived<Layout>(loadLayout(ids));
   let open = $state(false);
   let editing = $state(false);
   let root = $state<HTMLDivElement>();
@@ -52,6 +59,27 @@
   const current = $derived(under.includes(tool) ? item(tool) : null);
 
   $effect(() => onlayout(layout.bar.length));
+
+  // ---- A tool just added ---------------------------------------------------------------------------
+
+  const buttons = () => [...(root?.querySelectorAll<HTMLElement>(".tool") ?? [])];
+  /** Where each button was before the new one. */
+  let before = new Map<HTMLElement, number>();
+  $effect.pre(() => {
+    if (fresh) before = untrack(() => new Map(buttons().map((b) => [b, b.getBoundingClientRect().left])));
+  });
+  // The bar has its new size at once, so fitting it to the window isn't thrown off. The others
+  // slide from where they were to make room.
+  $effect(() => {
+    if (!fresh || still()) return;
+    const frame = requestAnimationFrame(() => {
+      for (const b of buttons()) {
+        const by = (before.get(b) ?? NaN) - b.getBoundingClientRect().left;
+        if (Math.abs(by) > 0.5) b.animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.3, 1.2, .4, 1)" });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  });
 
   function place() {
     if (!moreBtn) return;
@@ -179,7 +207,7 @@
 
 {#snippet button(t: Item)}
   <button
-    class={["tool", { on: !editing && tool === t.id, edit: editing, held: drag?.id === t.id }]}
+    class={["tool", { on: !editing && tool === t.id, edit: editing, held: drag?.id === t.id, coming: fresh === t.id && !landed, fresh: fresh === t.id && landed }]}
     data-tool={t.id}
     aria-label={t.label}
     aria-pressed={tool === t.id}
@@ -196,7 +224,7 @@
   {#each shown as id (id)}{@render button(item(id))}{/each}
   <button
     bind:this={moreBtn}
-    class={["tool", "morebtn", { on: !!current && !editing, open }]}
+    class={["tool", "morebtn", { on: !!current && !editing, open, fresh: !!fresh && landed && under.includes(fresh) }]}
     aria-label={current ? `More tools, ${current.label} in use` : "More tools"}
     aria-haspopup="true"
     aria-expanded={open}
@@ -222,7 +250,7 @@
     </div>
     <div class="foot">
       {#if editing}
-        <button class="link" onclick={() => set(defaultLayout())}>Reset</button>
+        <button class="link" onclick={() => set(only(defaultLayout(), ids))}>Reset</button>
         <button class="link done" onclick={close}>Done</button>
       {:else}
         <button class="link" onclick={() => (editing = true)}>Customize toolbar…</button>
@@ -296,6 +324,23 @@
   }
   .tool.on span {
     font-weight: 600;
+  }
+  /* Just added: it isn't there until it lands (StackEntrance.svelte), with a small jump. */
+  .tool.coming:not(.morebtn) {
+    opacity: 0;
+  }
+  .tool.fresh {
+    position: relative;
+    z-index: 1;
+    animation: land 0.48s cubic-bezier(0.3, 1.4, 0.5, 1);
+  }
+  @keyframes land {
+    from {
+      transform: scale(0.5);
+    }
+    50% {
+      transform: scale(1.25);
+    }
   }
   .tool.edit {
     cursor: grab;

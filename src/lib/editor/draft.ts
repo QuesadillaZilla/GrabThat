@@ -32,6 +32,7 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
   };
   switch (kind) {
     case "arrow":
+    case "stack":
     case "line": {
       const s = styles[kind];
       const e = shift ? snapAngle(x0, y0, p.x, p.y) : p;

@@ -9,7 +9,7 @@ import { onEvent } from "./events";
 
 /** What a pointer can be besides a tool: over an item, on a handle that resizes (its angle is
  *  given apart) or turns, and holding Space. */
-export type CursorName = Exclude<Tool, "words"> | "item" | "resize" | "turn" | "hand";
+export type CursorName = Exclude<Tool, "words" | "stack"> | "item" | "resize" | "turn" | "hand";
 export type CursorStyle = "default" | "cross" | "pixel" | "mac";
 
 export const CURSOR_STYLES: { id: CursorStyle; label: string; note: string }[] = [

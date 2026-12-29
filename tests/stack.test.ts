@@ -15,9 +15,9 @@ registerHooks({
   },
 });
 const { colorName, freeName, styleName } = await import("../src/lib/editor/styleNames.ts");
-const { attached, isStackLook, joined, levels, marked, markStack, stackLook, signed, signOf, square, stacked } = await import("../src/lib/editor/stack.ts");
+const { attached, colorOf, COLORS, isStackLook, joined, levels, marked, markStack, partner, signed, signOf, square, stacked } = await import("../src/lib/editor/stack.ts");
 
-const { QUICK } = await import("../src/lib/editor/styles.ts");
+const { defaultStyles, QUICK } = await import("../src/lib/editor/styles.ts");
 
 const up = { x1: 0, y1: 100, x2: 0, y2: 0 };
 const down = { x1: 0, y1: 0, x2: 0, y2: 100 };
@@ -27,12 +27,10 @@ const arrow = (id, ends) => ({ id, type: "line", label: "rounded", text: "", col
 /** Draws them one after another. */
 const draw = (...ends) => ends.reduce((anns, e, i) => [...anns, stacked(arrow(`a${i}`, e), anns)], []);
 
-test("only a labeled look with that name has the mode", () => {
-  const own = (name, label = "rounded") => ({ name, look: { label } });
-  assert.ok(isStackLook(own("Tolerance Stack")));
-  assert.ok(isStackLook(own("  tolerance  stack ")));
-  assert.ok(!isStackLook(own("Tolerance Stack", "none")));
-  assert.ok(!isStackLook(own("Tolerance Stack 2")));
+test("a look with that name, or one like it, finds the tool", () => {
+  const is = (name) => isStackLook({ name, look: {} });
+  for (const name of ["Tolerance Stack", "  tolerance  stack ", "tol stack", "Tol. Stack", "TOLSTACK", "tol-stack", "Tolerance Stack-up", "tolerances stackup", "My tol stack 2"]) assert.ok(is(name), name);
+  for (const name of ["Stack", "Tolerance", "Tall stack", "Atoll stack", "Toll stack", "My arrow"]) assert.ok(!is(name), name);
 });
 
 test("up and right are plus, down and left are minus", () => {
@@ -90,13 +88,10 @@ test("a copy goes last, and bringing one to the front changes no letters", () =>
   assert.equal(all.at(-1).text, "+A");
 });
 
-test("the name sets the look to the first color and its sizes, and the arrows start there", () => {
-  const look = { label: "rounded", color: "#FF6FD8", fill: "#000000", textColor: "#FFFFFF", width: 7 };
-  assert.deepEqual(stackLook({ name: "tolerance stack", look }).look, { label: "rounded", color: "#FFD60A", fill: null, textColor: null, width: 5, startSize: 1, headSize: 1, size: 15 });
-  assert.ok(QUICK.arrow.every((q) => q.style.color !== "#FFD60A"), "no two arrow looks share a color");
-  const other = { name: "Pink", look };
-  assert.equal(stackLook(other), other);
-  assert.equal(stacked({ ...arrow("a", up), color: "#FF6FD8" }, []).color, "#FFD60A");
+test("the tool starts at the first color, which no arrow look has", () => {
+  assert.equal(defaultStyles().stack.color, COLORS[0]);
+  assert.ok(QUICK.arrow.every((q) => q.style.color !== COLORS[0]), "no two arrow looks share a color");
+  assert.equal(stacked({ ...arrow("a", up), color: "#FF6FD8" }, []).color, COLORS[0]);
 });
 
 test("turning one changes its sign", () => {
@@ -364,4 +359,48 @@ test("attached arrows follow a move", () => {
   const by = attached(turn, new Map([[turn[0].id, { x1: 0, y1: 5, x2: 120, y2: 5 }]]));
   assert.deepEqual([...by.values()], [{ x1: 120, y1: 5, x2: 120, y2: 80 }, { x1: 120, y1: 80, x2: 30, y2: 80 }]);
   assert.equal(attached(turn, new Map(turn.map((a) => [a.id, a]))).size, 0, "all of them moved");
+});
+
+const { join, joins, leave } = await import("../src/lib/editor/stackJoin.ts");
+const look = defaultStyles().stack;
+
+test("an arrow that's there can be the next one, in line with the last tip", () => {
+  const all = draw({ x1: 0, y1: 0, x2: 300, y2: 0 });
+  const a = arrow("n", { x1: 280, y1: 80, x2: 100, y2: 90 });
+  Object.assign(a, { text: "12.5 ±0.1", label: "words", cx: 5, cy: 5 });
+  assert.ok(joins(a, all));
+  join(a, all, look);
+  assert.deepEqual([a.x1, a.y1, a.x2, a.y2, a.cx, a.text, a.stack, a.color, a.label], [300, 80, 100, 80, null, "−B 12.5 ±0.1", 2, COLORS[1], "rounded"]);
+  assert.ok(!joins(a, [...all, a]), "once is enough");
+});
+
+test("one that lining up would turn around is moved, with its length", () => {
+  const all = draw({ x1: 0, y1: 0, x2: 300, y2: 0 });
+  const a = { ...arrow("n", { x1: 100, y1: 50, x2: 200, y2: 50 }), text: "Spacer" };
+  join(a, all, look);
+  assert.deepEqual([a.x1, a.x2, a.text, a.note], [300, 400, "+B", "Spacer"]);
+});
+
+test("one with its head at the start goes the way it points, and one across the stack can't join", () => {
+  const a = { ...arrow("n", right), start: "arrow", end: "none" };
+  join(a, [], look);
+  assert.deepEqual([a.x1, a.x2, a.text, a.end], [100, 0, "−A", "arrow"]);
+  assert.ok(!joins(arrow("m", up), [a]));
+  assert.ok(!joins({ ...arrow("m", left), locked: true }, [a]));
+});
+
+test("taken out, it keeps its size, and the rest move up", () => {
+  const all = draw(right, left, right);
+  all[0].text = "+A 30";
+  leave(all[0]);
+  leave(all[1]);
+  markStack(all);
+  assert.deepEqual(all.map((a) => [a.text, a.label, a.stack]), [["30", "rounded", undefined], ["", "none", undefined], ["+A", "rounded", 1]]);
+});
+
+test("the second arrow of the entrance never looks like the first", () => {
+  assert.equal(partner("#FF6FD8"), colorOf(2));
+  assert.equal(partner("#30d158"), colorOf(1));
+  assert.equal(partner("#34C759"), colorOf(1));
+  assert.equal(partner("#0A84FF"), colorOf(2));
 });

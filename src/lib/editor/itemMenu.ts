@@ -3,6 +3,8 @@
 import { Menu, PredefinedMenuItem, type IconMenuItemOptions } from "@tauri-apps/api/menu";
 import type { Ann } from "./doc";
 import { kindOf } from "./several";
+import { inStack } from "./stack";
+import { joins } from "./stackJoin";
 import { hasAngle } from "./turn";
 import type { Ed } from "./ed.svelte";
 
@@ -22,6 +24,8 @@ const ICONS = {
   restart: "M20 12a8 8 0 1 1-2.5-5.8M20 3v4.5h-4.5",
   level: "M3 12h4M17 12h4M12 8a4 4 0 1 0 .01 0zM12 3v2M12 19v2",
   kind: "M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4M9 12.5l2 2 4-4.5",
+  join: "M4 5v6M4 8h15M16 5l3 3-3 3M14 17h7M17.5 13.5v7",
+  leave: "M4 5v6M4 8h15M16 5l3 3-3 3M14 17h7",
   delete: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 };
 /** A drawing as the menu takes it: a PNG, 36 pixels for its 18 points. Menus can't recolor one, so
@@ -60,10 +64,20 @@ function extras(ed: Ed): IconMenuItemOptions[] {
   return more;
 }
 
+/** Arrows into a tolerance stack and out of it, once the tool is found. */
+function stackItems(ed: Ed): IconMenuItemOptions[] {
+  const { picked, doc } = ed.st;
+  const arrows = picked.filter((a) => a.type === "line" && !a.gap && !a.locked);
+  const more: IconMenuItemOptions[] = [];
+  if (ed.own.unlocked && arrows.some((a) => !inStack(a))) more.push({ id: "join", icon: icon("join"), text: "Add to Stack", enabled: arrows.some((a) => joins(a, doc.anns)), action: ed.stack.join });
+  if (arrows.some(inStack)) more.push({ id: "leave", icon: icon("leave"), text: "Take Out of Stack", action: ed.stack.leave });
+  return more;
+}
+
 export async function itemMenu(ed: Ed, a: Ann) {
   const { st, s, areaTool } = ed;
   const locked = st.picked.every((x) => x.locked);
-  const more = extras(ed);
+  const more = [...extras(ed), ...stackItems(ed)];
   const menu = await Menu.new({
     items: [
       { id: "copy", icon: icon("copy"), text: "Copy", accelerator: "Cmd+C", action: () => areaTool.copy() },

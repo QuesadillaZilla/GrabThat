@@ -22,7 +22,7 @@
   import WindowButtons from "./WindowButtons.svelte";
   import { createEditor } from "./editor/ed.svelte";
   import { onKey, onKeyUp } from "./editor/keymap";
-  import { CORNERS_HINT, DROP_HINT, GAP_HINT, HINTS, PAN_HINT, stackHint, TOOLS } from "./editor/tools";
+  import { CORNERS_HINT, DROP_HINT, GAP_HINT, HINTS, PAN_HINT, stackHint } from "./editor/tools";
   import OutputMenu from "./editor/OutputMenu.svelte";
   import RecentTray from "./editor/RecentTray.svelte";
   import TagButton from "./editor/TagButton.svelte";
@@ -33,6 +33,7 @@
   import Dropper from "./editor/Dropper.svelte";
   import CanvasEdge from "./editor/CanvasEdge.svelte";
   import { levels } from "./editor/stack";
+  import StackEntrance from "./editor/StackEntrance.svelte";
   import StackHowTo from "./editor/StackHowTo.svelte";
   import TextOverlay from "./editor/TextOverlay.svelte";
   import ZoomMenu from "./editor/ZoomMenu.svelte";
@@ -63,7 +64,7 @@
   $effect(() => {
     if (!past) panned = false;
   });
-  const hint = $derived(ed.colors.dropping ? DROP_HINT : past && !panned ? PAN_HINT : st.tool !== "shape" && st.corners ? CORNERS_HINT : st.tool === "arrow" && ed.stack.drawing ? (ed.stack.gap ? GAP_HINT : stackHint(levels(st.doc.anns))) : HINTS[st.tool]);
+  const hint = $derived(ed.colors.dropping ? DROP_HINT : past && !panned ? PAN_HINT : st.tool !== "shape" && st.corners ? CORNERS_HINT : ed.stack.drawing ? (ed.stack.gap ? GAP_HINT : stackHint(levels(st.doc.anns))) : HINTS[st.tool]);
 
   $effect(() => {
     ws.hasElement = !!st.selected;
@@ -73,6 +74,14 @@
     if ((st.tool === "words" || st.follows) && st.info) untrack(() => ed.words.read());
   });
   $effect(() => scene.rest(ws.view === "library" || !st.info));
+
+  // Someone who found Stack before it was a tool sees its button come in, once there's a window to see.
+  let seen = $state(!document.hidden);
+  $effect(() => {
+    if (!ed.own.waiting || !seen || ws.view !== "editor") return;
+    const soon = setTimeout(() => ed.stack.welcome(), 900);
+    return () => clearTimeout(soon);
+  });
 
   // ---- Top bar -------------------------------------------------------------------------------------
   // Fits the top bar to the window, a step at a time: narrower tools (density 1), icon-only
@@ -280,13 +289,17 @@
   </button>
 {/snippet}
 
+<svelte:document onvisibilitychange={() => (seen = !document.hidden)} />
+
 <div class={["editor", { behind: ws.view === "library" }]}>
   <TitleStrip sub={info ? (info.project?.split("/").pop() ?? (info.app || "Capture")) + (info.taken ? `, ${info.taken}` : "") : ""} />
   <header data-tauri-drag-region bind:this={view.bar} class={os}>
     <BarStart here="editor" bare={iconsOnly} />
 
     <Toolbar
-      tools={TOOLS}
+      tools={ed.stack.tools}
+      fresh={ed.stack.entrance ? "stack" : null}
+      landed={ed.stack.landed}
       tool={st.tool}
       pick={ed.pickTool}
       limit={toolLimit}
@@ -345,7 +358,8 @@
     {#if st.tall}<TallMap {ed} />{/if}
 
     <SidePanel {ed} />
-    {#if ed.stack.teaching}<StackHowTo found={ed.stack.teaching === "found"} onclose={() => (ed.stack.teaching = null)} onstart={ed.stack.start} />{/if}
+    {#if ed.stack.entrance}<StackEntrance {...ed.stack.entrance} onland={ed.stack.land} onend={ed.stack.end} />{/if}
+    {#if ed.stack.teaching}<StackHowTo found={ed.stack.teaching === "found"} onclose={ed.stack.done} onstart={ed.stack.start} />{/if}
     {#if ed.colors.mixing && ed.colors.target}<ColorMixer {ed} />{/if}
   </div>
 

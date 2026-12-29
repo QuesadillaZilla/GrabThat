@@ -761,7 +761,7 @@ export class Scene {
           both = true;
         });
         // The tip of a stack's arrow just drawn starts the next.
-        const taken = a.id === this.ed.stack.fresh && this.ed.stack.drawing && st.tool === "arrow";
+        const taken = a.id === this.ed.stack.fresh && this.ed.stack.drawing;
         for (const end of [1, 2] as const) {
           ends.push(this.handle(end === 1 ? a.x1 : a.x2, end === 1 ? a.y1 : a.y2, "#FFFFFF", (p) => {
             // Keep the curve's shape: move the control point by half the end's movement.

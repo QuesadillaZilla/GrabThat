@@ -20,6 +20,7 @@
   import { faint, quickSvg } from "./preview";
   import { AREA_FILLS, AREA_SHAPES, BLURS, HL_SHAPES, MARKS, SPOTS } from "./props/choices";
   import { shadowNow } from "./props/shadows";
+  import { colorPics, GAPS, MATHS } from "./props/stackPics";
   import StampFace from "./props/StampFace.svelte";
   import QuickStyles from "./QuickStyles.svelte";
   import SaveStyle from "./SaveStyle.svelte";
@@ -67,6 +68,16 @@
       case "line": {
         const head = v.end !== "none" ? headSvg(v.end as Head, "end") : v.start !== "none" ? headSvg(v.start as Head, "start") : null;
         return [{ ...one("Color and shadow"), face: hasLabel(v) && v.fill ? color("color", "fill") : color("color") }, { ...line, title: "Line and ends", face: head && v.dash === "solid" ? { svg: head } : line.face }, { id: "label", name: "Label", face: { svg: labelSvg((v.label as string | undefined) ?? "none") } }];
+      }
+      case "stack": {
+        const { gapSays, mathNow, set, sum } = ed.stack;
+        return [
+          { id: "gap", name: "Gap", face: pic(GAPS, gapSays) },
+          { id: "math", name: "Math", face: pic(MATHS, mathNow) },
+          { id: "color", name: "Colors", face: pic(colorPics(String(st.styles.stack.color)), set.colors ? "order" : "one") },
+          { id: "sizes", name: "Sizes", title: "Sizes and the gap", face: { text: sum?.value ?? "A B" } },
+          { id: "arrows", name: "Arrows", face: { svg: headSvg("arrow", "end") } },
+        ];
       }
       case "pen":
         return [one("Color and shadow"), line];

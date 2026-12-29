@@ -17,7 +17,7 @@ registerHooks({
 const { CURSOR_STYLES, cursorCss, cursorPicture } = await import("../src/lib/cursors.ts");
 const { TOOLS } = await import("../src/lib/editor/tools.ts");
 
-const NAMES = [...TOOLS.map((t) => t.id), "item", "resize", "turn", "hand"];
+const NAMES = [...TOOLS.map((t) => t.id).filter((id) => id !== "stack"), "item", "resize", "turn", "hand"];
 const art = (...of) => decodeURIComponent(cursorPicture(...of));
 
 test("every style has a pointer for every tool and for what's under it", () => {

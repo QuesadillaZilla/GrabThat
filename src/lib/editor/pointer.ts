@@ -57,7 +57,7 @@ export class Pointer {
 
   #draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, points?: number[], strips?: (p: P, q: P) => Rect[] | null): Ann | null {
     const { st, stack } = this.ed;
-    const next = kind === "arrow" && stack.drawing;
+    const next = kind === "stack";
     if (next) p = square({ x: x0, y: y0 }, p, levels(st.doc.anns));
     const a = draft(kind, x0, y0, p, shift && !next, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect, strips });
     return next && a?.type === "line" ? stacked(a, st.doc.anns, stack.set.colors) : a;
@@ -83,7 +83,7 @@ export class Pointer {
       const { dx, dy, guides } = snapMove(lineBox(this.#mark(tool, p), st.px), lines, scene.near);
       return { p: { x: p.x + dx, y: p.y + dy }, guides };
     }
-    if (st.corners || tool === "arrow" || tool === "line" || (tool === "highlighter" && styles.highlighter.draw === "line")) return snapPoint(p, lines, scene.near);
+    if (st.corners || tool === "arrow" || tool === "stack" || tool === "line" || (tool === "highlighter" && styles.highlighter.draw === "line")) return snapPoint(p, lines, scene.near);
     // What follows the text goes by the words, and a pen by the hand.
     if (st.follows || tool === "pen" || (tool === "highlighter" && styles.highlighter.draw === "pen")) return null;
     return tool === "text" || tool === "shape" || tool === "highlighter" || tool === "blur" || tool === "spotlight" || tool === "magnify" ? snapPoint(p, lines, scene.near, true) : null;
@@ -125,7 +125,7 @@ export class Pointer {
   #end(kind: Tool, from: P, p: P, shift: boolean, lines: Line[]): { p: P; guides: Guide[] } | null {
     const { st, scene } = this.ed;
     const line = kind === "arrow" || kind === "line" || (kind === "highlighter" && st.styles.highlighter.draw === "line");
-    if (kind === "arrow" && this.ed.stack.drawing) return snapAlong(from, square(from, p, levels(st.doc.anns)), lines, scene.near);
+    if (kind === "stack") return snapAlong(from, square(from, p, levels(st.doc.anns)), lines, scene.near);
     if (line) return shift ? snapAlong(from, snapAngle(from.x, from.y, p.x, p.y, kind === "highlighter" ? 45 : 15), lines, scene.near) : snapPoint(p, lines, scene.near);
     if (kind === "callout") {
       // By its bubble, once it's away from what it points at.
@@ -314,11 +314,11 @@ export class Pointer {
     this.drawing = { kind: tool, x0: p.x, y0: p.y, node: null, points: [p.x, p.y], strips: this.#strips() };
     scene.renderUi();
     // After that, which clears the guides.
-    const at = (tool === "arrow" && this.ed.stack.tip(p)) || this.#placed(p, e.evt);
+    const at = this.ed.stack.tip(p) ?? this.#placed(p, e.evt);
     const { highlighter } = st.styles;
     const free = tool === "pen" || (tool === "highlighter" && highlighter.draw === "pen") || !!st.follows;
     if (tool !== "crop" && !free) Object.assign(this.drawing, { x0: at.x, y0: at.y, lines: this.#stillLines() });
-    const tip = tool === "arrow" ? this.ed.stack.last : null;
+    const tip = this.ed.stack.last;
     if (tip) this.drawing.join = { at, tip };
   };
 
@@ -534,7 +534,7 @@ export class Pointer {
     } else {
       scene.annLayer.batchDraw();
       // Only a click: on a stack's gap it keeps it.
-      if (kind === "arrow" && this.ed.stack.onGap(p)) this.ed.stack.keep();
+      if (kind === "stack" && this.ed.stack.onGap(p)) this.ed.stack.keep();
       else scene.renderUi();
     }
   };

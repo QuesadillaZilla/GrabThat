@@ -5,7 +5,6 @@
   import Drop from "./Drop.svelte";
   import FontRow from "./FontRow.svelte";
   import Opacity from "./Opacity.svelte";
-  import StackProps from "./StackProps.svelte";
   import Tiles from "./Tiles.svelte";
   import { DASHES, ENDS, LABELS, STARTS } from "./choices";
   import { colorOf } from "./colors";
@@ -41,7 +40,6 @@
   onDestroy(done);
 </script>
 
-{#if ed.stack.shows && part === "label"}<StackProps {ed} alone />{/if}
 {#if !part || part === "colors"}<Tiles {ed} items={colors} shadow />{/if}
 {#if !part || part === "line"}
   <div class="drops">
