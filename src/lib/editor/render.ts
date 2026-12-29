@@ -3,6 +3,7 @@
 // `node.setAttr("ann", ...)` before the change is committed to the document.
 
 import { ART_LINE, STAMP_COLOR, stampOf } from "./stamps";
+import { around, clearOf, foldOf, headOf, wordsOf } from "./callout";
 import { shadowRoom, shadowVec } from "./shadow";
 import { isShaped, outlines, trace, type Form } from "./region";
 import { ownStampId, picture } from "./pictures";
@@ -485,8 +486,80 @@ export function ctrlThrough(a: LineAnn, m: Point): Point {
 
 // ---- Callouts -------------------------------------------------------------------------------------
 
+/** `n` points the same way apart along a closed curve, given for angles all the way round. */
+function evenly(n: number | ((round: number) => number), curve: (t: number) => number[]): number[][] {
+  const K = 240;
+  const ring = Array.from({ length: K + 1 }, (_, i) => curve((i / K) * Math.PI * 2));
+  const far = [0];
+  for (let i = 1; i <= K; i++) far.push(far[i - 1] + Math.hypot(ring[i][0] - ring[i - 1][0], ring[i][1] - ring[i - 1][1]));
+  const count = typeof n === "number" ? n : n(far[K]);
+  const pts: number[][] = [];
+  for (let i = 0, j = 0; i < count; i++) {
+    while (far[j] < (far[K] * i) / count) j++;
+    pts.push(ring[j]);
+  }
+  return pts;
+}
+
+function cloudPath(c: CanvasRenderingContext2D | Context, w: number, h: number) {
+  const pow = (v: number) => Math.sign(v) * Math.abs(v) ** 0.7;
+  const pts = evenly(
+    (round) => Math.max(9, Math.round(round / Math.max(1, h * 0.36))),
+    (t) => [w / 2 + pow(Math.cos(t + 0.4)) * w * 0.46, h / 2 + pow(Math.sin(t + 0.4)) * h * 0.42],
+  );
+  const n = pts.length;
+  c.moveTo(pts[0][0], pts[0][1]);
+  pts.forEach(([x, y], i) => {
+    const [u, v] = pts[(i + 1) % n];
+    const d = Math.hypot(u - x, v - y) || 1;
+    const r = d * 0.56;
+    const back = Math.sqrt(r * r - (d / 2) ** 2);
+    const [cx, cy] = [(x + u) / 2 - ((v - y) / d) * back, (y + v) / 2 + ((u - x) / d) * back];
+    c.arc(cx, cy, r, Math.atan2(y - cy, x - cx), Math.atan2(v - cy, u - cx));
+  });
+  c.closePath();
+}
+
 function bodyPath(c: CanvasRenderingContext2D | Context, a: CalloutAnn, px: number) {
   const { w, h } = a;
+  const run = (pts: number[][]) => {
+    pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
+    c.closePath();
+  };
+  if (a.shape === "cloud") return cloudPath(c, w, h);
+  if (a.shape === "burst") {
+    const n = Math.min(24, Math.max(12, Math.round((w + h) / (22 * px))));
+    // Spikes the same way apart and as long all the way round, or a wide one's sides turn to needles.
+    const m = Math.min(w, h) / 2;
+    return run(
+      evenly(n * 2, (t) => [w / 2 + (Math.sin(t) * w) / 2, h / 2 - (Math.cos(t) * h) / 2]).map(([x, y], i) => {
+        const [nx, ny] = [(x - w / 2) / (w * w), (y - h / 2) / (h * h)];
+        const out = ((i % 2 ? -0.2 : -0.06 + 0.1 * Math.abs(Math.sin(i * 7.3))) * m) / (Math.hypot(nx, ny) || 1);
+        return [x + nx * out, y + ny * out];
+      }),
+    );
+  }
+  if (a.shape === "sign") {
+    const flat = a.points === "l" || a.points === "r";
+    const [L, T] = flat ? [w, h] : [h, w];
+    const k = headOf(T, L);
+    const e = T * 0.17;
+    // Pointing right, then turned the way it points, still clockwise.
+    const right = [[0, e], [L - k, e], [L - k, 0], [L, T / 2], [L - k, T], [L - k, T - e], [0, T - e]];
+    return run(right.map(([x, y]) => (a.points === "l" ? [w - x, h - y] : a.points === "d" ? [w - y, x] : a.points === "u" ? [y, h - x] : [x, y])));
+  }
+  if (a.shape === "folded") {
+    const k = foldOf(w, h, a.size);
+    const r = Math.min(3 * px, w / 4, h / 4);
+    c.moveTo(r, 0);
+    c.arcTo(w, 0, w, h, r);
+    c.lineTo(w, h - k);
+    c.lineTo(w - k, h);
+    c.arcTo(0, h, 0, 0, r);
+    c.arcTo(0, 0, w, 0, r);
+    c.closePath();
+    return;
+  }
   if (a.shape === "oval") {
     c.ellipse(w / 2, h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
     return;
@@ -586,6 +659,18 @@ function calloutNode(a: CalloutAnn, r: RenderCtx) {
       }
       shapes();
       c.fill("nonzero");
+      if (a.shape === "folded") {
+        // The corner that's turned up: flat, a little darker than the paper, its tip slightly rounded.
+        const k = foldOf(a.w, a.h, a.size);
+        const [x, y] = [a.w - k, a.h - k];
+        c.beginPath();
+        c.moveTo(a.w, y);
+        c.arcTo(x, y, x, a.h, Math.min(3 * r.px, k / 3));
+        c.lineTo(x, a.h);
+        c.closePath();
+        c.fillStyle = "rgba(0,0,0,0.12)";
+        c.fill();
+      }
       c.restore();
     },
     hitFunc: (ctx, shape) => {
@@ -594,12 +679,13 @@ function calloutNode(a: CalloutAnn, r: RenderCtx) {
       ctx.fillStrokeShape(shape);
     },
   });
-  const pad = a.size * 0.6;
+  const room = wordsOf(a);
   const text = new Konva.Text({
-    x: pad,
-    y: pad,
-    width: Math.max(1, a.w - pad * 2),
-    height: Math.max(1, a.h - pad * 2),
+    x: room.x,
+    y: room.y,
+    // A hair more than its words need: rounding must not cost it a line.
+    width: room.w + 0.01,
+    height: room.h + 0.01,
     ...lettering(a),
     align: a.align,
     verticalAlign: "middle",
@@ -627,7 +713,7 @@ export const CALLOUT_MAX = 420;
 
 /** Size a callout's body to fit its text, wrapping past CALLOUT_MAX. */
 export function fitCallout(a: CalloutAnn, px: number): { w: number; h: number } {
-  const pad = a.size * 0.6;
+  const pad = a.space;
   const base = { ...lettering(a), text: a.text || " " };
   const maxW = CALLOUT_MAX * px;
   const natural = new Konva.Text({ ...base, wrap: "none" });
@@ -640,7 +726,21 @@ export function fitCallout(a: CalloutAnn, px: number): { w: number; h: number } 
     wrapped.destroy();
   }
   natural.destroy();
-  return { w: Math.max(w + pad * 2, a.size * 2.4), h: Math.max(h + pad * 2, a.size * 2) };
+  if (a.shape === "burst") {
+    // Wrapped sooner, down to its longest word, so it stays about twice as wide as it's tall.
+    const t = new Konva.Text({ ...base, width: w, wrap: "word" });
+    const longest = Math.max(...base.text.split(/\s+/).map((s) => t.measureSize(s).width + Math.max(0, s.length - 1) * t.letterSpacing()));
+    while (w + pad * 2 > (h + pad * 2) * 2.4 && w > longest + 2) {
+      w = Math.max(longest + 2, w * 0.9);
+      t.width(w);
+      h = t.height();
+    }
+    t.destroy();
+  }
+  // With the least room, a word still gets a box and not a sliver.
+  const [cw, ch] = [Math.max(w + pad * 2, a.size * 1.4), Math.max(h + pad * 2, a.size * 1.2)];
+  // A burst around a short word is still wider than it's tall.
+  return around(a, a.shape === "burst" ? Math.max(cw, ch * 1.36) : cw, ch);
 }
 
 /** The size of a text's box before it's turned. */
@@ -653,14 +753,19 @@ export function textSize(a: TextAnn): { w: number; h: number } {
 
 /** Height the callout's text needs at its current width. */
 export function calloutTextHeight(a: CalloutAnn): number {
-  const pad = a.size * 0.6;
-  const t = new Konva.Text({
-    ...lettering(a),
-    text: a.text || " ",
-    width: Math.max(1, a.w - pad * 2),
-    wrap: "word",
-  });
-  const h = t.height() + pad * 2;
+  const t = new Konva.Text({ ...lettering(a), text: a.text || " ", wrap: "word" });
+  let h = 0;
+  // A taller signpost has a longer head, which leaves its words less room: they may wrap again.
+  for (let i = 0; i < 4; i++) {
+    const b = { ...a, h: Math.max(a.h, h) };
+    t.width(wordsOf(b).w);
+    const need = around(a, clearOf(b).w, t.height() + a.space * 2).h;
+    if (need <= b.h + 0.01) {
+      h = i ? b.h : need;
+      break;
+    }
+    h = need;
+  }
   t.destroy();
   return h;
 }

@@ -2,7 +2,7 @@
 
 import { SEAMS } from "../cutout";
 import { HEADS } from "../doc";
-import { blurSvg, cutSvg, dashSvg, headSvg, highlightSvg, labelSvg, lens, marquee, seamSvg, softShape, softSvg, solidShape, spotShape, type Choice } from "../panel/icons";
+import { blurSvg, cutSvg, dashSvg, edgeSvg, headSvg, highlightSvg, labelSvg, lens, marquee, pointSvg, seamSvg, softShape, softSvg, solidShape, spotShape, type Choice } from "../panel/icons";
 import type { Ed } from "../ed.svelte";
 
 const pics = (list: [id: string, label: string, name?: string][], draw: (id: string) => string): Choice[] => list.map(([id, label, name]) => ({ id, label, name, svg: draw(id) }));
@@ -21,7 +21,9 @@ export const BLUR_SHAPES = HL_SHAPES.filter((s) => s.id !== "rounded");
  *  it's offered while its tool is in hand. */
 export const canBe = (ed: Ed, all: Choice[]) => (ed.st.tool === "select" && ed.st.vals.shape !== "polygon" ? all.filter((o) => o.id !== "polygon") : all);
 
-export const CALLOUTS = pics([["rounded", "Rounded"], ["rect", "Square"], ["oval", "Oval"], ["pill", "Pill"]], (id) => softSvg(id));
+export const CALLOUTS = pics([["rounded", "Rounded"], ["rect", "Square"], ["oval", "Oval"], ["pill", "Pill"], ["cloud", "Cloud"], ["burst", "Burst"], ["sign", "Signpost"], ["folded", "Folded"]], (id) => softSvg(id));
+export const POINTS = pics([["l", "Points left"], ["r", "Points right"], ["u", "Points up"], ["d", "Points down"]], pointSvg);
+export const EDGES = pics([["rounded", "Rounded"], ["torn", "Torn"], ["wave", "Wave"], ["zigzag", "Zigzag"], ["fade", "Fade"]], edgeSvg);
 /** On the shape in use. */
 export const tails = (shape: string) => pics([["none", "No tail", "None"], ["wedge", "Wedge"], ["line", "Arrow"], ["bubbles", "Thought bubbles", "Bubbles"]], (id) => softSvg(shape, id));
 export const STEP_SHAPES = pics([["circle", "Circle"], ["square", "Square"], ["pin", "Pin"]], softShape);

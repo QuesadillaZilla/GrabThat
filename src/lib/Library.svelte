@@ -115,7 +115,7 @@
   // The grid's own scroll bar: a pill drawn over its 33 px right margin, since the web view's
   // can't fade or round its ends. It shows while scrolling, with the pointer at that edge, or
   // while it's held; leaving the grid fades it at once. Styled by `.pill-y` below.
-  const gridScroll = pillScroll({ axis: "y", inset: 6, min: 36, edge: 33, lingerOnLeave: false });
+  const gridScroll = pillScroll({ axis: "y", inset: 6, min: 36 });
 
   const searching = $derived(text.trim().length > 0);
   const lookItem = $derived(looking === null ? null : (items.find((i) => i.id === looking) ?? null));
@@ -1563,31 +1563,11 @@
     /* A 33 px right margin: the scroll bar (.pill-y) sits centred in it. */
     padding: 18px 33px 90px 22px;
   }
-  /* The web view's own scroll bar is hidden; `.pill-y` draws a pill in its place (gridScroll). */
-  main {
-    scrollbar-width: none;
-  }
-  main::-webkit-scrollbar {
-    display: none;
-  }
-  .body :global(.pill-y) {
-    position: absolute;
+  .body :global(.pill-y:not(.float)) {
     right: 13px; /* centred in the 33 px margin right of the grid */
-    width: 7px;
-    border-radius: 999px;
-    background: light-dark(rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.32));
-    opacity: 0;
-    transition: opacity 0.8s ease-in-out, width 0.15s ease, right 0.15s ease;
-    cursor: default;
   }
-  .body :global(.pill-y.show) {
-    opacity: 1;
-    transition: opacity 0.25s ease-out, width 0.15s ease, right 0.15s ease;
-  }
-  .body :global(.pill-y:hover) {
-    width: 9px;
+  .body :global(.pill-y:not(.float):hover) {
     right: 12px;
-    background: light-dark(rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.45));
   }
   .heading {
     display: flex;

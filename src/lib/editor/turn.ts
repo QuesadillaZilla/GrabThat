@@ -4,7 +4,7 @@
 // the coordinates of the turned picture, so the other tools needn't know about it.
 
 import { cutSize, type Cut } from "./cutout";
-import { angle, bounds, type Ann, type Doc, type Mask, type Point, type Rect, type Turn } from "./doc";
+import { angle, bounds, type Ann, type Doc, type Mask, type Point, type Points, type Rect, type Turn } from "./doc";
 import { rowsOf, type Form } from "./region";
 
 export type TurnOp = "left" | "right" | "side" | "down";
@@ -124,7 +124,7 @@ function turnCut(op: TurnOp, s: Size, c: Cut): Cut {
 
 // ---- Items ------------------------------------------------------------------------------------
 
-const rotate = (p: Point, deg: number): Point => {
+export const rotate = (p: Point, deg: number): Point => {
   // Quarter turns exactly, so a picture turned all the way round is the same again.
   const q = ((deg % 360) + 360) % 360;
   if (q % 90 === 0) return [p, { x: -p.y, y: p.x }, { x: -p.x, y: -p.y }, { x: p.y, y: -p.x }][q / 90];
@@ -243,7 +243,12 @@ export function turnAnn(op: TurnOp, s: Size, a: Ann, measure: Measure) {
     case "text":
     case "callout": {
       const m = middle(a, measure);
-      if (a.type === "callout") a.tails = a.tails.map((t) => pt(t.x, t.y));
+      if (a.type === "callout") {
+        a.tails = a.tails.map((t) => pt(t.x, t.y));
+        // Its words aren't mirrored, but a signpost points the other way.
+        if (op === "side") a.points = { r: "l", l: "r", u: "u", d: "d" }[a.points] as Points;
+        if (op === "down") a.points = { r: "r", l: "l", u: "d", d: "u" }[a.points] as Points;
+      }
       Object.assign(a, placed(a, pt(m.x, m.y), deg(a.rotation), sizeOf(a, measure)));
     }
   }

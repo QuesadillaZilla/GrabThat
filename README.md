@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.4.1). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.4.2). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.4
 
@@ -46,13 +46,13 @@ The biggest update to the editor yet. These are the highlights, and [the rest is
 
 ### Side menus, made simpler
 
-A callout's settings used to be a long scroll. Now each tool's settings fit in one short menu: ready-made styles on top, then colors, then the details.
+A callout's settings used to be a long scroll. Now each tool's settings are in one short menu: ready-made styles on top, then colors, then the details.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/compare-dark.png">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/compare-light.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.webp">
-  <img src="docs/images/compare-light.webp" alt="Side by side: in 0.3 the side menu is scrolled a long way to reach its last settings. In 0.4 the same settings are all in view" width="100%">
+  <img src="docs/images/compare-light.webp" alt="Side by side: in 0.3 the side menu is scrolled a long way to reach its last settings. In 0.4 nearly all of the same settings are in view" width="100%">
 </picture>
 
 **Try a look, then make it yours.** Click one, change its colors, and save it if you like it. Need more room? The menu shrinks to a strip of buttons, with everything still one click away.
@@ -155,6 +155,10 @@ Up from 34: checks, arrows, pointers, badges, emoji and more. Type a word such a
 - **A screen that holds still** (0.4.1). Even with a video playing, what you see when you press the shortcut is what you capture.
 - **Easier sliders** (0.4.1). They move on the first click, and a double-click on the number lets you type your own.
 - **Rotate and Flip in easy reach** (0.4.1), as four big buttons in the Image panel.
+- **Bigger Looks** (0.4.2), once called Quick Styles. They come in pages, and the ones you've saved are marked with a bookmark.
+- **Four new callouts** (0.4.2): a cloud, a burst, a signpost and a folded note. You also choose how much space goes around the words.
+- **Wave, zigzag and fading edges** (0.4.2), on any side of the picture.
+- **Filters and sharpening** (0.4.2). Turn the whole picture gray, sepia or inverted, or make a soft one crisper.
 
 <details>
 <summary><b>What was new in 0.3</b></summary>
@@ -244,7 +248,7 @@ After a capture, a small card appears in the corner with **Edit**, **Save** and 
 | Tool | Good for |
 |---|---|
 | **Arrow** and **Line** | Pointing things out, straight or curved, with a choice of heads and line styles |
-| **Text** and **Callout** | Notes, and speech bubbles that point at what you mean |
+| **Text** and **Callout** | Notes, and speech bubbles, clouds, bursts and signposts that point at what you mean |
 | **Step** | Numbered or lettered markers that count up by themselves |
 | **Shape**, **Pen** and **Highlight** | Boxes, circles, freehand marks and highlighter strokes |
 | **Stamp** | Checkmarks, warnings and emoji, plus stamps you make from your own images |
@@ -272,7 +276,7 @@ The default **Scramble** style replaces the area with random blocks, so the orig
 
 ### Make it presentable
 
-Add a backdrop, rounded corners, a shadow, a border or a torn-paper edge, and set the output size.
+Add a backdrop, rounded corners, a shadow, a border, or an edge that's torn, wavy, zigzag or faded, and set the output size.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/effects-dark.png">

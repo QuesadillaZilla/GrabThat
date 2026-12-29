@@ -14,7 +14,7 @@ registerHooks({
     }
   },
 });
-const { ADJUSTS, applySteps, MAX_STEPS, noAdjust, stepsFor } = await import("../src/lib/editor/adjust.ts");
+const { ADJUSTS, applySteps, FILTERS, MAX_STEPS, noAdjust, sharpen, stepsFor } = await import("../src/lib/editor/adjust.ts");
 const { emptyDoc, upgradeDoc } = await import("../src/lib/editor/doc.ts");
 const { isUsual, reshade, shadowOf, shadowRoom, shadowVec } = await import("../src/lib/editor/shadow.ts");
 const { defaultStyles, pickLook, readSaved, toSave } = await import("../src/lib/editor/styles.ts");
@@ -46,6 +46,31 @@ test("each adjustment does what it says, and leaves how see-through a pixel is",
   assert.ok(light[0] === 0 && light[1] > 130 && light[2] === 255);
   assert.deepEqual(one({ hue: 180 }, 60, 120, 90), one({ hue: -180 }, 60, 120, 90));
   assert.ok(stepsFor(Object.fromEntries(ADJUSTS.map((a) => [a.key, a.max]))).length <= MAX_STEPS);
+});
+
+test("filters do what they say, and all fit on the graphics chip together", () => {
+  const gray = one({ gray: 100 }, 200, 100, 30);
+  assert.ok(gray[0] === gray[1] && gray[1] === gray[2]);
+  assert.deepEqual(one({ invert: 100 }, 200, 100, 0), [55, 155, 255, 200]);
+  const sepia = one({ sepia: 100 }, 128, 128, 128);
+  assert.ok(sepia[0] > sepia[1] && sepia[1] > sepia[2]);
+  assert.deepEqual(stepsFor({ ...noAdjust(), sharpen: 100 }), [], "sharpening isn't a step");
+  assert.ok(stepsFor(Object.fromEntries([...ADJUSTS.map((a) => [a.key, a.max]), ...FILTERS.map((f) => [f.key, 50])])).length <= MAX_STEPS);
+});
+
+test("sharpening leaves flat color alone, sets edges apart, and works in strips", () => {
+  const [w, h] = [6, 8];
+  const px = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) px.set([i % w < 3 ? 100 : 160, (i * 37) % 251, 90, 255], i * 4);
+  const whole = sharpen(px, w, h, 50, 2);
+  const at = (d, x, y, c) => d[(y * w + x) * 4 + c];
+  assert.equal(at(whole, 0, 4, 2), 90);
+    assert.ok(at(whole, 2, 4, 0) < 100 && at(whole, 3, 4, 0) > 160);
+  const strip = sharpen(px.slice(w * 4, 7 * w * 4), w, 2, 50, 2, 2);
+  assert.deepEqual([...strip], [...whole.slice(3 * w * 4, 5 * w * 4)]);
+  // What's see-through beside a pixel has no say.
+  const edge = new Uint8ClampedArray([200, 200, 200, 255, 0, 0, 0, 0]);
+  assert.deepEqual([...sharpen(edge, 2, 1, 100)], [...edge]);
 });
 
 test("shadows from before look as they did", () => {

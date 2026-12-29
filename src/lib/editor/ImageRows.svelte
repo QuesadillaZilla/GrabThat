@@ -1,7 +1,18 @@
+<script module lang="ts">
+  type Row = "edges" | "border" | "shadow" | "space";
+  /** The effects whose settings show. Kept while the panel shows something else. */
+  let opened = $state.raw<Row[]>([]);
+  /** What each effect had when it was switched off (sizes in points), for switching it back on.
+   *  Kept while the section is folded up. */
+  const last = { radius: 10, tornSides: "b", edge: "rounded" as string, border: 2, padding: 28 };
+</script>
+
 <script lang="ts">
-  // The effects around the whole picture, each a row that opens to its settings, one at a time.
+  // The effects around the whole picture, each a row that opens to its settings.
   import type { Snippet } from "svelte";
   import { SIDES } from "./effects";
+  import { EDGES } from "./props/choices";
+  import Segments from "./panel/Segments.svelte";
   import Caret from "./panel/Caret.svelte";
   import SlideBar from "./panel/SlideBar.svelte";
   import Switch from "./panel/Switch.svelte";
@@ -14,17 +25,12 @@
   const px = $derived(ed.st.px);
   const s = $derived(ed.s);
 
-  type Row = "edges" | "border" | "shadow" | "space";
-  /** The effect whose settings show. */
-  let open = $state<Row | null>(null);
-  /** What each effect had when it was switched off (sizes in points), for switching it back on. */
-  const last = { radius: 10, tornSides: "b", torn: false, border: 2, padding: 28 };
 
   const on = $derived<Record<Row, boolean>>({ edges: !!c.tornSides || c.radius > 0, border: c.border > 0, shadow: c.shadow, space: c.padding > 0 });
   const pt = (v: number) => `${Math.round((v / px) * 10) / 10} pt`;
   /** What a row says about itself. */
   const says = $derived<Record<Row, string>>({
-    edges: c.tornSides ? `Torn, ${c.tornSize} pt` : `Rounded, ${pt(c.radius)}`,
+    edges: c.tornSides ? `${EDGES.find((e) => e.id === c.edge)!.label}, ${c.edge === "fade" ? c.fadeSize : c.tornSize} pt` : `Rounded, ${pt(c.radius)}`,
     border: pt(c.border),
     shadow: `Softness ${c.shadowBlur} pt`,
     space: pt(c.padding),
@@ -32,31 +38,35 @@
 
   function rounded() {
     if (c.tornSides) last.tornSides = c.tornSides;
-    last.torn = false;
+    last.edge = "rounded";
     s.commit((d) => {
       d.canvas.tornSides = "";
       d.canvas.radius ||= last.radius * px;
     }, "fit");
   }
-  function torn() {
+  function edged(kind: typeof c.edge) {
     if (c.radius) last.radius = c.radius / px;
-    last.torn = true;
+    last.edge = kind;
     s.commit((d) => {
       d.canvas.radius = 0;
+      d.canvas.edge = kind;
       d.canvas.tornSides ||= last.tornSides;
+      if (kind === "fade") return;
       // Torn edges look best with a little room around them.
       d.canvas.padding = Math.max(d.canvas.padding, 16 * px);
     }, "fit");
   }
 
-  /** A row's switch. Switching an effect on opens its settings. */
+  const isOpen = (row: Row) => opened.includes(row);
+  const show = (row: Row, yes: boolean) => (opened = [...opened.filter((r) => r !== row), ...(yes ? [row] : [])]);
+  /** A row's switch. Switching an effect on opens its settings, and off closes them. */
   function flip(row: Row) {
     const off = on[row];
     if (row === "shadow") s.toggleShadow();
     else if (row === "edges") {
-      if (!off) (last.torn ? torn : rounded)();
+      if (!off) last.edge === "rounded" ? rounded() : edged(last.edge as typeof c.edge);
       else {
-        last.torn = !!c.tornSides;
+        last.edge = c.tornSides ? c.edge : "rounded";
         if (c.tornSides) last.tornSides = c.tornSides;
         if (c.radius) last.radius = c.radius / px;
         s.commit((d) => Object.assign(d.canvas, { radius: 0, tornSides: "" }), "fit");
@@ -66,8 +76,7 @@
       if (off) last[key] = c[key] / px;
       s.setCanvas(key, off ? 0 : last[key] * px);
     }
-    if (!off) open = row;
-    else if (open === row) open = null;
+    show(row, !off);
   }
 
   const borderColor: ColorOf = {
@@ -91,37 +100,35 @@
 </script>
 
 <!-- A size in points, stored in image pixels unless it's `asIs`. -->
-{#snippet size(label: string, key: "padding" | "radius" | "border" | "shadowBlur" | "shadowOffset" | "tornSize", min: number, max: number, step: number, asIs = false)}
+{#snippet size(label: string, key: "padding" | "radius" | "border" | "shadowBlur" | "shadowOffset" | "tornSize" | "fadeSize", min: number, max: number, step: number, asIs = false)}
   <SlideBar {label} value={c[key] / (asIs ? 1 : px)} {min} {max} {step} unit="pt" onstart={s.beginLive} oninput={(v) => s.setCanvas(key, v * (asIs ? 1 : px), true)} onend={s.endLive} onback={s.forgetLive} />
 {/snippet}
 
 {#snippet effect(row: Row, label: string, d: string, body: Snippet)}
   <div class="fx">
     <div class="top">
-      <button class="name" aria-expanded={open === row} onclick={() => (open = open === row ? null : row)}>
+      <button class="name" aria-expanded={isOpen(row)} onclick={() => show(row, !isOpen(row))}>
         <i class={{ on: on[row] }}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path {d} /></svg></i>
         <b>{label}</b>
         <span class="says">{on[row] ? says[row] : "Off"}</span>
-        <Caret to={open === row ? "down" : "right"} />
+        <Caret to={isOpen(row) ? "down" : "right"} />
       </button>
       <Switch {label} on={on[row]} onflip={() => flip(row)} />
     </div>
-    {#if open === row}<div class="inside">{@render body()}</div>{/if}
+    {#if isOpen(row)}<div class="inside">{@render body()}</div>{/if}
   </div>
 {/snippet}
 
 {#snippet edges()}
-  <div class="segs words" role="group" aria-label="Kind of edge">
-    <button class={{ on: on.edges && !c.tornSides }} aria-pressed={on.edges && !c.tornSides} onclick={rounded}>Rounded</button>
-    <button class={{ on: !!c.tornSides }} aria-pressed={!!c.tornSides} onclick={torn}>Torn</button>
-  </div>
+  <Segments named label="Kind of edge" value={c.tornSides ? c.edge : c.radius ? "rounded" : ""} options={EDGES} onpick={(id) => (id === "rounded" ? rounded() : edged(id as typeof c.edge))} />
   {#if c.tornSides}
-    <div class="segs words" role="group" aria-label="Torn sides">
+    <div class="segs words" role="group" aria-label="Sides">
       {#each SIDES as side (side.id)}
         <button class={{ on: c.tornSides.includes(side.id) }} aria-pressed={c.tornSides.includes(side.id)} onclick={() => s.toggleSide(side.id)}>{side.label}</button>
       {/each}
     </div>
-    {@render size("Roughness", "tornSize", 2, 20, 1, true)}
+    {#if c.edge === "fade"}{@render size("Length", "fadeSize", 5, 300, 5, true)}
+    {:else}{@render size(c.edge === "torn" ? "Roughness" : "Size", "tornSize", 2, 20, 1, true)}{/if}
   {:else}
     {@render size("Radius", "radius", 0, 48, 1)}
   {/if}

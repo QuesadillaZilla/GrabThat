@@ -26,7 +26,7 @@ export const TOOLS: ToolInfo[] = [
 ];
 
 /** Style keys that are lengths: points in the panel, image pixels in the document. */
-export const LEN = new Set(["width", "size", "outlineWidth"]);
+export const LEN = new Set(["width", "size", "outlineWidth", "space"]);
 
 export const HINTS: Partial<Record<Tool, string>> = {
   select: "Click to select · ⇧-click or drag a box for several · drag to move, ⌘ to skip snapping · double-click text to edit",

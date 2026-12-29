@@ -3,11 +3,12 @@
 // are kept in the document (the original image is untouched) and applied in order; each one is
 // in the coordinates left by the cuts before it, the same space the annotations live in.
 
+import { LONG } from "./effects";
 import { fromCorners, fromRows, rowsOf, type Form } from "./region";
 import { turnedBox, type Ann, type Doc, type Rect } from "./doc";
 
-export type Seam = "straight" | "wave" | "zigzag";
-export const SEAMS: [Seam, string][] = [["straight", "Straight"], ["wave", "Wave"], ["zigzag", "Zigzag"]];
+export type Seam = "straight" | "wave" | "zigzag" | "torn";
+export const SEAMS: [Seam, string][] = [["straight", "Straight"], ["wave", "Wave"], ["zigzag", "Zigzag"], ["torn", "Torn"]];
 
 export type Cut = {
   /** "y" removes rows (a horizontal band, joining top and bottom); "x" removes columns. */
@@ -20,6 +21,8 @@ export type Cut = {
   gap: number;
   /** Depth of the wave or zigzag teeth. */
   depth: number;
+  /** How long each wave or tooth is, in depths. Not there before 0.4.2: OLD_LONG. */
+  long?: number;
   /** The picture was turned or flipped since: the teeth's two sides trade places, or run from
    *  the seam's other end, so it looks the same as it did (turn.ts). */
   swap?: boolean;
@@ -27,8 +30,9 @@ export type Cut = {
 };
 
 /** Teeth sizes for a styled seam, from the image's pixels per point. */
-export function seamSize(seam: Seam, px: number): { gap: number; depth: number } {
-  return seam === "straight" ? { gap: 0, depth: 0 } : { gap: Math.round(5 * px), depth: Math.round(6 * px) };
+const OLD_LONG = 3.2;
+export function seamSize(seam: Seam, px: number): { gap: number; depth: number; long?: number } {
+  return seam === "straight" ? { gap: 0, depth: 0 } : { gap: Math.round(5 * px), depth: Math.round(6 * px), ...(seam === "torn" ? {} : { long: LONG[seam] }) };
 }
 
 /** How far a point moves along the axis. Points in the band collapse onto the seam. */
@@ -207,6 +211,13 @@ export function mapThroughCuts(cuts: Cut[], r: Rect): Rect | null {
 
 /** Height of the teeth (0–1) at distance `s` along the seam. */
 function tooth(seam: Seam, s: number, period: number): number {
+  if (seam === "torn") {
+    // Teeth of any height, the same every time, a third as wide as a zigzag.
+    const at = (i: number) => Math.abs(Math.sin(i * 127.1 + 3.7) * 43758.5453) % 1;
+    const u = (s / period) * 3;
+    const i = Math.floor(u);
+    return at(i) + (at(i + 1) - at(i)) * (u - i);
+  }
   const t = (((s / period) % 1) + 1) % 1;
   return seam === "wave" ? (1 - Math.cos(t * Math.PI * 2)) / 2 : 1 - Math.abs(t * 2 - 1);
 }
@@ -236,8 +247,9 @@ export function cutImage(src: HTMLCanvasElement, cuts: Cut[]): HTMLCanvasElement
         else horiz ? ctx.rect(0, at, L, out.height - at) : ctx.rect(at, 0, out.width - at, L);
         return;
       }
-      const period = c.depth * 3.2;
-      const step = Math.max(1, c.depth / 4);
+      const period = c.depth * (c.long ?? OLD_LONG);
+      // A zigzag's points are only sharp if each is drawn at its tip.
+      const step = c.seam === "zigzag" && c.long ? period / 2 : Math.max(1, c.depth / 4);
       const bite = (s: number) => (c.swap ? 1 - tooth(c.seam, s, period) : tooth(c.seam, s, period));
       const off = (s: number) => (side === 0 ? at - c.depth * bite(s) : at + c.gap + c.depth * (1 - bite(s)));
       const along = (s: number) => (c.back ? L - s : s);

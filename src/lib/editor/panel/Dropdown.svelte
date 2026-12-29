@@ -62,7 +62,8 @@
     if (!open) return;
     const down = (e: PointerEvent) => {
       const t = e.target as Element;
-      if (!pop?.contains(t) && !btn?.contains(t)) close();
+      // A long menu's scroll bar is beside it, not in it.
+      if (!pop?.contains(t) && !btn?.contains(t) && !t.closest?.(".pill-y")) close();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {

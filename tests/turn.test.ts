@@ -40,7 +40,7 @@ const full = () => {
     { id: "oval", type: "shape", shape: "ellipse", x: 40, y: 50, w: 60, h: 20, points: [], rotation: -20 },
     { id: "poly", type: "shape", shape: "polygon", x: 1, y: 2, w: 8, h: 7, points: [1, 2, 9, 4, 5, 9], rotation: 0 },
     { id: "text", type: "text", x: 100, y: 60, text: "hi", rotation: 15 },
-    { id: "call", type: "callout", x: 120, y: 70, w: 90, h: 40, tail: "wedge", tails: [{ x: 60, y: 200 }], rotation: 0 },
+    { id: "call", type: "callout", x: 120, y: 70, w: 90, h: 40, shape: "sign", points: "r", tail: "wedge", tails: [{ x: 60, y: 200 }], rotation: 0 },
     { id: "step", type: "step", shape: "circle", x: 33, y: 44, size: 20, rotation: 0 },
     { id: "pin", type: "step", shape: "pin", x: 33, y: 44, size: 20, rotation: 0 },
     { id: "stamp", type: "stamp", x: 200, y: 100, size: 50, value: "x", rotation: 10 },
@@ -157,4 +157,18 @@ test("an item turns around its middle", () => {
 
 test("older projects open unturned", () => {
   assert.ok(sameTurn(upgradeDoc({ anns: [] }).turn, { q: 0, flip: false }));
+});
+
+test("a flipped signpost points the other way, and keeps its words", () => {
+  const after = (points, op) => {
+    const d = full();
+    d.anns = d.anns.filter((a) => a.id === "call");
+    d.anns[0].points = points;
+    run(d, op);
+    return d.anns[0].points;
+  };
+  assert.deepEqual(["r", "l", "u", "d"].map((p) => after(p, "side")), ["l", "r", "u", "d"]);
+  assert.deepEqual(["r", "l", "u", "d"].map((p) => after(p, "down")), ["r", "l", "d", "u"]);
+  // Turned, its angle does it.
+  assert.equal(after("r", "right"), "r");
 });

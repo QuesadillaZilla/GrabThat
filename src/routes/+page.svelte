@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import { startAppearance } from "$lib/appearance";
   import { startMenuSize } from "$lib/menuSize";
+  import { startPills } from "$lib/pillScroll";
   import { startMotion } from "$lib/motion";
 
   let { data } = $props();
@@ -12,6 +13,7 @@
   startAppearance();
   startMotion();
   startMenuSize();
+  startPills();
 
   // Anything the content security policy (tauri.conf.json) blocks, so a missing source shows
   // up in the dev terminal rather than as a silently blank picture.

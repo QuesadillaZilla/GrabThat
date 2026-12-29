@@ -4,7 +4,8 @@
   import { fontCss, type CalloutAnn } from "./doc";
   import { HOLDER, typedLabel } from "./text.svelte";
   import { CALLOUT_MAX, labelBox, labelInk, textPad, textSize } from "./render";
-  import { middle } from "./turn";
+  import { wordsOf } from "./callout";
+  import { middle, rotate } from "./turn";
   import type { Ed } from "./ed.svelte";
 
   let { ed }: { ed: Ed } = $props();
@@ -28,13 +29,16 @@
       const a = st.draftCallout ?? (st.doc.anns.find((x) => x.id === t.id) as CalloutAnn | undefined);
       if (!a) return null;
       const m = middle(a, textSize);
+      // Some shapes keep their words off the middle.
+      const room = wordsOf(a);
+      const off = rotate({ x: room.x + (room.w - a.w) / 2, y: room.y + (room.h - a.h) / 2 }, a.rotation ?? 0);
       return {
-        left: ox + S(m.x),
-        top: oy + S(m.y),
+        left: ox + S(m.x + off.x),
+        top: oy + S(m.y + off.y),
         center: true,
         // As wide as its words will be, or for a new one, as they can get.
-        width: st.draftCallout ? null : S(a.w - a.size * 1.2),
-        minW: S(a.w - a.size * 1.2),
+        width: st.draftCallout ? null : S(room.w),
+        minW: S(room.w),
         maxW: st.draftCallout ? S(CALLOUT_MAX * st.px) : null,
         wraps: true,
         spacing: a.spacing,

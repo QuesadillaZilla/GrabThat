@@ -50,7 +50,7 @@ export function styleName(t: StyledTool, look: Look): string {
     case "shape":
       return say(color, dash, look.fill ? "filled" : "", shape);
     case "callout":
-      return say(color, look.shape === "oval" ? "oval" : look.shape === "pill" ? "pill" : "", "callout");
+      return say(color, look.shape === "oval" ? "oval" : ({ pill: "pill", cloud: "cloud", burst: "burst", sign: "signpost", folded: "folded" } as Record<string, string>)[String(look.shape)] ?? "", "callout");
     case "highlighter":
       return say(color, look.draw === "line" ? "line" : look.draw === "shape" ? shape : "", "highlight");
     case "blur":

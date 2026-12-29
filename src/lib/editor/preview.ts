@@ -59,6 +59,13 @@ function head(kind: Head, x: number, y: number, dir: 1 | -1, w: number, color: s
   return none;
 }
 
+/** The callouts that aren't boxes. */
+const CALL: Partial<Record<string, string>> = {
+  cloud: "M51.2 18.8 A4.0 4.0 0 0 1 45.6 23.3 A5.3 5.3 0 0 1 36.3 25.4 A5.6 5.6 0 0 1 26.3 24.6 A4.7 4.7 0 0 1 18.7 21.0 A3.3 3.3 0 0 1 16.0 15.9 A3.3 3.3 0 0 1 19.0 10.7 A4.8 4.8 0 0 1 26.8 7.3 A5.6 5.6 0 0 1 36.8 6.6 A5.3 5.3 0 0 1 46.0 8.9 A3.9 3.9 0 0 1 51.3 13.5 A3.0 3.0 0 0 1 51.2 18.8Z",
+  burst: "M34.0 1.5 L38.0 5.9 L44.5 3.4 L45.0 8.6 L52.2 8.7 L49.0 13.3 L55.0 16.0 L49.0 18.7 L52.2 23.2 L45.0 23.4 L44.5 28.6 L38.0 26.1 L34.0 30.5 L30.0 26.1 L23.5 28.6 L23.0 23.4 L15.8 23.3 L19.0 18.7 L13.0 16.0 L19.0 13.3 L15.8 8.7 L23.0 8.6 L23.5 3.4 L30.0 5.9Z",
+  sign: "M14 8 L42 8 L42 3 L56 16 L42 29 L42 24 L14 24Z",
+  folded: "M17 5 L51 5 Q52 5 52 6 L52 17.5 L43.5 26 L17 26 Q16 26 16 25 L16 6 Q16 5 17 5Z",
+};
 /** The part of the box each tool's pictures take up. */
 const TRIM: Partial<Record<StyledTool, string>> = {
   callout: "6 1 52 38",
@@ -152,7 +159,7 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
       // over it, so the bubble and its tail read as one outlined shape with no seam between.
       const rx = st.shape === "pill" ? 10 : st.shape === "rect" ? 1 : st.shape === "oval" ? 20 : 5;
       const parts = cat(
-        st.shape === "oval" ? m`<ellipse cx="34" cy="16" rx="20" ry="11"/>` : m`<rect x="14" y="5" width="40" height="21" rx="${Math.min(rx, 10.5)}"/>`,
+        CALL[st.shape] ? m`<path d="${CALL[st.shape]}"/>` : st.shape === "oval" ? m`<ellipse cx="34" cy="16" rx="20" ry="11"/>` : m`<rect x="14" y="5" width="40" height="21" rx="${Math.min(rx, 10.5)}"/>`,
         st.tail === "wedge" ? m`<path d="M20 14 L10 36 L34 16Z"/>` : none,
         st.tail === "bubbles" ? m`<circle cx="18" cy="29" r="3"/><circle cx="12" cy="35" r="1.8"/>` : none,
       );
@@ -164,7 +171,7 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
       }
       const order = cat(line, edge, m`<g fill="${st.fill}">${parts}</g>`);
       // Without a tail, the bubble sits in the middle.
-      return svg(m`<g transform="translate(${st.tail === "none" ? "-4 4.5" : "0 0"})">${order}<text x="34" y="20.5" text-anchor="middle" font-size="11" font-weight="700" font-family="${fontCss(st.font)}" fill="${st.textColor}">A</text></g>`);
+      return svg(m`<g transform="translate(${st.tail === "none" ? "-4 4.5" : "0 0"})">${order}${st.shape === "folded" ? m`<path d="M52 17.5 L44.5 17.5 Q43.5 17.5 43.5 18.5 L43.5 26Z" fill="#000" opacity="0.12"/>` : none}<text x="${st.shape === "sign" ? 31 : 34}" y="20.5" text-anchor="middle" font-size="11" font-weight="700" font-family="${fontCss(st.font)}" fill="${st.textColor}">A</text></g>`);
     }
     case "step": {
       const st = s as Styles["step"];

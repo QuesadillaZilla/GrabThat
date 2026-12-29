@@ -11,7 +11,7 @@ import { ItemsLayer } from "./itemsLayer";
 import { around, linesOf, snapAlong, snapMove, snapResize, type Guide, type Line } from "./lineup";
 import { MarksLayer } from "./marksLayer";
 import { resized } from "./several";
-import { tornOutline, traceOutline } from "./effects";
+import { faded, tornOutline, traceOutline } from "./effects";
 import { outSize } from "./size";
 import { beneath, magnified } from "./redact";
 import { boxOf, buildNode, labelReach, lineBox, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
@@ -103,6 +103,7 @@ export class Scene {
   /** Puts another capture's picture in. Draw it (`view.fit`) before anything else runs. */
   setPicture(c: HTMLCanvasElement) {
     if (this.origCanvas) this.#old.push(this.origCanvas);
+    this.#dropFade();
     this.origCanvas = c;
     this.origTurn = { q: 0, flip: false };
     this.baseKey = "";
@@ -214,10 +215,12 @@ export class Scene {
     const doc = st.doc;
     const c = doc.canvas;
     const { imgW, imgH, px } = st;
+    const fades = !cropping && c.edge === "fade" && !!c.tornSides;
     const f = cropping ? { x: 0, y: 0, w: imgW, h: imgH } : st.frame;
     const o = cropping ? f : st.outer;
     const torn = cropping ? null : this.#torn(f, (st.info.id % 997) + 1);
     const r = cropping || torn ? 0 : c.radius;
+    const pic = fades ? this.#faded(baseCanvas, f, c.tornSides, c.fadeSize * px, { color: c.borderColor, width: c.border, radius: r }) : baseCanvas;
     const outline = (ctx: Konva.Context) => traceOutline(ctx as unknown as CanvasRenderingContext2D, f, r, torn);
     const nodes: Konva.Node[] = [];
     const back = { x: o.x, y: o.y, width: o.w, height: o.h, listening: false };
@@ -233,7 +236,7 @@ export class Scene {
           },
           // Filled with the image itself, so the shadow follows its real shape: cut-out gaps
           // and see-through corners stay clear, and each piece casts its own shadow.
-          ...(doc.cuts.length ? { fillPatternImage: baseCanvas as unknown as HTMLImageElement, fillPatternRepeat: "no-repeat" } : { fill: "#000" }),
+          ...(doc.cuts.length || fades ? { fillPatternImage: pic as unknown as HTMLImageElement, fillPatternRepeat: "no-repeat" } : { fill: "#000" }),
           shadowColor: "#000",
           shadowOpacity: c.shadowOpacity,
           shadowBlur: c.shadowBlur * px,
@@ -244,11 +247,12 @@ export class Scene {
     const img = new Konva.Group({ listening: false, clipFunc: (ctx) => outline(ctx) });
     // Holes the Select tool left see-through show the checkerboard, on screen only. So does a
     // see-through page, unless a background shows through it.
-    const clear = !exporting && (cropping || !st.backdrop) && this.#seeThrough();
+    const clear = !exporting && (cropping || !st.backdrop) && (fades || this.#seeThrough());
     if (clear || (!exporting && doc.patches.some((p) => p.fill === "clear"))) img.add(new Konva.Rect({ x: 0, y: 0, width: imgW, height: imgH, ...this.#checkFill() }));
-    img.add(new Konva.Image({ image: baseCanvas, x: 0, y: 0, width: imgW, height: imgH }));
+    img.add(new Konva.Image({ image: pic, x: 0, y: 0, width: imgW, height: imgH }));
     // The border is stroked along the outline at twice its width; the clip keeps the inner half.
-    if (!cropping && c.border > 0)
+    // One that fades is in the picture already.
+    if (!cropping && !fades && c.border > 0)
       img.add(
         new Konva.Shape({
           sceneFunc: (ctx, shape) => {
@@ -267,6 +271,20 @@ export class Scene {
     return nodes;
   }
 
+  /** The picture with fading edges, kept until something about it changes. */
+  #fade: { src: HTMLCanvasElement; key: string; pic: HTMLCanvasElement } | null = null;
+  #faded(src: HTMLCanvasElement, f: Rect, sides: string, far: number, border: Parameters<typeof faded>[4]) {
+    const key = JSON.stringify([f, sides, far, border]);
+    if (this.#fade?.src === src && this.#fade.key === key) return this.#fade.pic;
+    this.#dropFade();
+    return (this.#fade = { src, key, pic: faded(src, f, sides, far, border) }).pic;
+  }
+  /** Lets go of it. The screen may still show it until the next redraw. */
+  #dropFade() {
+    if (this.#fade) this.#old.push(this.#fade.pic);
+    this.#fade = null;
+  }
+
   /** The torn outline as it was before the picture was turned, turned with it, so the same teeth
    *  stay on the same side of the picture. */
   #torn(f: Rect, seed: number) {
@@ -277,7 +295,7 @@ export class Scene {
       f = turnRect(op, s, f);
       sides = turnSides(op, sides);
     });
-    let out = tornOutline(f, sides, canvas.tornSize * st.px, seed);
+    let out = tornOutline(f, sides, canvas.tornSize * st.px, seed, canvas.edge);
     eachStep(stepsTo(turn), whole, (op, s) => (out = out && out.map((p) => turnPoint(op, s, p))));
     return out;
   }
@@ -289,7 +307,8 @@ export class Scene {
     if (!orig) return;
     const doc = st.doc;
     const steps = plain ? [] : stepsFor(doc.adjust);
-    const cutKey = JSON.stringify([doc.turn, doc.cuts, steps]);
+    const crisp = plain ? 0 : doc.adjust.sharpen;
+    const cutKey = JSON.stringify([doc.turn, doc.cuts, steps, crisp]);
     const key = cutKey + JSON.stringify(doc.patches);
     if (key === this.baseKey && this.baseCanvas) return;
     if (!sameTurn(this.origTurn, doc.turn)) {
@@ -299,7 +318,7 @@ export class Scene {
     }
     if (!this.cutCanvas || !this.baseKey.startsWith(cutKey + "[")) {
       if (this.cutCanvas) this.#old.push(this.cutCanvas);
-      const seen = steps.length ? adjusted(orig, steps) : orig;
+      const seen = steps.length || crisp ? adjusted(orig, steps, crisp, st.px) : orig;
       this.cutCanvas = doc.cuts.length ? cutImage(seen, $state.snapshot(doc.cuts) as Cut[]) : seen;
       if (seen !== orig && seen !== this.cutCanvas) free(seen);
     }
@@ -367,6 +386,7 @@ export class Scene {
     const cropping = st.bare();
     const o = st.outer;
     annLayer.setAttrs(cropping ? NO_CLIP : { clipX: o.x, clipY: o.y, clipWidth: o.w, clipHeight: o.h });
+    if (cropping || st.doc.canvas.edge !== "fade" || !st.doc.canvas.tornSides) this.#dropFade();
     annLayer.add(...(this.baseNodes({ exporting: false, cropping }) as (Konva.Group | Konva.Shape)[]));
     this.#annNodes(this.rctx(), (node, a) => {
       this.bindNode(node, a);

@@ -2,10 +2,11 @@
   // The side panel when it's closed up: a narrow strip with a tile for each part of the full menu.
   // A tile shows what's chosen now, and opens that part beside the strip, one at a time.
   import type { Component } from "svelte";
-  import { noAdjust } from "./adjust";
+  import { noColors } from "./adjust";
   import CropPanel from "./CropPanel.svelte";
   import CutPanel from "./CutPanel.svelte";
   import EffectPicture from "./EffectPicture.svelte";
+  import ImageFilters from "./ImageFilters.svelte";
   import ImageColors, { changedColors } from "./ImageColors.svelte";
   import ImageEffects, { effectOf, NO_EFFECT } from "./ImageEffects.svelte";
   import ImageRows from "./ImageRows.svelte";
@@ -116,8 +117,9 @@
     if (st.panelTab === "image")
       return [
         { id: "effects", name: "Effects", face: { effect: true }, body: ImageEffects },
-        { id: "turn", name: "Rotate", title: "Rotate and Flip", face: { icon: "turn" }, body: ImageTurns },
         { id: "image", name: "Frame", face: { icon: "shared" }, body: ImageRows },
+        { id: "turn", name: "Rotate", title: "Rotate and Flip", face: { icon: "turn" }, body: ImageTurns },
+        { id: "filters", name: "Filters", face: { icon: "filters" }, body: ImageFilters },
         { id: "adjust", name: "Colors", face: { icon: "colors" }, body: ImageColors },
         { id: "size", name: "Size", face: { text: String(st.outW) }, body: ImageSize },
       ];
@@ -216,7 +218,7 @@
 {#snippet beside()}
   {#if open === "styles" && t}<SaveStyle {ed} {t} />
   {:else if open === "effects" && effectOf(ed) !== NO_EFFECT}<button class="link" title="Take every effect off" onclick={() => ed.s.applyEffect(NO_EFFECT)}>Remove</button>
-  {:else if open === "adjust" && changedColors(ed)}<button class="link" onclick={() => ed.s.setAdjust(noAdjust())}>Reset all</button>{/if}
+  {:else if open === "adjust" && changedColors(ed)}<button class="link" onclick={() => ed.s.setAdjust(noColors())}>Reset all</button>{/if}
 {/snippet}
 
 {#if now && at}
@@ -238,10 +240,6 @@
     padding: 4px 0 10px;
     overflow-y: auto;
     overflow-x: hidden;
-    scrollbar-width: none;
-  }
-  .strip::-webkit-scrollbar {
-    display: none;
   }
   .strip > * {
     flex-shrink: 0;

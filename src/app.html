@@ -58,17 +58,48 @@
         background: light-dark(rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.32));
         opacity: 0;
         pointer-events: none;
-        transition: opacity 0.8s ease-in-out, height 0.15s ease, margin 0.15s ease;
+        transition: opacity 0.25s ease-out, height 0.15s ease, margin 0.15s ease;
       }
       .pill-x.show {
         opacity: 1;
         pointer-events: auto;
-        transition: opacity 0.25s ease-out, height 0.15s ease, margin 0.15s ease;
+        transition: opacity 0.1s ease-out, height 0.15s ease, margin 0.15s ease;
       }
       .pill-x:hover {
         height: 8px;
         margin-top: -1px;
         background: light-dark(rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.45));
+      }
+      /* The same for what scrolls up and down: the Library's grid, and with `float` everything else. */
+      .pill-y {
+        position: absolute;
+        width: 6px;
+        border-radius: 999px;
+        background: light-dark(rgba(0, 0, 0, 0.32), rgba(255, 255, 255, 0.32));
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.25s ease-out, width 0.15s ease, right 0.15s ease;
+        cursor: default;
+      }
+      .pill-y.show {
+        opacity: 1;
+        pointer-events: auto;
+        transition: opacity 0.1s ease-out, width 0.15s ease, right 0.15s ease;
+      }
+      .pill-y:hover {
+        width: 8px;
+        background: light-dark(rgba(0, 0, 0, 0.45), rgba(255, 255, 255, 0.45));
+      }
+      .pill-y.float {
+        position: fixed;
+        z-index: 60;
+      }
+      /* The web view's own scroll bars take room and don't fade: pillScroll.ts draws every one. */
+      * {
+        scrollbar-width: none;
+      }
+      ::-webkit-scrollbar {
+        display: none;
       }
       /* Sliders: a round knob on a thin track, filled in azure up to the knob. `--f` (0 to 1)
          is kept up to date by rangeFill in src/lib/range.ts, and so are `--f0` and `--mid` when it

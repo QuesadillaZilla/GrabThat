@@ -259,7 +259,7 @@
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 4px;
-    padding: 4px 0;
+    padding: 4px 9px 4px 0; /* the scroll bar comes over the right */
   }
   .stamp.long {
     grid-column: span 2;

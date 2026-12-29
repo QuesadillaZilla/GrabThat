@@ -581,8 +581,8 @@ export class Pointer {
     const total = horiz ? st.imgH : st.imgW;
     // Keep at least a few pixels of image, and don't let the seam's gap outgrow the band.
     if (size < 4 * px || size >= total - 4 * px) return;
-    const { gap, depth } = seamSize(cutOpts.seam, px);
-    const c: Cut = { axis: cutOpts.axis, at, size, seam: cutOpts.seam, gap: Math.min(gap, size / 2), depth };
+    const { gap, ...teeth } = seamSize(cutOpts.seam, px);
+    const c: Cut = { axis: cutOpts.axis, at, size, seam: cutOpts.seam, gap: Math.min(gap, size / 2), ...teeth };
     let removed = 0;
     s.commit((d) => (removed = applyCut(d, c)), "fit");
     const what = `Cut out ${Math.round(size)} px`;

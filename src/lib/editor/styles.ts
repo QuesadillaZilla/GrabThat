@@ -3,7 +3,7 @@
 
 import type { AreaShape } from "./region";
 import { freeName, NAME_MAX, styleName } from "./styleNames";
-import { noLabel, type Align, type CalloutShape, type Dash, type FontId, type Head, type LineLabel, type Shadow, type StepSeq, type StepShape, type TailKind, type Tool } from "./doc";
+import { noLabel, type Align, type CalloutShape, type Points, type Dash, type FontId, type Head, type LineLabel, type Shadow, type StepSeq, type StepShape, type TailKind, type Tool } from "./doc";
 
 export type LineStyle = LineLabel & { color: string; width: number; dash: Dash; start: Head; end: Head; /** Each end's head has its own size. */ startSize: number; headSize: number; taper: boolean; opacity: number; shadow: Shadow };
 export type ShapeStyle = { shape: "rect" | "rounded" | "ellipse" | "polygon"; color: string; fill: string | null; width: number; dash: Dash; opacity: number; shadow: Shadow };
@@ -33,6 +33,8 @@ export type CalloutStyle = {
   tail: TailKind;
   head: Head;
   tailWidth: number;
+  space: number;
+  points: Points;
   font: FontId;
   size: number;
   bold: boolean;
@@ -105,6 +107,8 @@ export const defaultStyles = (): Styles => ({
     tail: "wedge",
     head: "arrow",
     tailWidth: 0.4,
+    space: 12,
+    points: "r",
     font: "system",
     size: 20,
     bold: true,
@@ -190,6 +194,10 @@ export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
     { name: "Outlined label, no tail", short: "Outlined", style: { fill: W, textColor: K, color: M, width: 3, shape: "rounded", tail: "none" } },
     { name: "Pill, no tail", short: "Capsule", style: { fill: C, textColor: K, color: C, width: 0, shape: "pill", tail: "none" } },
     { name: "Sticky, no tail", short: "Note", style: { fill: O, textColor: K, color: K, width: 0, shape: "rect", tail: "none", font: "marker", bold: false } },
+    { name: "Cloud", style: { fill: "#E3F4F8", textColor: "#0B4A5C", color: "#30A0B8", width: 2.5, shape: "cloud", tail: "bubbles" } },
+    { name: "Burst", style: { fill: "#D6249F", textColor: W, color: W, width: 0, shape: "burst", tail: "none" } },
+    { name: "Signpost", style: { fill: "#5856D6", textColor: W, color: W, width: 0, shape: "sign", tail: "none" } },
+    { name: "Folded note", short: "Folded", style: { fill: "#A6E3C8", textColor: "#123D2B", color: "#4C9E7C", width: 0, shape: "folded", tail: "none", align: "left" } },
   ],
   step: [
     { name: "Number", style: { color: R, shape: "circle", seq: "123" } },
@@ -281,8 +289,8 @@ export function readSaved(data: unknown): Saved {
     const good: Own[] = [];
     for (const l of looks) {
       if (!l || typeof l !== "object" || Array.isArray(l)) continue;
-      // From before 0.4: both heads had the one size.
-      const look = pickLook(t as StyledTool, l as Look, { ...defaultStyles()[t as StyledTool], startSize: (l as Look).headSize ?? 1 });
+      // From before 0.4: both heads had the one size. From before 0.4.2: the space in a callout went by its words.
+      const look = pickLook(t as StyledTool, l as Look, { ...defaultStyles()[t as StyledTool], startSize: (l as Look).headSize ?? 1, ...(t === "callout" && typeof (l as Look).size === "number" ? { space: ((l as Look).size as number) * 0.6 } : {}) });
       const name = typeof l.name === "string" ? l.name.trim().slice(0, NAME_MAX) : "";
       // From before 0.4, styles had no names.
       good.push({ name: name || freeName(styleName(t as StyledTool, look), good.map((o) => o.name)), look });

@@ -78,10 +78,22 @@ export const highlightSvg = (draw: string) =>
 // ---- Larger pictures: an outlined shape with a soft fill, and its tail solid -------------------
 
 const LOW = [7, 2, 34, 17] as const; // room for a tail under it
+/** For the shapes that reach a little past their box. */
+const LOWER = [8, 3.6, 32, 14.8] as const;
 const MID = [7, 7.5, 34, 19] as const;
 
 function softBody(kind: string, [x, y, w, h]: readonly [number, number, number, number]): string {
   if (kind === "oval") return `<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}"/>`;
+  const at = (pts: number[][]) => `<path d="M${pts.map(([u, v]) => `${(x + u * w).toFixed(1)} ${(y + v * h).toFixed(1)}`).join("L")}z"/>`;
+  // Drawn 33.5 by 19.8, then made to fit.
+  if (kind === "cloud") {
+    const k = Math.min(w / 33.5, h / 19.8);
+    const [cx, cy] = [x + w / 2, y + h / 2];
+    return `<path vector-effect="non-scaling-stroke" transform="translate(${cx} ${cy}) scale(${k.toFixed(3)}) translate(-17.25 -9.3)" d="M5.5 19a5.2 5.2 0 0 1-2.5-9.6a6 6 0 0 1 7.5-6.4a7.5 7.5 0 0 1 12.5-.5a5.6 5.6 0 0 1 7.5 6.5a5 5 0 0 1-3 10z"/>`;
+  }
+  if (kind === "burst") return at(Array.from({ length: 22 }, (_, i) => [0.5 + Math.sin((i * Math.PI) / 11) * (i % 2 ? 0.38 : 0.52), 0.5 - Math.cos((i * Math.PI) / 11) * (i % 2 ? 0.38 : 0.56)]));
+  if (kind === "sign") return at([[0, 0.17], [0.68, 0.17], [0.68, -0.08], [1.02, 0.5], [0.68, 1.08], [0.68, 0.83], [0, 0.83]]);
+  if (kind === "folded") return at([[0.06, 0], [0.94, 0], [0.94, 0.66], [0.76, 1], [0.06, 1]]) + at([[0.94, 0.66], [0.76, 0.66], [0.76, 1]]);
   return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${kind === "rect" ? 1 : kind === "pill" ? h / 2 : 5}"/>`;
 }
 
@@ -93,7 +105,7 @@ const TAIL: Record<string, string> = {
 
 /** A callout's body, with a tail if it has one. The outline and the tail stay outside the body. */
 export function softSvg(shape: string, tail = "none"): string {
-  const body = softBody(shape, tail === "none" ? MID : LOW);
+  const body = softBody(shape, tail === "none" ? MID : ["cloud", "burst", "sign"].includes(shape) ? LOWER : LOW);
   const id = `soft-${shape}-${tail}`;
   return `<svg viewBox="0 0 48 34" width="48" height="34" aria-hidden="true"><mask id="${id}" maskUnits="userSpaceOnUse" x="-4" y="-4" width="56" height="42"><rect x="-4" y="-4" width="56" height="42" fill="#fff"/><g fill="#000">${body}</g></mask><g fill="currentColor" opacity=".16">${body}</g><g mask="url(#${id})"><g fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round">${body}</g><g fill="currentColor">${TAIL[tail] ?? ""}</g></g></svg>`;
 }
@@ -132,7 +144,7 @@ export const cutSvg = (axis: string) =>
       : `<path d="M7 6v22M41 6v22" stroke-width="1.8"/><rect x="18" y="6" width="12" height="22" fill="currentColor" fill-opacity=".3" stroke-width="1.5" stroke-dasharray="3 2.5"/>`,
   );
 export const seamSvg = (seam: string) =>
-  big(`<path d="${seam === "wave" ? "M6 17q4.5-8 9 0t9 0 9 0 9 0" : seam === "zigzag" ? "M6 20l6-6 6 6 6-6 6 6 6-6 6 6" : "M6 17h36"}" stroke-width="2.2"/>`);
+  big(`<path d="${seam === "wave" ? "M6 17q9-13 18 0t18 0" : seam === "zigzag" ? "M6 21l4.5-8 4.5 8 4.5-8 4.5 8 4.5-8 4.5 8 4.5-8 4.5 8" : seam === "torn" ? "M6 18l3-5 4 3 3 5 5-7 3 4 4-2 3 5 4-8 3 4 4-1" : "M6 17h36"}" stroke-width="2.2"/>`);
 /** The nine directions of a shadow, the one in use marked (0 for none). */
 export const shadowSvg = (dir: number) =>
   svg(
@@ -143,3 +155,12 @@ export const shadowSvg = (dir: number) =>
       return `${on ? `<rect x="${x - 4.5}" y="${y - 4.5}" width="9" height="9" rx="2.5" fill="var(--chosen)" stroke="none"/>` : ""}<circle cx="${x}" cy="${y}" r="${on ? 1.6 : 1.2}" fill="currentColor" stroke="none" opacity="${on ? 1 : 0.6}"/>`;
     }).join(""),
   );
+
+/** The kinds of edge a picture can have. The picture is above the line. */
+export const edgeSvg = (kind: string) =>
+  kind === "fade"
+    ? big(`<defs><linearGradient id="edge-fade" x1="0" y1="0" x2="0" y2="1"><stop offset=".15" stop-color="currentColor" stop-opacity=".6"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><rect x="8" y="6" width="32" height="22" rx="1" fill="url(#edge-fade)" stroke="none"/>`)
+    : big(
+        `<path d="${{ rounded: "M8 7h32v12a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7z", torn: "M8 7h32v15l-4-2-3 6-4-4-4 3-3-5-5 5-4-3-5 4z", wave: "M8 7h32v14q-8 11-16 0t-16 0z", zigzag: "M8 7h32v13l-3.2 7-3.2-7-3.2 7-3.2-7-3.2 7-3.2-7-3.2 7-3.2-7-3.2 7-3.2-7z" }[kind]}" fill="currentColor" fill-opacity=".16" stroke-width="1.7"/>`,
+      );
+export const pointSvg = (way: string) => big(`<g transform="rotate(${{ r: 0, d: 90, l: 180, u: 270 }[way]} 24 17)"><path d="M13 17H34M27 10l7 7-7 7" stroke-width="2.2"/></g>`);

@@ -125,7 +125,9 @@ export type TextAnn = Look &
     bg: string | null;
   };
 
-export type CalloutShape = "rounded" | "rect" | "oval" | "pill";
+export type CalloutShape = "rounded" | "rect" | "oval" | "pill" | "cloud" | "burst" | "sign" | "folded";
+/** The way a signpost points. */
+export type Points = "r" | "l" | "u" | "d";
 export type TailKind = "none" | "wedge" | "line" | "bubbles";
 export type Point = { x: number; y: number };
 export type CalloutAnn = Look &
@@ -149,6 +151,9 @@ export type CalloutAnn = Look &
     /** Tail tips, absolute. Several tails can point at several things. Kept while `tail` is
      *  "none", so turning tails back on puts them where they were. */
     tails: Point[];
+    /** Room around the words, in image pixels. */
+    space: number;
+    points: Points;
     /** Width of a wedge tail where it leaves the body, relative to the body. */
     tailWidth: number;
     /** Turned around its middle; the tails' tips stay where they are. */
@@ -302,6 +307,9 @@ export type CanvasStyle = {
   /** Torn sides, any of "t", "r", "b", "l" ("" for none); tooth depth in points. */
   tornSides: string;
   tornSize: number;
+  /** What those sides are: torn, waves, zigzags, or fading out over `fadeSize` points. */
+  edge: "torn" | "wave" | "zigzag" | "fade";
+  fadeSize: number;
   /** Output size relative to the (cropped, padded) image. */
   scale: number;
   /** The output's height beside what its width asks for: 1 keeps the proportions. */
@@ -360,6 +368,8 @@ export const defaultCanvas = (): CanvasStyle => ({
   shadowOpacity: 0.45,
   tornSides: "",
   tornSize: 6,
+  edge: "torn",
+  fadeSize: 60,
   scale: 1,
   stretch: 1,
   exact: false,
@@ -379,7 +389,7 @@ export function upgradeDoc(d: Partial<Doc>): Doc {
     // From before 0.4.1: no label. Its size goes by the line's, as they do in a new arrow.
     if (a.type === "line") return { ...noLabel(), size: a.width * 4.8, ...a, startSize: a.startSize ?? a.headSize };
     // From before 0.4: no strikethrough, and the line spacing there was.
-    if (a.type === "text" || a.type === "callout") return { ...a, strike: a.strike ?? false, spacing: a.spacing ?? (a.type === "text" ? 1.2 : 1.25) };
+    if (a.type === "text" || a.type === "callout") return { ...a, strike: a.strike ?? false, spacing: a.spacing ?? (a.type === "text" ? 1.2 : 1.25), ...(a.type === "callout" ? { space: a.space ?? a.size * 0.6, points: a.points ?? "r" } : {}) } as Ann;
     return a;
   });
   return { turn: d.turn ?? emptyDoc().turn, anns, crop: d.crop ?? null, cuts: d.cuts ?? [], patches: d.patches ?? [], canvas: { ...defaultCanvas(), ...(d.canvas ?? {}) }, adjust: { ...noAdjust(), ...(d.adjust ?? {}) }, cropped: d.cropped ?? (d.crop ? anns.map((a) => a.id) : []) };

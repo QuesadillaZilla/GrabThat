@@ -475,15 +475,15 @@
 
     /* Quick Styles, your own ones, and Quick Effects. */
     .quick {
-      --w: 46px;
-      --h: 34px;
+      --w: 53px;
+      --h: 40px;
       display: grid;
       grid-template-columns: repeat(var(--n), minmax(0, 1fr));
       gap: 6px 2px;
     }
     .quick:is(.text, .shape) {
-      --w: 50px;
-      --h: 32px;
+      --w: 57px;
+      --h: 36px;
     }
     .quick:is(.arrow, .line) {
       --w: 72px;
@@ -495,8 +495,8 @@
       background: none;
     }
     .quick.pen {
-      --w: 60px;
-      --h: 33px;
+      --w: 74px;
+      --h: 41px;
     }
     .quick.highlighter {
       --w: 60px;
@@ -509,11 +509,11 @@
       border-radius: 10px;
       display: grid;
       justify-items: center;
-      align-content: center;
+      align-content: start;
       gap: 4px;
       font-size: 11.5px;
       font-weight: 500;
-      line-height: 14px;
+      line-height: 13px;
       color: var(--text-3);
     }
     .quick .q svg {
@@ -534,11 +534,20 @@
       overflow: hidden;
       border-radius: 6px;
     }
+    /* A long name goes on to a second line. */
     .q span {
       max-width: 100%;
+      /* Room for the tail of a g, which the lines are a little too close for. */
+      padding-bottom: 1px;
+      margin-bottom: -1px;
       overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      overflow-wrap: anywhere;
+      text-align: center;
+      text-wrap: balance;
     }
     .quick .q:hover {
       background: var(--tile);

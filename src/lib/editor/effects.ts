@@ -26,8 +26,8 @@ function rng(seed: number) {
  * by up to `depth` with teeth about `depth` wide; other sides are straight. Returns null
  * when nothing is torn (the caller then draws a plain or rounded rectangle).
  */
-export function tornOutline(f: Rect, sides: string, depth: number, seed = 1): { x: number; y: number }[] | null {
-  if (!sides || depth <= 0) return null;
+export function tornOutline(f: Rect, sides: string, depth: number, seed = 1, kind: CanvasStyle["edge"] = "torn"): { x: number; y: number }[] | null {
+  if (!sides || depth <= 0 || kind === "fade") return null;
   const rand = rng(seed * 2654435761 + Math.round(f.w) * 31 + Math.round(f.h));
   const tooth = Math.max(depth * 1.1, 2);
   const pts: { x: number; y: number }[] = [];
@@ -36,6 +36,16 @@ export function tornOutline(f: Rect, sides: string, depth: number, seed = 1): { 
     const len = Math.hypot(x1 - x0, y1 - y0);
     if (!sides.includes(side)) {
       pts.push({ x: x0, y: y0 });
+      return;
+    }
+    if (kind !== "torn") {
+      // Whole waves or teeth, so both corners end alike.
+      const [n, fine] = [Math.max(2, Math.round(len / (depth * LONG[kind as keyof typeof LONG]))), kind === "wave" ? 12 : 2];
+      for (let i = 0; i < n * fine; i++) {
+        const t = i / (n * fine);
+        const d = depth * (kind === "wave" ? (1 - Math.cos((i / fine) * Math.PI * 2)) / 2 : i % 2);
+        pts.push({ x: x0 + (x1 - x0) * t + ix * d, y: y0 + (y1 - y0) * t + iy * d });
+      }
       return;
     }
     const n = Math.max(2, Math.round(len / tooth));
@@ -85,6 +95,7 @@ const NONE: Partial<CanvasStyle> = {
   radius: 0,
   shadow: false,
   tornSides: "",
+  edge: "torn",
 };
 
 export const EFFECT_PRESETS: EffectPreset[] = [
@@ -94,10 +105,44 @@ export const EFFECT_PRESETS: EffectPreset[] = [
   { id: "border", name: "Border", canvas: { ...NONE, border: 2, borderColor: "#1C1C1E" } },
   { id: "torn-bottom", name: "Torn edge", canvas: { ...NONE, padding: 20, background: null, shadow: true, shadowBlur: 10, shadowOffset: 3, shadowOpacity: 0.35, tornSides: "b", tornSize: 7 } },
   { id: "torn-all", name: "Torn paper", canvas: { ...NONE, padding: 20, background: null, shadow: true, shadowBlur: 10, shadowOffset: 3, shadowOpacity: 0.35, tornSides: "trbl", tornSize: 6 } },
+  { id: "wave", name: "Wave", canvas: { ...NONE, padding: 20, background: null, shadow: true, shadowBlur: 10, shadowOffset: 3, shadowOpacity: 0.35, tornSides: "b", tornSize: 7, edge: "wave" } },
+  { id: "zigzag", name: "Zigzag", canvas: { ...NONE, padding: 20, background: null, shadow: true, shadowBlur: 10, shadowOffset: 3, shadowOpacity: 0.35, tornSides: "tb", tornSize: 7, edge: "zigzag" } },
+  { id: "fade", name: "Fade", canvas: { ...NONE, tornSides: "b", edge: "fade", fadeSize: 90 } },
   { id: "backdrop", name: "Backdrop", canvas: { ...NONE, padding: 48, background: "#5E5CE6", radius: 12, shadow: true, shadowBlur: 30, shadowOffset: 10, shadowOpacity: 0.45 } },
 ];
 
 /** What an effect leaves alone: the output's size, and what's beyond the picture. */
 export const KEPT = ["scale", "stretch", "exact", "ppi", "beyond"] as const;
+/** How long each wave or tooth of an edge or a seam is, beside its depth (the owner: they looked too alike). */
+export const LONG = { wave: 5.6, zigzag: 1.9 };
 /** Point-sized fields of CanvasStyle, which the editor stores in image pixels. */
 export const POINT_FIELDS = ["padding", "border", "radius"] as const;
+
+/** A copy of the picture whose `sides` fade out over `far` pixels, within `f`, and its border with it. */
+export function faded(src: HTMLCanvasElement, f: Rect, sides: string, far: number, border: { color: string; width: number; radius: number }): HTMLCanvasElement {
+  const out = document.createElement("canvas");
+  [out.width, out.height] = [src.width, src.height];
+  const ctx = out.getContext("2d")!;
+  ctx.drawImage(src, 0, 0);
+  if (border.width > 0) {
+    // Twice as wide, and only its inner half, as in the scene.
+    ctx.save();
+    traceOutline(ctx, f, border.radius, null);
+    ctx.clip();
+    ctx.lineWidth = border.width * 2;
+    ctx.strokeStyle = border.color;
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.globalCompositeOperation = "destination-out";
+  const d = (max: number) => Math.min(far, max);
+  const run: Record<Side, [number, number, number, number]> = { t: [0, f.y, 0, f.y + d(f.h)], b: [0, f.y + f.h, 0, f.y + f.h - d(f.h)], l: [f.x, 0, f.x + d(f.w), 0], r: [f.x + f.w, 0, f.x + f.w - d(f.w), 0] };
+  for (const s of sides) {
+    const g = ctx.createLinearGradient(...run[s as Side]);
+    // Eased at both ends, so there's no line where it starts.
+    for (let i = 0; i <= 10; i++) g.addColorStop(i / 10, `rgba(0,0,0,${(1 + Math.cos((i / 10) * Math.PI)) / 2})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(f.x, f.y, f.w, f.h);
+  }
+  return out;
+}

@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "grabthat"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "block2",
  "chrono",

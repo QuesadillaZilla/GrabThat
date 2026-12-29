@@ -97,7 +97,7 @@ export function resized(a: Ann, box: Rect, from: Rect, to: Rect, corner: boolean
       case "shape":
         return { ...at, w: a.w * kx, h: a.h * ky, points: points(a.points), width: a.width * kx };
       case "callout":
-        return { ...at, w: a.w * kx, h: a.h * ky, size: a.size * kx, width: a.width * kx, tails: a.tails.map((t) => ({ x: X(t.x), y: Y(t.y) })) };
+        return { ...at, w: a.w * kx, h: a.h * ky, size: a.size * kx, width: a.width * kx, space: a.space * kx, tails: a.tails.map((t) => ({ x: X(t.x), y: Y(t.y) })) };
       case "text":
         return { ...at, size: a.size * kx, outlineWidth: a.outlineWidth * kx, ...(a.wrap ? { wrap: a.wrap * kx } : {}) };
       case "step":

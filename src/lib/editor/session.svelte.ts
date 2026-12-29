@@ -5,10 +5,11 @@
 import { neverClear, solid } from "./color";
 import type { Adjust } from "./adjust";
 import { reshade, type OwnShadow, type Shadow } from "./shadow";
-import { DIM, emptyDoc, Histories, History, inkOn, insertAnn, moveAnn, reorderAnns, newId, raiseBlur, shareDim, upgradeDoc, type Ann, type Doc, type LabelShape, type LineLabel } from "./doc";
+import { DIM, emptyDoc, Histories, History, inkOn, insertAnn, moveAnn, reorderAnns, newId, raiseBlur, shareDim, upgradeDoc, type Ann, type CalloutAnn, type Doc, type LabelShape, type LineLabel } from "./doc";
 import { KEPT, POINT_FIELDS, SIDES, type EffectPreset } from "./effects";
 import { alignMoves, around, spaceMoves, type AlignTo } from "./lineup";
 import { calloutTextHeight, lineBox, textSize } from "./render";
+import { reshaped, spaceFor } from "./callout";
 import { copies, kindOf, mates, sharedKey, tidyGroups, unitsOf } from "./several";
 import { canFollow, fromRows, ROOM } from "./region";
 import type { FollowTool } from "./state.svelte";
@@ -23,12 +24,17 @@ const PLACE = ["x", "y", "w", "h", "x1", "y1", "x2", "y2", "points", "tails", "s
 export function patchAnn(d: Doc, id: string, patch: Record<string, unknown>) {
   const a = d.anns.find((x) => x.id === id);
   if (!a) return;
+  const was = a.type === "callout" ? { ...a } : null;
   Object.assign(a, patch);
   // Moved or resized: no longer something the crop cut off.
   if (d.cropped.includes(id) && PLACE.some((k) => k in patch)) d.cropped = d.cropped.filter((c) => c !== id);
   if (a.type === "spotlight" && DIM.some((k) => k in patch)) shareDim(d.anns, a);
   if (a.type === "blur" && ("x" in patch || "w" in patch)) raiseBlur(d.anns, id);
   if (a.type === "callout") {
+    // The space around the words goes with their size.
+    if (was && was.size !== a.size && !("space" in patch)) a.space = spaceFor(a.space, was.size, a.size);
+    // Boxed again for another shape or space, unless it's told how big to be.
+    if (was && !("w" in patch || "h" in patch) && (["shape", "points", "space"] as const).some((k) => was[k] !== a[k])) Object.assign(a, reshaped(a, was as CalloutAnn));
     // Keep the body tall enough for its text.
     const need = calloutTextHeight(a);
     if (need > a.h) a.h = need;
@@ -414,6 +420,8 @@ export class Session {
     const { st } = this.ed;
     const t = st.panelTool;
     if (t && key in st.styles[t]) {
+      // The space around a callout's words goes with their size.
+      if (t === "callout" && key === "size") st.styles.callout.space = spaceFor(st.styles.callout.space, st.styles.callout.size, v as number);
       (st.styles[t] as Record<string, unknown>)[key] = v;
       this.#dropCorners();
     }
@@ -462,14 +470,16 @@ export class Session {
 
   applyQuick(t: StyledTool, style: Record<string, unknown>) {
     const { st } = this.ed;
-    Object.assign(st.styles[t], style);
+    // Folded's words start at the left: that goes with it when another look takes its place.
+    const from = (was: object) => (t === "callout" && !("align" in style) && "shape" in was && was.shape === "folded" ? { ...style, align: "center" } : style);
+    Object.assign(st.styles[t], from(st.styles[t]));
     this.#dropCorners();
     const patches = st.picked
       .filter((a) => toolOf(a) === t)
       .map((a) => {
         // An arrow's words stay its own: a style without a label only hides them, for when it has one again.
         const kept = (k: string) => a.type === "line" && ((style.label === "none" && k !== "label" && LABEL_KEYS.includes(k)) || (k === "text" && !!a.text?.trim()));
-        const keys = Object.entries(style).filter(([k]) => k !== "draw" && !(k === "shape" && a.type === "pen") && !kept(k));
+        const keys = Object.entries(from(a)).filter(([k]) => k !== "draw" && !(k === "shape" && a.type === "pen") && !kept(k));
         return [a.id, Object.assign({}, ...keys.map(([k, v]) => this.#patchFor(a, k, v))) as Record<string, unknown>] as const;
       });
     if (patches.length) this.commit((d) => patches.forEach(([id, p]) => patchAnn(d, id, p)));
@@ -555,7 +565,7 @@ export class Session {
         .filter((id) => (id === side ? !has : d.canvas.tornSides.includes(id)))
         .join("");
       // Torn edges look best with a little room and a soft shadow around them.
-      if (!has && d.canvas.padding < 16 * px) d.canvas.padding = 16 * px;
+      if (!has && d.canvas.edge !== "fade" && d.canvas.padding < 16 * px) d.canvas.padding = 16 * px;
     }, "fit");
   }
 

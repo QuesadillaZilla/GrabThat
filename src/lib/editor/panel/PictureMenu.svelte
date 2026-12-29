@@ -43,7 +43,7 @@
       {value}
       {mixed}
       {options}
-      cols={options.length === 4 || options.length < 3 ? options.length : 3}
+      cols={options.length % 4 === 0 ? 4 : options.length < 3 ? options.length : 3}
       onpick={(id) => {
         onpick(id);
         close();

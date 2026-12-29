@@ -101,7 +101,7 @@ export function draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, 
       const bare = s.tail === "none";
       const c = moved || bare ? p : { x: x0 + 70 * px, y: y0 - 70 * px };
       const tip = bare ? { x: c.x - 70 * px, y: c.y + 70 * px } : { x: x0, y: y0 };
-      const base: CalloutAnn = { id, type: "callout", x: 0, y: 0, w: 0, h: 0, text: "", tails: [tip], ...s, size: L(s.size), width: L(s.width) };
+      const base: CalloutAnn = { id, type: "callout", x: 0, y: 0, w: 0, h: 0, text: "", tails: [tip], ...s, size: L(s.size), width: L(s.width), space: L(s.space) };
       const size = fitCallout({ ...base, text: "Text" }, px);
       return { ...base, ...size, x: c.x - size.w / 2, y: c.y - size.h / 2 };
     }

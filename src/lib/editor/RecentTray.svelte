@@ -62,11 +62,6 @@
     padding: 4px 12px 12px;
     overflow-x: auto;
     overflow-y: hidden; /* a strip: it never scrolls up and down */
-    scrollbar-width: none;
-  }
-  /* Its own scroll bar is hidden: pillScrollX draws a fading pill in its place. */
-  .tray::-webkit-scrollbar {
-    display: none;
   }
   .cell {
     position: relative;
