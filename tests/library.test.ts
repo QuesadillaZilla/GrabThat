@@ -3,7 +3,7 @@
 process.env.TZ = "America/New_York";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dayKey, dayLabel, fileSize, groupByDay, periodRange, snippetParts } from "../src/lib/library.ts";
+import { cardRow, dateLabel, dayAt, dayKey, dayLabel, fileSize, givenName, groupByDay, monthGrid, nameOf, ordered, periodRange, snippetParts } from "../src/lib/library.ts";
 
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const NOW = at(2026, 12, 22, 9);
@@ -20,15 +20,18 @@ test("periods cover whole local days, months and years", () => {
   assert.deepEqual(periodRange("2028-02-29"), [at(2028, 2, 29, 0), at(2028, 3, 1, 0)]);
 });
 
-test("day labels: today, yesterday, the past week, then the date", () => {
+test("day labels: today, yesterday, then the date", () => {
+  const date = (t, year?) => new Date(t).toLocaleDateString(undefined, { month: "long", day: "numeric", year });
   assert.equal(dayLabel(at(2026, 12, 22, 0, 1), NOW), "Today");
   assert.equal(dayLabel(at(2026, 12, 21, 23, 59), NOW), "Yesterday");
-  const wed = at(2026, 12, 16);
-  assert.equal(dayLabel(wed, NOW), new Date(wed).toLocaleDateString(undefined, { weekday: "long" }));
-  const old = at(2026, 12, 15);
-  assert.equal(dayLabel(old, NOW), new Date(old).toLocaleDateString(undefined, { month: "long", day: "numeric" }));
+  for (const day of [20, 16, 15]) assert.equal(dayLabel(at(2026, 12, day), NOW), date(at(2026, 12, day)));
   const lastYear = at(2025, 12, 30);
-  assert.equal(dayLabel(lastYear, NOW), new Date(lastYear).toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" }));
+  assert.equal(dayLabel(lastYear, NOW), date(lastYear, "numeric"));
+});
+
+test("today and yesterday have their date beside them, and a date isn't said twice", () => {
+  const groups = groupByDay([22, 21, 20].map((d) => ({ t: at(2026, 12, d) })), (i) => i.t, NOW);
+  assert.deepEqual(groups.map((g) => g.date), [dateLabel(NOW, NOW), dateLabel(at(2026, 12, 21), NOW), ""]);
 });
 
 test("a day across a daylight-saving change is still yesterday", () => {
@@ -100,4 +103,52 @@ test("search snippets split into plain and matched parts", () => {
 
 test("file sizes read as Finder's do", () => {
   assert.deepEqual([0, 1, 999, 1000, 819600, 999499, 999500, 1440000].map(fileSize), ["0 bytes", "1 byte", "999 bytes", "1 KB", "820 KB", "999 KB", "1.0 MB", "1.4 MB"]);
+});
+
+test("a capture goes by its own name, then its window's, then its app's", () => {
+  const it = { given: "", title: "Checkout", app: "Safari" };
+  assert.equal(nameOf(it), "Checkout");
+  assert.equal(nameOf({ ...it, given: "Bug 41" }), "Bug 41");
+  assert.equal(nameOf({ given: "", title: "", app: "" }), "Capture");
+  assert.equal(givenName("  Bug \n 41 ", it), "Bug 41");
+  assert.equal(givenName("Checkout", it), "", "the name it came with isn't one of its own");
+  assert.equal(givenName("  ", it), "");
+});
+
+test("captures sort by name and size, both ways, ties newest first", () => {
+  const cap = (id, title, side, bytes) => ({ id, given: "", title, app: "Notes", taken: id, modified: id, width: side, height: side, bytes });
+  const list = [cap(1, "Page 10", 5, 30), cap(2, "page 2", 9, 10), cap(3, "Page 10", 1, 20)];
+  const ids = (sort, up) => ordered(list, sort, up).map((c) => c.id);
+  assert.deepEqual(ids("name", true), [2, 3, 1], "2 comes before 10");
+  assert.deepEqual(ids("name", false), [3, 1, 2]);
+  assert.deepEqual(ids("pixels", false), [2, 1, 3]);
+  assert.deepEqual(ids("bytes", true), [2, 3, 1]);
+  assert.deepEqual(ids("taken", false), [3, 2, 1]);
+});
+
+test("cards fill the row at every size", () => {
+  const row = cardRow(985, 210, 14, 118, 486);
+  assert.deepEqual([row.most, row.across, row.fewest], [7, 4, 2]);
+  assert.equal(row.wide * 4 + 14 * 3, 985);
+  assert.equal(cardRow(985, 9999, 14, 118, 486).across, 2, "never wider than the largest");
+  assert.equal(cardRow(985, 1, 14, 118, 486).across, 7);
+  assert.equal(cardRow(0, 210, 14, 118, 486).across, 1, "before the window is measured");
+});
+
+test("the next day rises into the heading as its label reaches it", () => {
+  assert.deepEqual(dayAt([80, 500], 30, 40), { day: -1, next: 0 });
+  assert.deepEqual(dayAt([50, 500], 30, 40), { day: -1, next: 0.5 });
+  assert.deepEqual(dayAt([30, 500], 30, 40), { day: 0, next: 0 });
+  assert.deepEqual(dayAt([-400, 40], 30, 40), { day: 0, next: 0.75 });
+  assert.deepEqual(dayAt([-400, -20], 30, 40), { day: 1, next: 0 });
+  assert.deepEqual(dayAt([], 30, 40), { day: -1, next: 0 });
+});
+
+test("a month's calendar starts under the right weekday", () => {
+  const dec = monthGrid("2026-12"); // begins on a Tuesday
+  assert.deepEqual(dec.slice(0, 3), [null, null, "2026-12-01"]);
+  assert.equal(dec.at(-1), "2026-12-31");
+  assert.equal(monthGrid("2026-12", 1).indexOf("2026-12-01"), 1); // weeks from Monday
+  assert.equal(monthGrid("2026-11", 1).indexOf("2026-11-01"), 6); // a Sunday, so last
+  assert.equal(monthGrid("2028-02").filter(Boolean).length, 29);
 });

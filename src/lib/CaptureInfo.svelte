@@ -1,17 +1,20 @@
 <script lang="ts">
   // Everything known about a capture (PRD LB-13): where it came from, when, and its file. Opened
-  // by Get Info on a capture in the Library or the editor's recent bar.
+  // by Get Info on a capture in the Library or the editor's recent bar, or Info in Quick Look.
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import CloseX from "./CloseX.svelte";
-  import { fileSize, wholeDate } from "./library";
+  import { onEvent } from "./events";
+  import { fileSize, givenName, nameOf, wholeDate } from "./library";
 
   type Info = {
+    id: number;
     thumb: string;
     thumb_rev: number;
     path: string;
     app: string;
     title: string;
+    given: string;
     site: string;
     url: string;
     text: string;
@@ -20,7 +23,9 @@
     width: number;
     height: number;
     scale: number;
-    bytes: number | null;
+    file_bytes: number | null;
+    /** What the file would be called to match its given name, if it isn't yet. */
+    rename_to: string | null;
     edited: boolean;
     missing: boolean;
     ocr: number;
@@ -29,15 +34,47 @@
     slip: string | null;
   };
 
-  let { id, close }: { id: number; close: () => void } = $props();
+  /** `beside`: a panel next to Quick Look's picture, which follows it, rather than a window. */
+  let { id, close, beside = false }: { id: number; close: () => void; beside?: boolean } = $props();
 
   let info = $state<Info | null>(null);
   let problem = $state("");
   /** What was just copied, to say so on its button. */
   let copied = $state("");
   let noPicture = $state(false);
-  let dialog = $state<HTMLDialogElement>();
+  let dialog = $state<HTMLElement>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+
+  let name = $state("");
+  /** Saves the name as typed. Emptied, it goes back to the one it came with. */
+  async function rename() {
+    if (!info) return;
+    const id = info.id; // Quick Look may have gone on to the next one
+    const given = givenName(name, info);
+    if (given === info.given) return void (name = nameOf(info));
+    await attempt(() => invoke("library_rename", { id, given }));
+    load(id);
+  }
+  async function renameFile() {
+    if (!info) return;
+    const { id } = info;
+    await attempt(() => invoke("library_rename", { id, given: givenName(name, info!), file: true }));
+    load(id);
+  }
+  let field = $state<HTMLInputElement>();
+  /** Reads it again, unless another capture is shown by now. A name being typed is left alone. */
+  function load(of: number) {
+    invoke<Info>("library_info", { id: of }).then(
+      (i) => {
+        if (of !== id) return;
+        if (info?.id !== i.id || document.activeElement !== field) name = nameOf(i);
+        info = i;
+      },
+      (e) => {
+        if (of === id) problem = String(e);
+      },
+    );
+  }
 
   const file = $derived(info?.path.split("/").pop() ?? "");
   const folder = $derived(
@@ -46,11 +83,15 @@
   const points = $derived(info && info.scale > 1 ? `${Math.round(info.width / info.scale)} × ${Math.round(info.height / info.scale)} on screen` : "");
 
   $effect(() => {
-    invoke<Info>("library_info", { id }).then(
-      (i) => (info = i),
-      (e) => (problem = String(e)),
-    );
+    const now = id;
+    untrack(() => {
+      problem = "";
+      noPicture = false;
+      load(now);
+    });
   });
+  // Tags, a star or a name given elsewhere.
+  onMount(() => onEvent("library:changed", () => load(id)));
 
   async function attempt(change: () => Promise<unknown>) {
     problem = "";
@@ -72,11 +113,18 @@
   }
 
   onMount(() => {
-    dialog?.showModal();
+    if (!beside) (dialog as HTMLDialogElement).showModal();
     // The page behind hears no keys while this is open. ⌘C is left to copy any text selected.
+    // Beside a picture, it takes only what's typed in the name.
     const key = (e: KeyboardEvent) => {
-      e.stopImmediatePropagation();
-      if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i")) {
+      const typing = e.target === field;
+      if (beside && !typing) return;
+      if (e.key !== "Tab") e.stopImmediatePropagation();
+      if (typing && field && info && (e.key === "Escape" || e.key === "Enter")) {
+        e.preventDefault();
+        if (e.key === "Escape") name = nameOf(info);
+        tick().then(() => field?.blur()); // which saves it
+      } else if (e.key === "Escape" || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i")) {
         e.preventDefault();
         close();
       }
@@ -94,7 +142,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Escape closes it too) -->
-<dialog bind:this={dialog} aria-labelledby="info-h" onclose={close} onclick={(e) => e.target === dialog && close()}>
+<svelte:element this={beside ? "aside" : "dialog"} class={{ beside }} bind:this={dialog} role={beside ? "complementary" : "dialog"} aria-labelledby="info-h" onclose={close} onclick={(e: MouseEvent) => !beside && e.target === dialog && close()}>
   <div class="panel">
     <header>
       <h2 id="info-h">Info</h2>
@@ -102,12 +150,16 @@
     </header>
     {#if info}
       <div class="scroll">
-        {#if !noPicture && info.slip === null}
+        {#if !beside && !noPicture && info.slip === null}
           <div class="top">
             <img src="{convertFileSrc(info.thumb)}?v={info.thumb_rev}" alt="" draggable="false" onerror={() => (noPicture = true)} />
           </div>
         {/if}
         <dl>
+          <dt class="name-label">Name</dt>
+          <dd>
+            <input class="name" type="text" bind:this={field} bind:value={name} placeholder={info.title || info.app} spellcheck="false" autocomplete="off" aria-label="Name" onblur={rename} />
+          </dd>
           {#if info.url || info.site}
             <dt>Website</dt>
             <dd>
@@ -120,7 +172,7 @@
               {/if}
             </dd>
           {/if}
-          {#if info.title}
+          {#if info.title && info.given}
             <dt>Window</dt>
             <dd><span class="value">{info.title}</span></dd>
           {/if}
@@ -136,7 +188,7 @@
           {/if}
           <dt>Size</dt>
           <dd>
-            <span class="value">{#if info.slip === null}{info.width} × {info.height} px{#if info.bytes !== null}, {/if}{/if}{#if info.bytes !== null}{fileSize(info.bytes)}{/if}</span>
+            <span class="value">{#if info.slip === null}{info.width} × {info.height} px{info.file_bytes !== null ? ", " : ""}{/if}{#if info.file_bytes !== null}{fileSize(info.file_bytes)}{/if}</span>
             {#if points}<span class="faint">{points}</span>{/if}
           </dd>
           {#if info.tags.length}
@@ -148,7 +200,8 @@
             <span class="value">{file}</span>
             <span class={["faint", { lost: info.missing }]}>{info.missing ? "Not found in" : "In"} {folder}</span>
             <span class="acts">
-              {#if !info.missing}<button class="pill" onclick={() => attempt(() => invoke("library_reveal", { id }))}>Show in Finder</button>{/if}
+              {#if info.rename_to}<button class="pill" title="Names the file “{info.rename_to}”" onclick={renameFile}>Rename File to Match</button>{/if}
+              {#if !info.missing && !beside}<button class="pill" onclick={() => attempt(() => invoke("library_reveal", { id }))}>Show in Finder</button>{/if}
               {@render copier("path", "the file path")}
             </span>
           </dd>
@@ -166,7 +219,7 @@
     {/if}
     {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
   </div>
-</dialog>
+</svelte:element>
 
 <style>
   dialog {
@@ -183,11 +236,21 @@
     overflow: hidden;
     outline: none;
   }
-  dialog[open] {
+  dialog:global([open]) {
     display: flex;
   }
   dialog::backdrop {
     background: rgba(0, 0, 0, 0.28);
+  }
+  .beside {
+    flex: none;
+    display: flex;
+    width: 320px;
+    margin: 0 14px 14px 0;
+    overflow: hidden;
+    border-radius: 14px;
+    background: light-dark(#fff, #2a2a2d);
+    box-shadow: 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12)), 0 8px 26px light-dark(rgba(0, 0, 0, 0.09), rgba(0, 0, 0, 0.35));
   }
   .panel {
     flex: 1;
@@ -284,6 +347,28 @@
     white-space: pre-wrap;
     font-size: 12px;
   }
+  .name-label {
+    line-height: 28px;
+  }
+  .name {
+    box-sizing: border-box;
+    width: 100%;
+    height: 28px;
+    padding: 0 9px;
+    border: 1px solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
+    border-radius: 7px;
+    background: var(--bg-sunk);
+    color: var(--text);
+    font: inherit;
+    font-weight: 500;
+    outline: none;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .name:focus {
+    border-color: var(--azure);
+    box-shadow: 0 0 0 2px rgba(30, 140, 255, 0.3);
+  }
   .faint {
     font-size: 12px;
     color: var(--text-5);
@@ -299,6 +384,7 @@
   }
   .acts {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin-top: 5px;
   }

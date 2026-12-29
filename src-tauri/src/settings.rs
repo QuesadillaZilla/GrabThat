@@ -245,19 +245,46 @@ pub fn file_stem(template: &str, app_name: &str, when: chrono::DateTime<chrono::
     let app_name = app_name.trim();
     let app_name = if app_name.is_empty() { "GrabThat" } else { app_name };
     let filled = template
-        .replace("{app}", app_name)
         .replace("{date}", &when.format("%Y-%m-%d").to_string())
         .replace("{time}", &when.format("%H.%M.%S").to_string())
         .replace("{year}", &when.format("%Y").to_string())
         .replace("{month}", &when.format("%m").to_string())
         .replace("{day}", &when.format("%d").to_string())
         .replace("{w}", &w.to_string())
-        .replace("{h}", &h.to_string());
+        .replace("{h}", &h.to_string())
+        .replace("{app}", app_name); // last: a name with "{w}" in it keeps that
     // No folder separators or characters Finder shows oddly; no leading dots (hidden files).
     let clean: String = filled.chars().map(|c| if "/:\\\n\r\t".contains(c) { '-' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = clean.trim_start_matches('.').trim().to_string();
     if clean.is_empty() { "GrabThat".into() } else { clean }
+}
+
+/// What a capture's files are named after.
+pub struct Called {
+    /// The name given in the Library; empty if none was.
+    pub given: String,
+    pub app: String,
+    pub taken: chrono::DateTime<chrono::Local>,
+}
+
+impl Called {
+    /// A file's name for the capture. One it was given takes the app's place in the template, and
+    /// always comes with the date and time, which are added if the template has none.
+    pub fn stem(&self, template: &str, w: u32, h: u32) -> String {
+        if self.given.is_empty() {
+            return file_stem(template, &self.app, self.taken, w, h);
+        }
+        let has = |t: &str| template.contains(t);
+        let mut t = if has("{app}") { template.to_string() } else { format!("{{app}} {template}") };
+        if !has("{date}") && !(has("{year}") && has("{month}") && has("{day}")) {
+            t += " {date}";
+        }
+        if !has("{time}") {
+            t += " at {time}";
+        }
+        file_stem(&t, &crate::library::file_name(&self.given), self.taken, w, h)
+    }
 }
 
 /// How big a picture is meant to be, beyond its pixels (PRD ED-33).
@@ -412,14 +439,13 @@ pub fn save_dialog(
     title: &str,
     img: &RgbaImage,
     size: Sizing,
-    app_name: &str,
-    taken: chrono::DateTime<chrono::Local>,
+    called: &Called,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let e = export(app);
     let resized = output_image(img, size, &e);
     let out = resized.as_ref().unwrap_or(img);
-    let stem = file_stem(&e.name_template, app_name, taken, out.width(), out.height());
+    let stem = called.stem(&e.name_template, out.width(), out.height());
     let mut dialog = app.dialog().file().set_title(title).set_file_name(format!("{stem}.{}", e.format.ext()));
     if let Some(dir) = folder(app, &e) {
         dialog = dialog.set_directory(dir);
@@ -467,6 +493,20 @@ mod tests {
         assert_eq!(file_stem("{date}_{time}_{app}", "", t, 1, 1), "2026-12-21_09.05.07_GrabThat");
         assert_eq!(file_stem("{app}/{w}x{h}", "A:B", t, 640, 480), "A-B-640x480");
         assert_eq!(file_stem("  ..  ", "X", t, 1, 1), "GrabThat");
+    }
+
+    #[test]
+    fn a_given_name_takes_the_apps_place_and_keeps_the_time() {
+        let taken = chrono::Local.with_ymd_and_hms(2026, 12, 21, 9, 5, 7).unwrap();
+        let called = |given: &str| Called { given: given.into(), app: "Safari".into(), taken };
+        let bug = called("Card: declined, bug 41");
+        assert_eq!(bug.stem(DEFAULT_TEMPLATE, 1, 1), "Card- declined, bug 41 2026-12-21 at 09.05.07");
+        assert_eq!(bug.stem("{date}_{time}_{app}", 1, 1), "2026-12-21_09.05.07_Card- declined, bug 41");
+        assert_eq!(bug.stem("Shot {w}x{h}", 4, 3), "Card- declined, bug 41 Shot 4x3 2026-12-21 at 09.05.07");
+        assert_eq!(bug.stem("{app} {day}.{month}.{year}", 1, 1), "Card- declined, bug 41 21.12.2026 at 09.05.07");
+        assert_eq!(called("{w} wide").stem("{app} {date} {time}", 9, 1), "{w} wide 2026-12-21 09.05.07");
+        assert_eq!(called("").stem("{app}", 1, 1), "Safari", "one without a name follows the setting alone");
+        assert!(called(&"é".repeat(200)).stem(DEFAULT_TEMPLATE, 1, 1).len() < 220);
     }
 
     #[test]

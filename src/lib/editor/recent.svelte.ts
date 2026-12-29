@@ -4,17 +4,25 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Menu, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { untrack } from "svelte";
 import { dragOut } from "../dragOut";
-import { savedSort, type Sort } from "../SortToggle.svelte";
+import { givenName, nameOf, type Sort } from "../library";
+import { savedSort } from "../SortToggle.svelte";
+import { still } from "../motion";
 import { ws } from "../viewState.svelte";
 import { rgbaCanvas } from "./rgba";
 import type { Ed } from "./ed.svelte";
 
-export type Recent = { id: number; width: number; height: number; app: string; title: string; taken: string; thumb: string | null; thumb_rev: number };
+export type Recent = { id: number; width: number; height: number; app: string; title: string; given: string; taken: string; thumb: string | null; thumb_rev: number };
 
 export class RecentList {
   ed: Ed;
   items = $state<Recent[]>([]);
   thumbs = $state<Record<number, string>>({});
+  /** Just added: these slide in, then leave this list. */
+  fresh = $state<number[]>([]);
+  /** The one just moved to the Trash: it slides out. */
+  trashed = 0;
+  /** The sort the list was last read with; null before the first time. */
+  #read: Sort | null = null;
   sort = $state<Sort>(savedSort("grabthat.recentSort"));
   /** Open at first; then as it was left. */
   shown = $state(localStorage.getItem("grabthat.recentShown") !== "off");
@@ -39,7 +47,15 @@ export class RecentList {
   }
 
   refresh = async () => {
-    this.items = await invoke<Recent[]>("editor_recent", { sort: this.sort });
+    const { sort } = this;
+    const items = await invoke<Recent[]>("editor_recent", { sort });
+    // Opening the editor or sorting differently adds nothing.
+    if (this.#read === sort && this.shown && !still()) {
+      const had = new Set(this.items.map((r) => r.id));
+      this.fresh = [...this.fresh, ...items.map((r) => r.id).filter((id) => !had.has(id))];
+    }
+    this.#read = sort;
+    this.items = items;
     for (const r of this.items) {
       if (r.thumb) {
         // Library thumbnail file, served straight from disk (with edits, once saved).
@@ -65,6 +81,7 @@ export class RecentList {
     } catch (e) {
       return st.flash(String(e));
     }
+    this.trashed = r.id;
     const rest = this.items.filter((x) => x.id !== r.id);
     this.items = rest;
     if (st.info?.id === r.id) {
@@ -82,6 +99,26 @@ export class RecentList {
         st.flash(`Couldn't put it back: ${e}`, 5000);
       }
     });
+  }
+
+  // Renaming one, in its own label.
+  naming = $state<number | null>(null);
+  nameText = $state("");
+  startName(r: Recent) {
+    this.nameText = nameOf(r);
+    this.naming = r.id;
+  }
+  async endName(r: Recent, save: boolean) {
+    if (this.naming !== r.id) return;
+    this.naming = null;
+    const given = givenName(this.nameText, r);
+    if (!save || given === r.given) return;
+    try {
+      await invoke("library_rename", { id: r.id, given });
+      await this.refresh();
+    } catch (e) {
+      this.ed.st.flash(String(e), 4000);
+    }
   }
 
   /** Right-click on a tray thumbnail. */
@@ -105,6 +142,7 @@ export class RecentList {
         { id: "library", text: "Show in Library", action: () => (ws.view = "library") },
         await PredefinedMenuItem.new({ item: "Separator" }),
         { id: "info", text: "Get Info", enabled: inLibrary, action: () => (ws.info = r.id) },
+        { id: "rename", text: "Rename", enabled: inLibrary, action: () => this.startName(r) },
       ],
     });
     await menu.popup();

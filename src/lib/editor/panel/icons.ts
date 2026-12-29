@@ -143,6 +143,17 @@ export const cutSvg = (axis: string) =>
       ? `<path d="M7 7h34M7 27h34" stroke-width="1.8"/><rect x="7" y="12.5" width="34" height="9" fill="currentColor" fill-opacity=".3" stroke-width="1.5" stroke-dasharray="3 2.5"/>`
       : `<path d="M7 6v22M41 6v22" stroke-width="1.8"/><rect x="18" y="6" width="12" height="22" fill="currentColor" fill-opacity=".3" stroke-width="1.5" stroke-dasharray="3 2.5"/>`,
   );
+export const waySvg = (way: string) =>
+  big(`<g stroke-width="1.8"><path d="M8 4h32M8 30h32"/>${way === "cut" ? `<rect x="8" y="11" width="32" height="12" rx="2" stroke-dasharray="3.4 2.8" fill="currentColor" fill-opacity=".12"/><path d="M20 17h8"/>` : `<rect x="8" y="9" width="32" height="16" rx="2" stroke-dasharray="3.4 2.8" fill="currentColor" fill-opacity=".12"/><path d="M19.5 17h9M24 12.5v9"/>`}</g>`);
+/** Lines running from one side to the other, or a solid strip between them. */
+export const spaceSvg = (kind: string, axis: string) =>
+  big(
+    `<g stroke-width="1.8">${
+      axis === "y"
+        ? `<path d="M8 4h32M8 30h32${kind === "stretch" ? "M12 9v16M18 9v16M24 9v16M30 9v16M36 9v16" : ""}"/>${kind === "stretch" ? "" : `<rect x="8" y="10" width="32" height="14" rx="2" fill="currentColor" fill-opacity=".5" stroke="none"/>`}`
+        : `<path d="M8 5v24M40 5v24${kind === "stretch" ? "M14 8h20M14 14h20M14 20h20M14 26h20" : ""}"/>${kind === "stretch" ? "" : `<rect x="15" y="5" width="18" height="24" rx="2" fill="currentColor" fill-opacity=".5" stroke="none"/>`}`
+    }</g>`,
+  );
 export const seamSvg = (seam: string) =>
   big(`<path d="${seam === "wave" ? "M6 17q9-13 18 0t18 0" : seam === "zigzag" ? "M6 21l4.5-8 4.5 8 4.5-8 4.5 8 4.5-8 4.5 8 4.5-8 4.5 8" : seam === "torn" ? "M6 18l3-5 4 3 3 5 5-7 3 4 4-2 3 5 4-8 3 4 4-1" : "M6 17h36"}" stroke-width="2.2"/>`);
 /** The nine directions of a shadow, the one in use marked (0 for none). */

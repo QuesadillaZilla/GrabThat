@@ -359,13 +359,13 @@
     height: 6px;
     border-radius: 50%;
     background: var(--text-3);
-    opacity: 0.4;
+    opacity: 0.22;
   }
   .dots button:hover::before {
     opacity: 0.75;
   }
   .dots button.on::before {
-    background: var(--azure);
+    background: var(--soft);
     opacity: 1;
   }
   .dots button:focus-visible {

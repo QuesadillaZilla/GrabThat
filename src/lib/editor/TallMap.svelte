@@ -12,7 +12,7 @@
 
   /** Its size on screen. Very long pictures are widened a little, to stay easy to hit. */
   const map = $derived.by(() => {
-    const o = st.tool === "crop" || st.tool === "cut" ? { w: st.imgW, h: st.imgH } : st.outer;
+    const o = st.tool === "crop" ? { w: st.imgW, h: st.imgH } : st.outer;
     const k = Math.min(Math.max(0, st.stageH - 32) / o.h, 96 / o.w);
     return { w: Math.max(32, Math.round(o.w * k)), h: Math.round(o.h * k) };
   });
@@ -68,7 +68,7 @@
     const info = st.info;
     if (!st.tall || !mapCanvas || !info) return;
     // What the map depends on: the document (any change bumps its revision), its size, and
-    // whether it's the whole image (Crop and Cut) or the finished picture.
+    // whether it's the whole image (Crop) or the finished picture.
     void [ed.s.rev, map.w, map.h, st.imgW, st.imgH, st.tool];
     const later = () => {
       // Not under the pointer or a text being typed: drawing it renders the picture again.

@@ -177,7 +177,7 @@ export class Colors {
     const { st } = this.ed;
     if (this.dropping) return this.endDrop();
     if (!st.info || st.polyPts) return;
-    if (st.bare()) return st.flash("Finish cropping or cutting first");
+    if (st.bare()) return st.flash("Finish cropping first");
     if (st.tool === "words") this.ed.words.back();
     this.ed.ptr.ghost(null);
     this.redrawSheet();

@@ -3,6 +3,14 @@ import Konva from "konva";
 /** How long the canvas stays once nothing is on it: marks come and go while you work. */
 const KEPT_FOR = 2000;
 
+/** Gives a layer's canvas a size, or with none, lets it go. An empty one is taken off the page too:
+ *  WebKit would show it at half its sharpness once it has a size again. */
+export function sizeCanvas(layer: Konva.Layer, width: number, height: number) {
+  const c = layer.getCanvas();
+  c.setSize(width, height);
+  c._canvas.style.display = width && height ? "block" : "none";
+}
+
 /** The layer for the editing marks: handles, marquees and previews. Most of the time there are
  *  none, and a canvas the size of the window takes about 50 MB on screen, so it has one only
  *  while there's something to draw. */
@@ -19,7 +27,7 @@ export class MarksLayer extends Konva.Layer {
   #size(width: number, height: number) {
     const c = this.getCanvas();
     if (c.width === Math.floor(width * c.pixelRatio) && c.height === Math.floor(height * c.pixelRatio)) return;
-    c.setSize(width, height);
+    sizeCanvas(this, width, height);
   }
 
   #letGo() {

@@ -149,6 +149,7 @@
     scene.mount(host);
     const stage = scene.stage;
     stage.on("mousedown", ed.ptr.onDown);
+    stage.on("mousedown", ed.ptr.outside);
     stage.on("mousemove", ed.ptr.onMove);
     stage.on("mousemove", ed.cursor.moved);
     stage.on("mouseup", ed.ptr.onUp);
@@ -156,6 +157,7 @@
     stage.on("contextmenu", ed.ptr.onContext);
     stage.on("mouseleave", () => {
       ed.ptr.ghost(null);
+      ed.cutTool.rest();
       if (!ed.ptr.drawing) ed.scene.guides([]);
     });
     stage.on("mouseleave", ed.cursor.left);
@@ -187,7 +189,7 @@
       view.zoomBy(Math.exp(-dy * 0.003));
     });
     // Space-drag panning (only possible when zoomed in) stays within the picture.
-    stage.dragBoundFunc((p) => view.clampPos(p));
+    stage.dragBoundFunc((p) => view.bound(p));
 
     st.stageH = host.clientHeight - view.viewTop(); // before the first capture loads, so it opens the right way
     const ro = new ResizeObserver(() => {

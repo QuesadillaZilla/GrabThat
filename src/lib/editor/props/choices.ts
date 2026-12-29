@@ -2,7 +2,7 @@
 
 import { SEAMS } from "../cutout";
 import { HEADS } from "../doc";
-import { blurSvg, cutSvg, dashSvg, edgeSvg, headSvg, highlightSvg, labelSvg, lens, marquee, pointSvg, seamSvg, softShape, softSvg, solidShape, spotShape, type Choice } from "../panel/icons";
+import { blurSvg, cutSvg, dashSvg, edgeSvg, headSvg, highlightSvg, labelSvg, lens, marquee, pointSvg, seamSvg, softShape, softSvg, solidShape, spaceSvg, spotShape, waySvg, type Choice } from "../panel/icons";
 import type { Ed } from "../ed.svelte";
 
 const pics = (list: [id: string, label: string, name?: string][], draw: (id: string) => string): Choice[] => list.map(([id, label, name]) => ({ id, label, name, svg: draw(id) }));
@@ -33,6 +33,9 @@ export const LENSES = pics([["circle", "Circle"], ["square", "Square"]], lens);
 export const MARKS = pics([["pen", "Pen"], ["line", "Line"], ["shape", "Shape"]], highlightSvg);
 export const AXES = pics([["y", "Rows"], ["x", "Columns"]], cutSvg);
 export const CUTS = pics(SEAMS, seamSvg);
+export const WAYS = pics([["cut", "Cut out", "Cut Out"], ["add", "Add space", "Add Space"]], waySvg);
+/** What added space looks like. */
+export const spaces = (axis: string) => pics([["stretch", "Stretch the picture beside it", "Stretch"], ["band", "A band with its own fill, outline and edge", "Band"]], (id) => spaceSvg(id, axis));
 export const AREA_SHAPES = pics([["rect", "Rectangle"], ["ellipse", "Ellipse"], ["free", "Freehand"]], marquee);
 export const AREA_FILLS: Choice[] = [
   { id: "clear", label: "See-through", svg: `<svg width="34" height="24" viewBox="0 0 34 24"><rect x="2" y="3" width="30" height="18" rx="3" fill="#8E8E93"/><g fill="#fff"><rect x="10" y="8" width="14" height="8"/></g><g fill="#C7C7CC"><rect x="10" y="8" width="3.5" height="4"/><rect x="17" y="8" width="3.5" height="4"/><rect x="13.5" y="12" width="3.5" height="4"/><rect x="20.5" y="12" width="3.5" height="4"/></g></svg>` },

@@ -1,9 +1,8 @@
 // The mouse on the canvas: picking things, drawing with each tool, the polygon tool's corners,
-// marquees for the Select tool and the crop, and Cut Out's bands.
+// marquees for the Select tool and the crop. Cut Out has its own (cutTool.ts).
 
 import Konva from "konva";
 import { bounds, dragRect, newId, snapAngle, type Ann, type Rect, type Tool } from "./doc";
-import { applyCut, removeCuts, seamSize, type Cut } from "./cutout";
 import { draft } from "./draft";
 import { snapAlong, snapCorner, snapMove, snapPoint, type Guide, type Line } from "./lineup";
 import { fromCorners, ROOM, trace } from "./region";
@@ -173,10 +172,12 @@ export class Pointer {
     return anns.findLast((a, i) => a.locked && i > from && (!above || solid(a)) && on(a))?.id ?? null;
   }
 
-  /** Right-click on an item: picks it (locked ones too) and shows its menu. */
+  /** Right-click on an item: picks it (locked ones too) and shows its menu. The Cut tool turns
+   *  its line instead. */
   onContext = (e: KEvent) => {
     const { st, scene } = this.ed;
     e.evt.preventDefault();
+    if (st.tool === "cut" && st.info) return this.ed.cutTool.turn(this.pointer());
     if (!st.info || st.textEdit || st.polyPts || st.bare() || st.tool === "words") return;
     const p = this.pointer();
     // A handle, or the box around what's selected, stands for the item it's on.
@@ -215,7 +216,7 @@ export class Pointer {
     const area = st.area;
     // Clicking an element with a drawing tool picks it up instead of drawing on top of it
     // (owner request, like Snagit): switch to Move, select it, and let the drag carry on.
-    // Crop and Cut work on the whole image, and a polygon in progress takes every click.
+    // Crop and Cut work on the image itself, and a polygon in progress takes every click.
     const hit = this.annAt(e.target, p);
     if (hit && tool !== "select" && tool !== "crop" && tool !== "cut" && !st.polyPts && !(tool === "area" && area && inMask(area, area.mask, p.x, p.y))) {
       const add = adds(e.evt);
@@ -270,18 +271,10 @@ export class Pointer {
       this.addPolyPoint(p, e.evt);
       return;
     }
+    if (tool === "cut") return this.ed.cutTool.down(p);
     if (tool === "callout") e.evt.preventDefault();
     if (st.follows) this.ed.words.read();
     this.drawing = { kind: tool, x0: p.x, y0: p.y, node: null, points: [p.x, p.y], strips: this.#strips() };
-    if (tool === "cut") {
-      scene.uiLayer.find(".cutband").forEach((n) => n.destroy());
-      const at = st.cutOpts.axis === "y" ? p.y : p.x;
-      const n = scene.bandNode(this.cutBand(at, at));
-      scene.uiLayer.add(n);
-      this.drawing.node = n;
-      scene.uiLayer.batchDraw();
-      return;
-    }
     scene.renderUi();
     // After that, which clears the guides.
     const at = this.#placed(p, e.evt);
@@ -343,15 +336,7 @@ export class Pointer {
     if (st.polyPts) return this.drawPolyPreview(e.evt);
     if (areaTool.lift) return areaTool.moveLift(this.pointer());
     const drawing = this.drawing;
-    if (st.tool === "cut" && !drawing && st.info) {
-      // A guide line across the image where a cut would start.
-      const q = this.pointer();
-      uiLayer.find(".cutband").forEach((n) => n.destroy());
-      const at = st.cutOpts.axis === "y" ? q.y : q.x;
-      if (at >= 0 && at <= (st.cutOpts.axis === "y" ? st.imgH : st.imgW)) uiLayer.add(scene.bandNode(this.cutBand(at, at), true));
-      uiLayer.batchDraw();
-      return;
-    }
+    if (st.tool === "cut" && !drawing && st.info) return st.spaceHeld ? undefined : this.ed.cutTool.move(this.pointer());
     if (!drawing) {
       // Where a click would line something up. What's drawn with a drag shows that as it goes.
       if (st.info && !st.spaceHeld && !st.textEdit && (st.tool === "step" || st.tool === "stamp") && !Konva.isDragging() && !Konva.isTransforming()) {
@@ -363,12 +348,6 @@ export class Pointer {
     }
     const p = this.#drawnTo(this.pointer(), e.evt);
     const { kind, x0, y0 } = drawing;
-    if (kind === "cut") {
-      const r = st.cutOpts.axis === "y" ? this.cutBand(y0, p.y) : this.cutBand(x0, p.x);
-      drawing.node!.setAttrs({ x: r.x, y: r.y, width: r.w, height: r.h });
-      uiLayer.batchDraw();
-      return;
-    }
     if (kind === "select") {
       drawing.node?.destroy();
       const zoom = st.zoom;
@@ -433,6 +412,7 @@ export class Pointer {
     const { st, s, scene, areaTool, text } = this.ed;
     if (st.tool === "words") return this.ed.words.up();
     if (areaTool.lift) return areaTool.endLift();
+    if (this.ed.cutTool.drag) return this.ed.cutTool.up();
     const drawing = this.drawing;
     if (!drawing) return;
     const p = this.#drawnTo(this.pointer(), e.evt);
@@ -444,11 +424,6 @@ export class Pointer {
       const r = dragRect(x0, y0, p.x, p.y, false);
       // Not a click that slipped.
       if (Math.max(r.w, r.h) * st.zoom > 3) st.selectedIds = [...new Set([...st.selectedIds, ...st.touching(r)])];
-      scene.renderUi();
-      return;
-    }
-    if (kind === "cut") {
-      this.makeCut(st.cutOpts.axis === "y" ? this.cutBand(y0, p.y) : this.cutBand(x0, p.x));
       scene.renderUi();
       return;
     }
@@ -490,6 +465,26 @@ export class Pointer {
       scene.annLayer.batchDraw();
       scene.uiLayer.batchDraw();
     }
+  };
+
+  /** Keeps a drag going, and ends it, over the top bar and the panels and past the window: the
+   *  picture only hears of the mouse when it's on top. */
+  outside = (e: KEvent) => {
+    if (e.evt.button !== 0) return;
+    const { stage } = this.ed.scene;
+    const told = (evt: MouseEvent, then: (e: KEvent) => void) => {
+      if (stage.content.contains(evt.target as Node | null)) return;
+      stage.setPointersPositions(evt);
+      then({ evt, target: stage } as unknown as KEvent);
+    };
+    const move = (evt: MouseEvent) => told(evt, this.onMove);
+    const up = (evt: MouseEvent) => {
+      window.removeEventListener("mousemove", move, true);
+      window.removeEventListener("mouseup", up, true);
+      told(evt, this.onUp);
+    };
+    window.addEventListener("mousemove", move, true);
+    window.addEventListener("mouseup", up, true);
   };
 
   // ---- Polygon: click corners, then double-click, press Return, or click the first corner ----
@@ -557,40 +552,4 @@ export class Pointer {
     scene.uiLayer.find(".poly").forEach((n) => n.destroy());
     scene.uiLayer.batchDraw();
   }
-
-  // ---- Cut out (PRD ED-16) ---------------------------------------------------------------------
-  // Drag across a band of the image; it's removed and the two sides join, flush or with a wavy
-  // or zigzag gap. Annotations past the band move with the image; ones inside it go.
-
-  /** The band a drag covers, across the whole image, in image pixels. */
-  cutBand(a: number, b: number): Rect {
-    const { st } = this.ed;
-    const { imgW, imgH } = st;
-    const max = st.cutOpts.axis === "y" ? imgH : imgW;
-    const lo = Math.round(Math.max(0, Math.min(a, b)));
-    const hi = Math.round(Math.min(max, Math.max(a, b)));
-    return st.cutOpts.axis === "y" ? { x: 0, y: lo, w: imgW, h: hi - lo } : { x: lo, y: 0, w: hi - lo, h: imgH };
-  }
-
-  makeCut(band: Rect) {
-    const { st, s } = this.ed;
-    const { cutOpts, px } = st;
-    const horiz = cutOpts.axis === "y";
-    const at = horiz ? band.y : band.x;
-    const size = horiz ? band.h : band.w;
-    const total = horiz ? st.imgH : st.imgW;
-    // Keep at least a few pixels of image, and don't let the seam's gap outgrow the band.
-    if (size < 4 * px || size >= total - 4 * px) return;
-    const { gap, ...teeth } = seamSize(cutOpts.seam, px);
-    const c: Cut = { axis: cutOpts.axis, at, size, seam: cutOpts.seam, gap: Math.min(gap, size / 2), ...teeth };
-    let removed = 0;
-    s.commit((d) => (removed = applyCut(d, c)), "fit");
-    const what = `Cut out ${Math.round(size)} px`;
-    st.flash(removed ? `${what}; removed ${removed} ${removed === 1 ? "annotation" : "annotations"} inside it` : what);
-  }
-
-  clearCuts = () => {
-    this.ed.s.commit((d) => removeCuts(d), "fit");
-    this.ed.st.flash("Cuts removed");
-  };
 }

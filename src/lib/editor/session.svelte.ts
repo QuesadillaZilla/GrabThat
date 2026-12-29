@@ -68,6 +68,11 @@ export class Session {
     return this.#liveSnap !== null;
   }
 
+  /** The document as the live edit found it, or null without one. */
+  get liveFrom(): Doc | null {
+    return this.#liveSnap === null ? null : JSON.parse(this.#liveSnap);
+  }
+
   /** Puts another document in (opening a capture, or drawing another one for a moment). */
   replace(d: Doc) {
     this.doc = d;
@@ -116,11 +121,13 @@ export class Session {
   #restore(s: string) {
     const { st, view } = this.ed;
     const turned = $state.snapshot(this.doc.turn);
-    const frame = (d: Doc) => JSON.stringify([d.turn, d.crop, d.canvas.padding, d.cuts.length]);
+    const frame = (d: Doc) => JSON.stringify([d.turn, !st.bare() && [d.crop, d.canvas.padding], d.cuts.map((c) => [c.axis, c.at, c.size, c.gap])]);
     const before = frame(this.doc);
     const zoom = st.zoom;
     const follow = view.followPage();
     this.replace(upgradeDoc(JSON.parse(s)));
+    // The list may be another one now.
+    if (frame(this.doc) !== before) st.cutOpts.pick = -1;
     if (!sameTurn(turned, this.doc.turn)) {
       this.#dropMarks();
       st.cropStart = $state.snapshot(this.doc.crop);

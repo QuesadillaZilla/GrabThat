@@ -168,6 +168,7 @@ pub fn build(app: &AppHandle, capture: &CaptureItems) -> tauri::Result<Menu<Wry>
             &when(Needs::Capture, "export", "Export Image…", Some("Cmd+E"))?,
             &sep()?,
             &when(Needs::Either, "share", "Share…", None)?,
+            &when(Needs::Either, "print", "Print…", Some("Cmd+P"))?,
             &when(Needs::Either, "reveal", "Show in Finder", None)?,
             &plain("folder", "Show Captures Folder", None)?,
             &sep()?,

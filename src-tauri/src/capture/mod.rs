@@ -121,6 +121,16 @@ pub struct Last {
 }
 
 impl Last {
+    /// What its files are named after, with the name it has been given since.
+    pub fn called(&self, app: &tauri::AppHandle) -> crate::settings::Called {
+        let given = if self.id < SESSION_ID_BASE {
+            crate::library::get(app).and_then(|l| l.get(self.id as i64)).ok().map(|i| i.given)
+        } else {
+            None
+        };
+        crate::settings::Called { given: given.unwrap_or_default(), app: self.app_name.clone(), taken: self.taken }
+    }
+
     /// The capture as it's shown and given out: with the pointer, if it has one.
     pub fn finished(&self) -> Arc<RgbaImage> {
         match &self.pointer {
@@ -210,6 +220,21 @@ impl CaptureState {
         recent.insert(0, item);
         trim(&mut recent);
     }
+}
+
+/// A library capture's file was renamed: whatever still holds it looks in the new place.
+pub fn file_moved(app: &tauri::AppHandle, id: u64, path: &std::path::Path) {
+    use tauri::Manager;
+    let state = app.state::<CaptureState>();
+    let set = |l: &mut Last| {
+        if l.id == id {
+            l.path = Some(path.to_owned());
+        }
+    };
+    state.recent.lock().unwrap().iter_mut().for_each(set);
+    state.last.lock().unwrap().iter_mut().for_each(set);
+    state.burst.lock().unwrap().items_mut().for_each(set);
+    app.state::<crate::editor::EditorState>().current.lock().unwrap().iter_mut().for_each(set);
 }
 
 /// Drops the oldest captures the library can load again, once the ones kept pass

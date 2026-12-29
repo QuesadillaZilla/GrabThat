@@ -4,6 +4,7 @@
 import { DIM, type Tool } from "./doc";
 import { Colors } from "./colors.svelte";
 import { Cursor } from "./cursor";
+import { CutTool } from "./cutTool";
 import { AreaTool } from "./areaTool.svelte";
 import { Persistence } from "./persistence.svelte";
 import { PictureText } from "./pictureText.svelte";
@@ -28,6 +29,7 @@ export type Ed = {
   /** Which pointer shows over the picture. */
   cursor: Cursor;
   areaTool: AreaTool;
+  cutTool: CutTool;
   text: TextEditing;
   /** Selecting the words in the picture. */
   words: PictureText;
@@ -54,6 +56,7 @@ export function createEditor(): Ed {
   ed.ptr = new Pointer(ed);
   ed.cursor = new Cursor(ed);
   ed.areaTool = new AreaTool(ed);
+  ed.cutTool = new CutTool(ed);
   ed.text = new TextEditing(ed);
   ed.words = new PictureText(ed);
   ed.io = new Persistence(ed);
@@ -65,13 +68,15 @@ export function createEditor(): Ed {
   ed.pickTool = (t) => {
     const { st } = ed;
     ed.ptr?.ghost(null);
+    ed.cutTool.leave();
     if (st.polyPts) ed.ptr.finishPoly();
     if (t === "crop" && st.tool !== "crop") {
       st.cropStart = $state.snapshot(st.doc.crop);
       st.croppedStart = [...st.doc.cropped];
     } else if (st.tool === "crop" && t !== "crop" && st.doc.crop && !sameRect(st.doc.crop, st.cropStart))
       st.flash(`Cropped to ${Math.round(st.doc.crop.w)} × ${Math.round(st.doc.crop.h)} px`);
-    const wasBare = st.bare();
+    const back = st.tool === "crop" && t !== "crop" ? ed.view.afterCrop() : null;
+    if (t === "crop" && st.tool !== "crop") ed.view.startCrop();
     // Each tool starts from its defaults when you switch to it (owner request).
     if (t !== st.tool) st.resetStyle(t);
     // Another spotlight shares the background that's there.
@@ -82,7 +87,8 @@ export function createEditor(): Ed {
     if (t !== "area") st.area = null;
     ed.colors.useNext();
     st.panelTab = "tool";
-    if (wasBare !== st.bare()) ed.view.fit();
+    // Picking a tool never moves the picture (owner's rule). Only a new crop fits it again.
+    if (back) back();
     else ed.scene.render();
   };
 

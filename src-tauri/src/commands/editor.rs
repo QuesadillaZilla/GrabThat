@@ -12,10 +12,10 @@ use crate::{macos, menu};
 #[cfg(target_os = "macos")]
 use crate::util::err;
 
-/// Writes a capture without edits to a file to drag, like `card_drag`.
+/// Writes a capture without edits to a file to drag, like `card_drag`, or to `print`.
 #[tauri::command]
-pub async fn capture_drag(app: AppHandle, id: u64) -> Result<String, String> {
-    editor::drag_original(&app, id)
+pub async fn capture_drag(app: AppHandle, id: u64, print: Option<bool>) -> Result<String, String> {
+    editor::drag_original(&app, id, print == Some(true))
 }
 
 #[tauri::command]

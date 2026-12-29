@@ -314,12 +314,6 @@ pub fn encode_png(img: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// The export name for a capture taken now, from the name template, with an extension.
-pub fn file_name(app: &AppHandle, app_name: &str, ext: &str) -> String {
-    let e = crate::settings::export(app);
-    format!("{}.{ext}", crate::settings::file_stem(&e.name_template, app_name, chrono::Local::now(), 0, 0))
-}
-
 /// Puts an image on the clipboard, halved to 1x first if the export settings ask for it.
 pub fn copy_to_clipboard(app: &AppHandle, img: &RgbaImage, size: crate::settings::Sizing) -> Result<(), String> {
     let e = crate::settings::export(app);

@@ -28,6 +28,8 @@ mod menu;
 mod ocr;
 mod pasted;
 #[cfg(target_os = "macos")]
+mod print;
+#[cfg(target_os = "macos")]
 mod rust_card;
 #[cfg(target_os = "macos")]
 mod sck;
@@ -110,6 +112,7 @@ pub fn run() {
             commands::library::library_copy_info,
             commands::library::library_open_page,
             commands::library::library_favourite,
+            commands::library::library_rename,
             commands::library::library_trash,
             commands::library::library_untrash,
             commands::library::library_reveal,
@@ -207,6 +210,7 @@ pub fn run() {
             commands::editor::capture_drag,
             commands::capture::drag_begin,
             commands::capture::share_files,
+            commands::capture::print_files,
             commands::capture::pin_image,
             commands::capture::close_pin,
             commands::editor::editor_info,

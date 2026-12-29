@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.4.2). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.4.3). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.4
 
@@ -139,6 +139,39 @@ Up from 34: checks, arrows, pointers, badges, emoji and more. Type a word such a
   <img src="docs/images/stamps-light.png" alt="The stamp menu, with a search and nine groups, beside a list marked with checks, a star, a heart and a badge that says New" width="100%">
 </picture>
 
+### A calendar for your captures
+
+New in 0.4.3. The more you captured on a day, the deeper its blue. Click a day, the month or the year to see only that.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/calendar-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/calendar-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/calendar-dark.webp">
+  <img src="docs/images/calendar-light.webp" alt="Animation: days are picked on the calendar in the Library, another month is opened, and the heading follows the day while scrolling" width="100%">
+</picture>
+
+### Cut a strip out, or add space
+
+Drag across a part you don't need and the two sides close up. **Add Space** (0.4.3) does the opposite and pushes the picture apart. Right-click turns the line, and each cut stays in a list, to change or delete later.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/cut-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/cut-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cut-dark.webp">
+  <img src="docs/images/cut-light.webp" alt="Animation: the cut line turns from rows to columns and back, a strip is cut out of a picture, and space is added in another place" width="100%">
+</picture>
+
+### A Library you can arrange
+
+Make the cards larger or smaller, and sort by date, name, picture size or file size (0.4.3).
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/cards-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/cards-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cards-dark.webp">
+  <img src="docs/images/cards-light.webp" alt="Animation: the cards in the Library grow and shrink with a slider, then are sorted by name and by file size" width="100%">
+</picture>
+
 ### More in 0.4
 
 - **Turn or flip a whole picture**, or turn anything you've put on it. Your words stay readable, and the original isn't touched.
@@ -159,6 +192,9 @@ Up from 34: checks, arrows, pointers, badges, emoji and more. Type a word such a
 - **Four new callouts** (0.4.2): a cloud, a burst, a signpost and a folded note. You also choose how much space goes around the words.
 - **Wave, zigzag and fading edges** (0.4.2), on any side of the picture.
 - **Filters and sharpening** (0.4.2). Turn the whole picture gray, sepia or inverted, or make a soft one crisper.
+- **Names of your own** (0.4.3). Rename a capture, and search, exported files and files you drag out all use the new name.
+- **Print** (0.4.3), one capture or several, with <kbd>⌘</kbd><kbd>P</kbd>. Tall ones run over more pages without splitting a line of text, wherever there's a gap.
+- **Captures slide into the recent bar** (0.4.3) as they arrive, and out when you delete them.
 
 <details>
 <summary><b>What was new in 0.3</b></summary>
@@ -255,7 +291,7 @@ After a capture, a small card appears in the corner with **Edit**, **Save** and 
 | **Spotlight** and **Magnify** | Dimming everything else, or enlarging a small detail |
 | **Blur** | Scrambling, blurring or covering private details |
 | **Turn** and **Flip** | Setting a sideways picture upright, mirroring it, or putting any item at an angle |
-| **Crop** and **Cut** | Trimming the edges, or removing a strip from the middle and joining the two sides |
+| **Crop** and **Cut** | Trimming the edges, removing a strip from the middle, or adding space there |
 | **Select** | Lifting part of the image to move, copy or delete it |
 
 **Looks** are ready-made styles for each tool, and you can save your own. Captures also reopen with their annotations still editable, so you can fix a typo next week.
@@ -285,16 +321,24 @@ Add a backdrop, rounded corners, a shadow, a border, or an edge that's torn, wav
 
 ### Find it again
 
-The library keeps every capture and reads the text in it. Search for a word you remember, or the title of the window it came from, or browse by date, app, tag or favorite. If you turn it on, captures of a browser keep the page's address too. Right-click a capture and choose **Get Info** to see where it came from. Text you grab is kept too, as text. You can import the screenshots you already have, too.
+The library keeps every capture and reads the text in it. Search for a word you remember, a name you gave it, or the title of the window it came from, or browse by day on a calendar, or by app, tag or favorite. If you turn it on, captures of a browser keep the page's address too. Right-click a capture and choose **Get Info** to see where it came from. Text you grab is kept too, as text. You can import the screenshots you already have, too.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/library-dark.png">
-  <img src="docs/images/library-light.png" alt="The GrabThat library, with captures grouped by day and a sidebar for the timeline, apps and tags" width="100%">
+  <img src="docs/images/library-light.png" alt="The GrabThat library, with captures grouped by day and a sidebar with a calendar, apps and tags" width="100%">
+</picture>
+
+Press <kbd>space</kbd> to see a capture large, with where it came from, its text and its name beside it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/look-dark.png">
+  <img src="docs/images/look-light.png" alt="Quick Look showing a capture large, with its name, website, date, size, tags and text beside it" width="100%">
 </picture>
 
 ### Share it
 
 - **Copy** the finished image, **drag** it into another app, or use the Mac's **Share** menu.
+- **Print** one capture or several.
 - **Export** as PNG, JPEG, WebP or PDF, at full or standard resolution, with file names that follow your own pattern.
 - **Save a project** (`.grabthat`) to keep everything editable or move it to another Mac.
 - **No watermarks.** Nothing is ever added to your images.

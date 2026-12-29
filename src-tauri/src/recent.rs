@@ -80,7 +80,7 @@ fn title(item: &Item) -> String {
     let when = chrono::DateTime::from_timestamp_millis(item.taken)
         .map(|t| t.with_timezone(&chrono::Local).format("%b %-d, %-I:%M %p").to_string())
         .unwrap_or_default();
-    let name = if item.app.is_empty() { &item.name } else { &item.app };
+    let name = [&item.given, &item.app].into_iter().find(|n| !n.is_empty()).unwrap_or(&item.name);
     let mut short: String = name.chars().take(32).collect();
     if short.len() < name.len() {
         short = short.trim_end().to_string() + "…";

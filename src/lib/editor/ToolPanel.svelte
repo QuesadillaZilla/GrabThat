@@ -74,7 +74,7 @@
 {:else if st.tool === "crop"}
   <Section tool="crop" title="Crop"><CropPanel {ed} /></Section>
 {:else if st.tool === "cut"}
-  <Section tool="cut" title="Cut Out"><CutPanel {ed} /></Section>
+  <CutPanel {ed} />
 {:else if st.tool === "words"}
   <Section icon="words" title="Selected words"><WordsPanel {ed} /></Section>
 {:else}

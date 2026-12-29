@@ -1,7 +1,7 @@
 <script lang="ts">
   // Copy in the top bar with the menu beside it, then Share: every way to get the picture out.
   import { keys, os } from "../platform";
-  import { shareFiles } from "../share";
+  import { printFiles, shareFiles } from "../share";
   import { ws } from "../viewState.svelte";
   import type { Ed } from "./ed.svelte";
 
@@ -42,6 +42,19 @@
     }
   }
   ws.shareOpen = share;
+  async function print() {
+    const id = info?.id;
+    if (id === undefined || sharing) return;
+    sharing = true;
+    try {
+      await printFiles([await ed.io.dragFile(id, true)]);
+    } catch (e) {
+      ed.st.flash(`Couldn't print it: ${e}`, 5000);
+    } finally {
+      sharing = false;
+    }
+  }
+  ws.printOpen = print;
   $effect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
@@ -85,6 +98,9 @@
       {@render out("Export image…", "PNG, JPEG, WebP or PDF", "⌘E", "M12 4v11M7 10l5 5 5-5M5 20h14", () => ed.io.exportAs("save"))}
       {#if os === "mac" && tucked}
         {@render out("Share…", "AirDrop, Messages, Mail and more", "", SHARE, share)}
+      {/if}
+      {#if os === "mac"}
+        {@render out("Print…", "On paper, or as a PDF", "⌘P", "M7 9V3h10v6M7 17H4v-8h16v8h-3M7 14h10v7H7z", print)}
       {/if}
       <hr />
       {@render out(info?.project ? "Save project" : "Save project…", info?.project ?? "A .grabthat file you can edit again", "⌘S", "M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1zM8 4v5h7V4M8 20v-6h8v6", () => ed.io.saveProject(false))}

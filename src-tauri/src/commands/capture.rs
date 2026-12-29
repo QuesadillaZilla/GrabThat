@@ -250,6 +250,18 @@ pub async fn share_files(window: tauri::WebviewWindow, files: Vec<String>, at: [
     }
 }
 
+/// Opens the Mac's print window for prepared files.
+#[tauri::command]
+pub async fn print_files(window: tauri::WebviewWindow, files: Vec<String>) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return dragout::print(&window, files);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, files);
+        Err("printing is only on the Mac".into())
+    }
+}
+
 /// The corner card's buttons, on one of its captures. The card takes it off the pile, or
 /// closes, once the action has worked, so a failure can be said on it. Save gives the file's
 /// path, or `None` if its dialog was cancelled.
@@ -259,7 +271,7 @@ pub async fn card_action(app: AppHandle, action: String, id: u64) -> Result<Opti
         "edit" => editor::open_from_card(&app, id).map(|_| None),
         "save" => {
             let c = capture::on_card(&app, id)?;
-            let saved = crate::settings::save_dialog(&app, "Save Capture", &c.finished(), c.scale.into(), &c.app_name, c.taken)?;
+            let saved = crate::settings::save_dialog(&app, "Save Capture", &c.finished(), c.scale.into(), &c.called(&app))?;
             if saved.is_none() {
                 return Ok(None);
             }

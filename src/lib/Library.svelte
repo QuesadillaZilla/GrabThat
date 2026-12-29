@@ -2,6 +2,7 @@
   // Library window (PRD LB-1–4/6/7): every capture, newest first, searchable by the text in it.
   // Sidebar of collections, timeline, apps and tags; a grid grouped by day; Quick Look; an
   // action bar; tagging; and importing images (File menu, paste or drop).
+  import DayCalendar from "./DayCalendar.svelte";
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { Menu, PredefinedMenuItem } from "@tauri-apps/api/menu";
@@ -10,17 +11,19 @@
   import { dragOut } from "./dragOut";
   import { onEvent } from "./events";
   import { pillScroll } from "./pillScroll";
-  import { dayLabel, groupByDay, periodRange, snippetParts } from "./library";
+  import { cardRow, dayAt, dayLabel, fileSize, givenName, groupByDay, nameOf, ordered, periodRange, snippetParts, type Sort } from "./library";
   import { cmd, keys, os } from "./platform";
   import { pngUrl } from "./blobUrl";
-  import { shareFiles } from "./share";
+  import { printFiles, shareFiles } from "./share";
   import { ws } from "./viewState.svelte";
   import BarStart from "./BarStart.svelte";
   import WindowButtons from "./WindowButtons.svelte";
   import TitleStrip from "./TitleStrip.svelte";
   import Glyph from "./Glyph.svelte";
   import Slip from "./Slip.svelte";
-  import SortToggle, { savedSort, type Sort } from "./SortToggle.svelte";
+  import SortToggle, { savedSort, savedUp } from "./SortToggle.svelte";
+  import CaptureInfo from "./CaptureInfo.svelte";
+  import SizeSlider from "./SizeSlider.svelte";
 
   // The library is a view of the editor window; it sits over the editor while shown.
   let { hidden = false }: { hidden?: boolean } = $props();
@@ -35,6 +38,10 @@
     app: string;
     /** The title of the window it shows; empty if it had none. */
     title: string;
+    /** The name the user gave it; empty if none. */
+    given: string;
+    /** The file's size. */
+    bytes: number;
     /** The website it shows, by name ("docs.google.com"); empty if none was saved. */
     site: string;
     taken: number;
@@ -56,6 +63,7 @@
     /** The title with what matched a search marked, like `snippet`. */
     title_hit: string | null;
     site_hit: string | null;
+    given_hit: string | null;
   };
   type Imported = { added: number; duplicates: number; skipped: number };
   type Facets = {
@@ -78,17 +86,128 @@
     | { kind: "tag"; tag: string }
     | { kind: "period"; key: string };
   const TYPES = { image: "Images", text: "Text" };
-  type Node = { key: string; label: string; n: number; children: Node[] };
 
   let items = $state<Item[]>([]);
   let facets = $state<Facets>({ total: 0, favourites: 0, texts: 0, apps: [], tags: [], days: [], pending: 0 });
   let scope = $state<Scope>({ kind: "all" });
   let text = $state("");
   let sort = $state<Sort>(savedSort("grabthat.librarySort"));
+  let up = $state(savedUp("grabthat.librarySort"));
+  const byDate = $derived(sort === "taken" || sort === "modified");
+  // Renaming a capture: F2, a second slow click on its name, or its menu.
+  let naming = $state<number | null>(null);
+  let nameText = $state("");
+  let slow: ReturnType<typeof setTimeout> | undefined;
+  let pickedAt = 0;
+  function startName(id: number) {
+    const it = items.find((i) => i.id === id);
+    if (!it) return;
+    selected = [id];
+    nameText = nameOf(it);
+    naming = id;
+  }
+  /** Names it. In a list by name it moves, so it's brought back into view. */
+  async function saveName(id: number, given: string) {
+    if (!(await run(() => invoke("library_rename", { id, given })))) return false;
+    await refresh();
+    await tick();
+    // Clicking elsewhere saves too: the keyboard stays where that click put it.
+    if (document.activeElement === document.body) itemEl(id)?.focus({ preventScroll: true });
+    itemEl(id)?.scrollIntoView({ block: "nearest" });
+    return true;
+  }
+  function endName(save: boolean) {
+    const id = naming;
+    if (id === null) return;
+    naming = null;
+    const it = items.find((i) => i.id === id);
+    if (!it) return;
+    const was = it.given;
+    const given = givenName(nameText, it);
+    if (!save || given === was) return void itemEl(id)?.focus({ preventScroll: true });
+    saveName(id, given).then((ok) => {
+      if (!ok) return;
+      say(given ? `Renamed to “${given}”` : "Back to its old name", () => {
+        toast = toastUndo = null;
+        saveName(id, was);
+      });
+    });
+  }
+  function nameClick(e: MouseEvent, it: Item) {
+    clearTimeout(slow);
+    if (cmd(e) || e.shiftKey || selected.length !== 1 || selected[0] !== it.id || performance.now() - pickedAt < 500) return;
+    slow = setTimeout(() => startName(it.id), 350);
+  }
+  // How big the cards are. The width is what's remembered, so they keep their size as the
+  // window changes; the slider's stops are how many fit in a row.
+  const GAP = 14, SMALLEST = 118, LARGEST = 486, USUAL = 210;
+  const CARD = "grabthat.libraryCard";
+  let winW = $state(innerWidth);
+  /** Too narrow for both in the heading: the slider is in the Sort menu. */
+  const tight = $derived(winW < 620);
+  let gridW = $state(0);
+  let cardW = $state(+(localStorage.getItem(CARD) ?? USUAL) || USUAL);
+  const row = $derived(cardRow(gridW, cardW, GAP, SMALLEST, LARGEST));
+  const size = $derived({ stops: row.most - row.fewest + 1, at: row.most - row.across, set: setSize });
+  /** The chosen card, or else the first in view, stays where it is on the screen. */
+  async function setSize(at: number) {
+    const n = Math.min(row.most, Math.max(row.fewest, row.most - at));
+    if (n === row.across || !grid) return;
+    const box = grid.getBoundingClientRect();
+    const seen = (el: HTMLElement | null | undefined) => {
+      const r = el?.getBoundingClientRect();
+      return !!r && r.bottom > box.top + 70 && r.top < box.bottom;
+    };
+    const own = selected.length ? itemEl(selected.at(-1)!) : null;
+    const keep = seen(own) ? own! : grid.scrollTop < 10 ? null : ([...grid.querySelectorAll<HTMLElement>(".item")].find(seen) ?? null);
+    const was = keep?.getBoundingClientRect().top ?? 0;
+    cardW = Math.floor((gridW + GAP) / n) - GAP;
+    localStorage.setItem(CARD, String(cardW));
+    await tick();
+    if (keep) grid.scrollTop += keep.getBoundingClientRect().top - was;
+  }
+  function watchWidth(el: HTMLElement) {
+    const o = new ResizeObserver(([e]) => {
+      if (e.contentRect.width) gridW = e.contentRect.width;
+    });
+    o.observe(el);
+    return () => o.disconnect();
+  }
+
+  // The heading stays while the captures scroll, and names the day they're at. The next day's
+  // label rises into it, pushing the one before out: tied to the scrolling, not timed.
+  /** How far under the title (px) a day's label starts to rise in. */
+  const REACH = 38;
+  /** A day's label (h2) next to the title (h1), in size. */
+  const SMALL = 13 / 20;
+  let headingEl = $state<HTMLElement>();
+  let moved = $state(false);
+  /** Which group the heading names (-1: the collection), and how far the next one has come. */
+  let at = $state({ day: -1, next: 0 });
+  type Title = { key: string; label: string; date: string; n: number };
+  const titles = $derived.by((): Title[] => {
+    const all = { key: "all", label: scopeTitle, date: "", n: items.length };
+    const of = (i: number) => (i < 0 ? all : groups[i]?.label ? { key: groups[i].key, label: groups[i].label, date: groups[i].date, n: groups[i].items.length } : null);
+    return [of(at.day) ?? all, at.next > 0 ? of(at.day + 1) : null].filter((t) => t !== null);
+  });
+  function follow() {
+    if (!grid) return;
+    moved = grid.scrollTop > 2;
+    const aim = headingEl?.querySelector(".aim");
+    if (!aim) return; // searching: there are no days
+    const mid = (r: DOMRect) => r.top + r.height / 2;
+    const days = [...grid.querySelectorAll<HTMLElement>("h2[data-day]")].map((h) => mid(h.getBoundingClientRect()));
+    const now = dayAt(days, mid(aim.getBoundingClientRect()), REACH);
+    if (now.day !== at.day || now.next !== at.next) at = now;
+  }
+  // The list changed under it: a new sort, a search, another collection, bigger cards.
+  $effect(() => {
+    void groups;
+    void row;
+    tick().then(follow);
+  });
   /** The time the list is sorted and grouped by. */
   const when = (it: Item) => (sort === "modified" ? it.modified : it.taken);
-  /** Timeline rows the user opened or closed; by default the newest year and month are open. */
-  let expanded = $state<Record<string, boolean>>({});
   let sections = $state({ types: true, timeline: true, apps: true, tags: true });
   /** The tag popover, for these captures. */
   let tagging = $state<number[] | null>(null);
@@ -102,6 +221,14 @@
   let selected = $state<number[]>([]);
   let anchorId: number | null = null;
   let looking = $state<number | null>(null); // Quick Look
+  /** Info is open beside Quick Look's picture. It stays from one capture to the next. */
+  let infoBeside = $state(false);
+  /** In Quick Look, Info goes beside the picture if there's room; otherwise it's a window. */
+  const roomBeside = $derived(winW >= 860);
+  function showInfo(id: number) {
+    if (looking !== null && roomBeside) infoBeside = !infoBeside;
+    else ws.info = id;
+  }
   let loaded = $state(false);
   let toast = $state<string | null>(null);
   /** What the message's Undo button does, if it has one. */
@@ -136,46 +263,23 @@
               : periodLabel(scope.key),
   );
 
-  /** Years → months → days, from the per-day counts. */
-  const timeline = $derived.by(() => {
-    const years: Node[] = [];
-    for (const [day, n] of facets.days) {
-      const [y, m] = day.split("-");
-      let year = years.find((x) => x.key === y);
-      if (!year) years.push((year = { key: y, label: y, n: 0, children: [] }));
-      const mk = `${y}-${m}`;
-      let month = year.children.find((x) => x.key === mk);
-      if (!month) year.children.push((month = { key: mk, label: periodLabel(mk, true), n: 0, children: [] }));
-      month.children.push({ key: day, label: periodLabel(day, true), n, children: [] });
-      month.n += n;
-      year.n += n;
-    }
-    return years;
-  });
-
-  function isOpen(key: string) {
-    if (key in expanded) return expanded[key];
-    const first = timeline[0];
-    return key === first?.key || key === first?.children[0]?.key;
-  }
-
-  /** "2026", "December 2026" / "December", "Monday, December 21" / "Mon 21". */
-  function periodLabel(key: string, short = false) {
+  /** "2026", "December 2026", "Monday, December 21, 2026". */
+  function periodLabel(key: string) {
     const [y, m, d] = key.split("-").map(Number);
-    if (d) {
-      const date = new Date(y, m - 1, d);
-      return short
-        ? date.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })
-        : date.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-    }
-    if (m) return new Date(y, m - 1, 1).toLocaleDateString(undefined, short ? { month: "long" } : { month: "long", year: "numeric" });
+    if (d) return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
+    if (m) return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
     return String(y);
   }
 
   /** Day groups for browsing, keyed by the day; a single flat list while searching (ranked
       newest first). Grouping sorts too, so switching the sort regroups at once, before the new
       list arrives. */
-  const groups = $derived(searching ? [{ key: "results", label: "", items }] : groupByDay(items, when));
+  const shown = $derived(ordered(items, sort, up));
+  const groups = $derived.by(() => {
+    if (searching || !byDate) return [{ key: "results", label: "", date: "", items: shown }];
+    const g = groupByDay(items, when);
+    return up ? g.reverse().map((x) => ({ ...x, items: [...x.items].reverse() })) : g;
+  });
 
   let seq = 0;
   async function refresh() {
@@ -191,6 +295,7 @@
       until: period?.[1] ?? null,
       limit: 2000,
       sort,
+      up,
     };
     try {
       const [list, f] = await Promise.all([
@@ -198,7 +303,7 @@
         invoke<Facets>("library_facets"),
       ]);
       if (mine !== seq) return; // a newer search finished first
-      items = list;
+      items = ordered(list, sort, up);
       facets = f;
       selected = selected.filter((id) => list.some((i) => i.id === id));
       if (looking !== null && !list.some((i) => i.id === looking)) looking = null;
@@ -219,6 +324,7 @@
     void text;
     void scope;
     void sort;
+    void up;
     refreshSoon(searching ? 120 : 0);
   });
 
@@ -230,16 +336,29 @@
   function timeLabel(ms: number) {
     const d = new Date(ms);
     const t = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-    return searching ? `${dayLabel(ms)}, ${t}` : t;
+    if (!searching && byDate) return t; // the day is in the heading
+    return row.wide < 200 ? dayLabel(ms) : `${dayLabel(ms)}, ${t}`; // both don't fit on a small card
   }
 
   function thumbSrc(it: Item) {
     return `${convertFileSrc(it.thumb)}?v=${it.thumb_rev}-${thumbVersion[it.id] ?? 0}`;
   }
 
+  // Previews with edits are drawn by the editor. One from when they were smaller (480 × 300) is
+  // made again the first time it's shown larger than that, one at a time.
+  const sharpened = new Set<number>();
+  let sharpening: Promise<unknown> = Promise.resolve();
+  function sharpen(it: Item, img: HTMLImageElement) {
+    const old = img.naturalWidth <= 480 && img.naturalHeight <= 300 && (img.naturalWidth === 480 || img.naturalHeight === 300);
+    if (!it.edited || it.missing || !old || row.wide * devicePixelRatio <= 480 || sharpened.has(it.id)) return;
+    sharpened.add(it.id);
+    sharpening = sharpening.then(() => ws.remakeThumb?.(it.id)).catch((e) => console.error("preview not made larger", e));
+  }
+
   // ---- Selection ----------------------------------------------------------------------------
 
   function clickItem(e: MouseEvent, it: Item) {
+    if (!(selected.length === 1 && selected[0] === it.id)) pickedAt = performance.now();
     if (cmd(e)) {
       selected = selected.includes(it.id) ? selected.filter((x) => x !== it.id) : [...selected, it.id];
       anchorId = it.id;
@@ -340,8 +459,10 @@
     try {
       await f();
       if (done) say(done);
+      return true;
     } catch (e) {
       say(String(e));
+      return false;
     }
   }
 
@@ -415,7 +536,7 @@
   /** Tab and ⇧Tab go round Quick Look's buttons rather than out to the page behind. */
   function trapTab(e: KeyboardEvent) {
     if (e.key !== "Tab" || !lookEl) return;
-    const all = [...lookEl.querySelectorAll<HTMLElement>("button")];
+    const all = [...lookEl.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")];
     if (!all.length) return;
     const at = all.indexOf(document.activeElement as HTMLElement);
     e.preventDefault();
@@ -479,7 +600,10 @@
   let shareButton = $state<HTMLElement>();
   let sharing = false;
   /** Opens the Mac's share menu for captures, with their edits, beside the Share button. */
-  async function share(ids: number[]) {
+  const share = (ids: number[]) => handOver(ids, false);
+  /** Opens the print window for them, in the order they're shown. */
+  const print = (ids: number[]) => handOver(ids, true);
+  async function handOver(ids: number[], toPrint: boolean) {
     if (sharing) return;
     const all = items.filter((i) => ids.includes(i.id));
     const there = all.filter((i) => !i.missing);
@@ -489,19 +613,20 @@
       const files: string[] = [];
       for (const it of there) {
         if (there.length > 1) say(`Getting captures ready… ${files.length + 1} of ${there.length}`);
-        files.push(await ws.dragFile!(it.id));
+        files.push(await ws.dragFile!(it.id, toPrint));
       }
       const lost = all.length - there.length;
       if (lost) say(`${lost} left out: ${lost === 1 ? "its original file is" : "their original files are"} missing`);
       else if (there.length > 1) toast = null;
-      await shareFiles(files, shareButton);
+      await (toPrint ? printFiles(files) : shareFiles(files, shareButton));
     } catch (e) {
-      say(`Couldn't share: ${e}`);
+      say(`Couldn't ${toPrint ? "print" : "share"}: ${e}`);
     } finally {
       sharing = false;
     }
   }
   ws.sharePicked = () => share(selected);
+  ws.printPicked = () => print(selected);
 
   /** Dragging a capture into another app; one that's selected brings the rest of the selection. */
   function onDrag(e: PointerEvent, it: Item) {
@@ -726,9 +851,10 @@
         ...(it.slip === null ? [{ id: "edit", text: "Open in Editor", enabled: single, action: () => edit(it.id) }] : []),
         { id: "look", text: "Quick Look", enabled: single, action: () => (looking = it.id) },
         { id: "info", text: "Get Info", enabled: single, action: () => (ws.info = it.id) },
+        { id: "rename", text: "Rename", enabled: single, action: () => startName(it.id) },
         await sep(),
         { id: "copy", text: it.slip === null ? "Copy Image" : "Copy Text", enabled: single, action: () => copy(it.id) },
-        ...(os === "mac" ? [{ id: "share", text: "Share…", action: () => share(ids) }] : []),
+        ...(os === "mac" ? [{ id: "share", text: "Share…", action: () => share(ids) }, { id: "print", text: "Print…", action: () => print(ids) }] : []),
         { id: "reveal", text: "Show in Finder", action: () => reveal(it.id) },
         {
           id: "path",
@@ -783,7 +909,13 @@
     const control = e.target instanceof Element && e.target.closest("button, a[href], textarea, [contenteditable='true'], [contenteditable='']");
     if (control && (e.key === " " || e.key === "Enter")) return;
     const one = selected.length ? selected[selected.length - 1] : null;
-    if (e.key === " ") {
+    if (cmd(e) && "+=-".includes(e.key)) {
+      e.preventDefault();
+      setSize(size.at + (e.key === "-" ? -1 : 1));
+    } else if (e.key === "F2" && selected.length === 1 && one !== null) {
+      e.preventDefault();
+      startName(one);
+    } else if (e.key === " ") {
       e.preventDefault();
       looking = looking !== null ? null : one;
     } else if (e.key === "Escape") {
@@ -805,7 +937,7 @@
       open(one);
     } else if (cmd(e) && !e.shiftKey && e.key.toLowerCase() === "i" && one !== null) {
       e.preventDefault();
-      ws.info = one;
+      showInfo(one);
     } else if (e.key.toLowerCase() === "t" && !cmd(e) && selected.length) {
       e.preventDefault();
       openTags(selected);
@@ -866,29 +998,35 @@
   });
 </script>
 
+{#snippet dayName(d: { label: string; date: string })}{d.label}{#if d.date}<span class="date">, {d.date}</span>{/if}{/snippet}
+
 {#snippet caret(open: boolean)}
   <svg class={["caret", { open }]} width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5l9 7-9 7z" /></svg>
 {/snippet}
 
-{#snippet period(node: Node, depth: number)}
-  <div class={["nav", "tl", { on: scope.kind === "period" && scope.key === node.key }]} style="padding-left:{6 + depth * 14}px">
-    {#if node.children.length}
-      <button class="twist" aria-label={isOpen(node.key) ? `Collapse ${node.label}` : `Expand ${node.label}`} aria-expanded={isOpen(node.key)} onclick={() => (expanded[node.key] = !isOpen(node.key))}>
-        {@render caret(isOpen(node.key))}
-      </button>
-    {:else}
-      <span class="twist"></span>
-    {/if}
-    <button class="pick" onclick={() => (scope = { kind: "period", key: node.key })}>
-      {@render icon(depth === 0 ? "year" : depth === 1 ? "month" : "day")}<span>{node.label}</span><em>{node.n}</em>
-    </button>
-  </div>
-  {#if isOpen(node.key)}
-    {#each node.children as child (child.key)}
-      {@render period(child, depth + 1)}
-    {/each}
-  {/if}
+{#snippet nameField(it: Item)}
+  <input
+    class="naming"
+    bind:value={nameText}
+    placeholder={it.title || it.app}
+    spellcheck="false"
+    autocomplete="off"
+    aria-label="Name"
+    {@attach selectAll}
+    onclick={(e) => e.stopPropagation()}
+    ondblclick={(e) => e.stopPropagation()}
+    onpointerdown={(e) => e.stopPropagation()}
+    onkeydown={(e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") endName(true);
+      else if (e.key === "Escape") endName(false);
+    }}
+    onblur={() => endName(true)}
+  />
 {/snippet}
+
+<!-- At the end of a tile's line: what the list is sorted by, or the time. -->
+{#snippet aside(it: Item)}{#if sort === "pixels"}{it.slip === null ? `${it.width} × ${it.height}` : "Text"}{:else if sort === "bytes"}{fileSize(it.bytes)}{:else}{timeLabel(when(it))}{/if}{/snippet}
 
 <!-- Text with the words that matched a search marked. -->
 {#snippet marked(text: string)}
@@ -902,9 +1040,6 @@
     {:else if name === "text"}<path d="M5 7V5h14v2M12 5v14M9 19h6" />
     {:else if name === "star"}<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
     {:else if name === "app"}<rect x="4" y="4" width="16" height="16" rx="4" />
-    {:else if name === "year"}<rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="M7 14h2M11 14h2M15 14h2M7 17h2M11 17h2" />
-    {:else if name === "month"}<rect x="3.5" y="5" width="17" height="15" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" />
-    {:else if name === "day"}<circle cx="12" cy="12" r="3" />
     {:else if name === "look"}<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" />
     {:else if name === "finder"}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
     {:else if name === "copy"}<rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
@@ -916,9 +1051,41 @@
     {:else if name === "left"}<path d="M15 5l-7 7 7 7" />
     {:else if name === "right"}<path d="M9 5l7 7-7 7" />
     {:else if name === "tag"}<path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3-8.7 8.7z" /><circle cx="8.2" cy="8.2" r="1.4" />
+    {:else if name === "info"}<circle cx="12" cy="12" r="8.5" /><path d="M12 11.2v5M12 7.9v.1" />
     {:else if name === "import"}<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4.5 19.5h15" />
     {/if}
   </svg>
+{/snippet}
+
+<svelte:window bind:innerWidth={winW} />
+
+<!-- What can be done with the captures selected: under them, and in Quick Look. -->
+{#snippet tools(inLook: boolean)}
+  {#if one && one.slip !== null}
+    <button class="primary" onclick={() => copy(one.id)} title={keys("⌘C")}>{@render icon("copy")}<span class="lbl">Copy Text</span></button>
+  {:else if one}
+    <button class="primary" onclick={() => edit(one.id)} title="Return">{@render icon("edit")}<span class="lbl">Open in Editor</span></button>
+  {:else}
+    <span class="count">{selItems.length} selected</span>
+  {/if}
+  {#if one}
+    {#if !inLook}<button onclick={() => (looking = one.id)} title="Quick Look  Space" aria-label="Quick Look">{@render icon("look")}<span class="lbl">Quick Look</span></button>{/if}
+    <button class={{ on: inLook && infoBeside && roomBeside }} onclick={() => showInfo(one.id)} title={keys("Info  ⌘I")} aria-label="Info" aria-pressed={inLook && roomBeside ? infoBeside : undefined}>{@render icon("info")}<span class="lbl">Info</span></button>
+    <button onclick={() => reveal(one.id)} title="Show in Finder" aria-label="Show in Finder">{@render icon("finder")}<span class="lbl">Show in Finder</span></button>
+    {#if one.slip === null}
+      <button onclick={() => copy(one.id)} title={keys("Copy  ⌘C")} aria-label="Copy">{@render icon("copy")}<span class="lbl">Copy</span></button>
+    {/if}
+  {/if}
+  {#if os === "mac"}
+    <button bind:this={shareButton} onclick={() => share(selected)} title="Share" aria-label="Share">{@render icon("share")}<span class="lbl">Share</span></button>
+  {/if}
+  <button class={{ fav: favLabel === "Unfavorite" }} onclick={() => favourite(selected)} title={favLabel} aria-label={favLabel}>
+    {@render icon("star")}<span class="lbl">{favLabel}</span>
+  </button>
+  <button class={{ on: tagging !== null }} onclick={() => (tagging ? (tagging = null) : openTags(selected))} title="Tags  T" aria-label="Tags">
+    {@render icon("tag")}<span class="lbl">Tags</span>
+  </button>
+  <button class="danger" onclick={() => trash(selected)} title={keys("Move to the Trash  ⌘⌫")} aria-label="Move to Trash">{@render icon("trash")}<span class="lbl">Move to Trash</span></button>
 {/snippet}
 
 <div class={["library", { hidden }]} aria-hidden={hidden}>
@@ -970,14 +1137,12 @@
           {/each}
         {/if}
       {/if}
-      {#if timeline.length}
+      {#if facets.days.length}
         <button class="section" aria-expanded={sections.timeline} onclick={() => (sections.timeline = !sections.timeline)}>
           {@render caret(sections.timeline)}Timeline
         </button>
         {#if sections.timeline}
-          {#each timeline as year (year.key)}
-            {@render period(year, 0)}
-          {/each}
+          <DayCalendar days={facets.days} chosen={scope.kind === "period" ? scope.key : null} pick={(key) => (scope = key ? { kind: "period", key } : { kind: "all" })} />
         {/if}
       {/if}
       {#if facets.apps.length}
@@ -1030,8 +1195,8 @@
       {/if}
     </nav>
 
-    <main bind:this={grid} {@attach gridScroll} onclick={(e) => { if (e.target === e.currentTarget) selected = []; }} role="presentation">
-      <div class="heading">
+    <main bind:this={grid} onscroll={follow} {@attach gridScroll} {@attach watchWidth} style:--card="{cardW}px" onclick={(e) => { if (e.target === e.currentTarget) selected = []; }} role="presentation">
+      <div class={["heading", { moved }]} bind:this={headingEl}>
         <button class="round aside" bind:this={navButton} aria-label="Collections" title="Collections" aria-expanded={navOpen} onclick={() => (navOpen = !navOpen)}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM9 5v14" /></svg>
         </button>
@@ -1039,11 +1204,20 @@
           <h1>{items.length} {items.length === 1 ? "result" : "results"} for “{text.trim()}”</h1>
           <span class="sub">in {scopeTitle}</span>
         {:else}
-          <h1>{scopeTitle}</h1>
-          <span class="sub">{items.length} {items.length === 1 ? "capture" : "captures"}</span>
+          <!-- Where a title sits, for `follow` to measure from; the titles move. -->
+          <div class="places">
+            <span class="aim" aria-hidden="true">&nbsp;</span>
+            {#each titles as t, i (t.key)}
+              <div class="place" aria-hidden={i > 0} style:transform="translateY({(i - at.next) * REACH}px)" style:opacity={i ? 0.6 + 0.4 * at.next : 1 - at.next}>
+                <h1 style:transform="scale({i ? SMALL + (1 - SMALL) * at.next : 1})">{@render dayName(t)}</h1>
+                <span class="sub" style:opacity={i ? Math.max(0, at.next * 2 - 1) : 1}>{t.n} {t.n === 1 ? "capture" : "captures"}</span>
+              </div>
+            {/each}
+          </div>
         {/if}
         <span class="grow"></span>
-        <SortToggle bind:value={sort} key="grabthat.librarySort" />
+        {#if !tight}<SizeSlider {...size} /><span class="rule"></span>{/if}
+        <SortToggle bind:value={sort} bind:up key="grabthat.librarySort" size={tight ? size : undefined} />
       </div>
 
       {#if loaded && !items.length}
@@ -1071,10 +1245,10 @@
         </div>
       {/if}
 
-      {#each groups as g (g.key)}
+      {#each groups as g, gi (g.key)}
         <section>
-          {#if g.label}<h2>{g.label}</h2>{/if}
-          <div class="cells">
+          {#if g.label}<h2 data-day={g.key} class={{ risen: gi <= at.day || (gi === at.day + 1 && at.next > 0) }}>{@render dayName(g)}</h2>{/if}
+          <div class={["cells", { first: !g.label, small: row.wide < 170 }]}>
             {#each g.items as it (it.id)}
               <div
                 class={["item", { on: selected.includes(it.id) }]}
@@ -1086,7 +1260,7 @@
                 onclick={(e) => clickItem(e, it)}
                 onkeydown={(e) => itemKey(e, it)}
                 onpointerdown={(e) => onDrag(e, it)}
-                ondblclick={() => open(it.id)}
+                ondblclick={() => { clearTimeout(slow); open(it.id); }}
                 oncontextmenu={(e) => contextMenu(e, it)}
               >
                 <div class="shot">
@@ -1099,6 +1273,7 @@
                       loading="lazy"
                       draggable="false"
                       onerror={() => (missingThumb[it.id] = true)}
+                      onload={(e) => sharpen(it, e.currentTarget as HTMLImageElement)}
                     />
                   {:else}
                     <span class="wait" aria-hidden="true"></span>
@@ -1113,17 +1288,19 @@
                   </button>
                 </div>
                 <div class="cap">
-                  {#if appIcons[it.app]}<img class="app-icon" src={appIcons[it.app]} alt="" draggable="false" />{/if}
-                  <span class="name" title={it.site || undefined}>{it.app || it.name || "Capture"}{#if it.site}<span class="site">{@render marked(it.site_hit ?? it.site)}</span>{/if}</span>
-                  <span class="when" title={sort === "modified" && it.modified !== it.taken ? "Edited" : "Captured"}>{timeLabel(when(it))}</span>
+                  {#if naming === it.id}{@render nameField(it)}{:else}
+                    <span class="name" role="presentation" onclick={(e) => nameClick(e, it)} title={it.given && it.title ? `${it.given}\n${it.title}` : nameOf(it)}>{@render marked((it.given ? it.given_hit : it.title_hit) ?? nameOf(it))}</span>
+                  {/if}
                 </div>
-                {#if it.title && !it.missing}
-                  <span class="meta title-line" title="{it.title}{it.slip === null ? `\n${it.width} × ${it.height} px` : ''}">{@render marked(it.title_hit ?? it.title)}</span>
-                {/if}
+                <div class="cap under">
+                  {#if appIcons[it.app]}<img class="app-icon" src={appIcons[it.app]} alt="" draggable="false" />{/if}
+                  <span class="from">{it.app}{#if it.site}{it.app ? " · " : ""}{@render marked(it.site_hit ?? it.site)}{/if}</span>
+                  <span class="when" title={sort === "modified" && it.modified !== it.taken ? "Edited" : byDate ? "Captured" : undefined}>{@render aside(it)}</span>
+                </div>
                 {#if it.snippet && it.snippet.includes("\u0001")}
                   <p class="snippet">{@render marked(it.snippet)}</p>
-                {:else if !it.title || it.missing}
-                  <span class={["meta", { lost: it.missing }]} title={it.missing ? `Not found: ${it.path}. Put the file back to open it again; your edits and tags are kept.` : undefined}>{#if it.missing}Original file missing{:else if it.slip !== null}Text{:else}{it.width} × {it.height} px{it.ocr === 0 ? " · reading text…" : ""}{/if}</span>
+                {:else if it.missing}
+                  <span class="meta lost" title="Not found: {it.path}. Put the file back to open it again; your edits and tags are kept.">Original file missing</span>
                 {/if}
                 {#if it.tags.length}
                   <div class="chips">
@@ -1144,38 +1321,13 @@
     </main>
   </div>
 
-  {#if selItems.length}
-    <div class="bar" role="toolbar" aria-label="Selection">
-      {#if one && one.slip !== null}
-        <button class="primary" onclick={() => copy(one.id)} title={keys("⌘C")}>{@render icon("copy")}<span class="lbl">Copy Text</span></button>
-      {:else if one}
-        <button class="primary" onclick={() => edit(one.id)} title="Return">{@render icon("edit")}<span class="lbl">Open in Editor</span></button>
-      {:else}
-        <span class="count">{selItems.length} selected</span>
-      {/if}
-      {#if one}
-        <button onclick={() => (looking = one.id)} title="Quick Look  Space" aria-label="Quick Look">{@render icon("look")}<span class="lbl">Quick Look</span></button>
-        <button onclick={() => reveal(one.id)} title="Show in Finder" aria-label="Show in Finder">{@render icon("finder")}<span class="lbl">Show in Finder</span></button>
-        {#if one.slip === null}
-          <button onclick={() => copy(one.id)} title={keys("Copy  ⌘C")} aria-label="Copy">{@render icon("copy")}<span class="lbl">Copy</span></button>
-        {/if}
-      {/if}
-      {#if os === "mac"}
-        <button bind:this={shareButton} onclick={() => share(selected)} title="Share" aria-label="Share">{@render icon("share")}<span class="lbl">Share</span></button>
-      {/if}
-      <button onclick={() => favourite(selected)} title={favLabel} aria-label={favLabel}>
-        {@render icon("star")}<span class="lbl">{favLabel}</span>
-      </button>
-      <button class={{ on: tagging !== null }} onclick={() => (tagging ? (tagging = null) : openTags(selected))} title="Tags  T" aria-label="Tags">
-        {@render icon("tag")}<span class="lbl">Tags</span>
-      </button>
-      <button class="danger" onclick={() => trash(selected)} title={keys("Move to the Trash  ⌘⌫")} aria-label="Move to Trash">{@render icon("trash")}<span class="lbl">Move to Trash</span></button>
-    </div>
+  {#if selItems.length && !lookItem}
+    <div class="bar" role="toolbar" aria-label="Selection">{@render tools(false)}</div>
   {/if}
 
   {#if tagging}
     <div class="scrim" role="presentation" onclick={() => (tagging = null)}></div>
-    <div class="tagpop" role="dialog" aria-label="Tags">
+    <div class={["tagpop", { mid: lookItem, aside: lookItem && infoBeside && roomBeside }]} role="dialog" aria-label="Tags">
       <div class="tp-head">
         Tags for {tagging.length === 1 ? "this capture" : `${tagging.length} captures`}
       </div>
@@ -1229,23 +1381,22 @@
       <div class="look-top">
         <button class="round" aria-label="Close" onclick={() => (looking = null)}>{@render icon("close")}</button>
         <div class="look-title">
-          <b title={lookItem.title || undefined}>{lookItem.title || lookItem.app || "Capture"}</b>
-          <span>{lookItem.title && lookItem.app ? `${lookItem.app} · ` : ""}{lookItem.site ? `${lookItem.site} · ` : ""}{dayLabel(lookItem.taken)}, {new Date(lookItem.taken).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}{lookItem.slip === null ? ` · ${lookItem.width} × ${lookItem.height} px` : ""}</span>
+          <b title={lookItem.title || undefined}>{nameOf(lookItem)}</b>
+          <span>{(lookItem.given || lookItem.title) && lookItem.app ? `${lookItem.app} · ` : ""}{lookItem.site ? `${lookItem.site} · ` : ""}{dayLabel(lookItem.taken)}, {new Date(lookItem.taken).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}{lookItem.slip === null ? ` · ${lookItem.width} × ${lookItem.height} px` : ""}</span>
         </div>
-        {#if lookItem.slip === null}
-          <button class="pill" onclick={() => copy(lookItem.id)}>{@render icon("copy")}Copy</button>
-          <button class="pill primary" onclick={() => edit(lookItem.id)}>{@render icon("edit")}Open in Editor</button>
-        {/if}
       </div>
-      <div class="look-stage">
-        <button class="round nav-l" aria-label="Previous" onclick={() => moveSelection(-1)}>{@render icon("left")}</button>
-        {#if look?.id === lookItem.id && look.text !== undefined}
-          <div class="reading">
-            <div class="page">{look.text}</div>
-            <button class="pill primary" onclick={() => copy(lookItem.id)}>{@render icon("copy")}Copy Text</button>
-          </div>
-        {:else if look?.id === lookItem.id}<img src={look.src} alt="Capture by {lookItem.app || 'GrabThat'}" draggable="false" onpointerdown={(e) => onDrag(e, lookItem)} />{/if}
-        <button class="round nav-r" aria-label="Next" onclick={() => moveSelection(1)}>{@render icon("right")}</button>
+      <div class="look-body">
+        <div class="look-stage">
+          <button class="round nav-l" aria-label="Previous" onclick={() => moveSelection(-1)}>{@render icon("left")}</button>
+          {#if look?.id === lookItem.id && look.text !== undefined}
+            <div class="reading">
+              <div class="page">{look.text}</div>
+            </div>
+          {:else if look?.id === lookItem.id}<img src={look.src} alt="Capture by {lookItem.app || 'GrabThat'}" draggable="false" onpointerdown={(e) => onDrag(e, lookItem)} />{/if}
+          <button class="round nav-r" aria-label="Next" onclick={() => moveSelection(1)}>{@render icon("right")}</button>
+          <div class="bar" role="toolbar" aria-label="Tools">{@render tools(true)}</div>
+        </div>
+        {#if infoBeside && roomBeside}<CaptureInfo id={lookItem.id} beside close={() => (infoBeside = false)} />{/if}
       </div>
     </div>
   {/if}
@@ -1493,28 +1644,6 @@
   .caret.open {
     transform: rotate(90deg);
   }
-  .nav.tl {
-    display: flex;
-    align-items: center;
-    gap: 0;
-    padding-right: 0;
-  }
-  .twist {
-    width: 16px;
-    height: 30px;
-    padding: 0;
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  .pick {
-    flex: 1;
-    min-width: 0;
-    height: 30px;
-    padding: 0 10px 0 2px;
-    gap: 8px;
-  }
   .nav {
     box-sizing: border-box;
     flex-shrink: 0;
@@ -1525,7 +1654,7 @@
     color: light-dark(#3a3a3c, #d1d1d6);
     width: 100%;
   }
-  .nav span:not(.twist) {
+  .nav span {
     flex: 1;
     text-align: left;
     white-space: nowrap;
@@ -1561,7 +1690,8 @@
     min-width: 0;
     overflow-y: auto;
     /* A 33 px right margin: the scroll bar (.pill-y) sits centred in it. */
-    padding: 18px 33px 90px 22px;
+    padding: 0 33px 90px 22px;
+    scroll-padding-top: 62px;
   }
   .body :global(.pill-y:not(.float)) {
     right: 13px; /* centred in the 33 px margin right of the grid */
@@ -1577,6 +1707,63 @@
   }
   .heading > * {
     white-space: nowrap;
+  }
+  /* Stays at the top while the captures scroll away under its soft edge. */
+  .heading {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -33px 0 -22px;
+    padding: 16px 33px 10px 22px;
+  }
+  /* The page's own background, fading out at the bottom so the cards slip away under it. */
+  .heading::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -10px;
+    z-index: -1;
+    background: var(--backdrop) fixed;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 18px), transparent);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .heading.moved::before {
+    opacity: 1;
+  }
+  .places {
+    position: relative;
+    display: grid;
+    min-width: 0;
+  }
+  .aim {
+    grid-area: 1 / 1;
+    width: 0;
+    font-size: 20px;
+    visibility: hidden;
+  }
+  .place {
+    grid-area: 1 / 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .place h1 {
+    transform-origin: left center;
+  }
+  /* The heading shows this day's name now. */
+  .risen {
+    visibility: hidden;
+  }
+  @media (min-width: 761px) {
+    nav {
+      position: relative;
+      z-index: 2; /* its shadow falls on the heading, as on the page */
+    }
+  }
+  section:first-of-type h2 {
+    margin-top: 10px;
   }
   h1 {
     min-width: 0;
@@ -1604,9 +1791,36 @@
     font-weight: 600;
     color: var(--text-4);
   }
+  .date {
+    font-weight: 500;
+    color: var(--text-5);
+  }
+  .rule {
+    width: 1px;
+    height: 16px;
+    margin: 0 4px;
+    background: light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
+  }
+  /* Small cards keep the picture, the name, the app's icon and the time. */
+  .small .from,
+  .small .chips {
+    display: none;
+  }
+  .small .name {
+    font-size: 12px;
+  }
+  .small .when {
+    font-size: 11px;
+  }
+  .small .under .app-icon + .from + .when {
+    margin-left: auto;
+  }
+  .cells.first {
+    margin-top: 16px;
+  }
   .cells {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card, 210px)), 1fr));
     gap: 14px;
   }
   /* Each capture is a white tile on the grey backdrop, like the picture in the editor. */
@@ -1707,7 +1921,9 @@
   .star.fav {
     color: light-dark(#8a6a00, #ffd60a);
   }
-  .star.fav :global(svg) {
+  .star.fav :global(svg),
+  .bar .fav :global(svg) {
+    color: light-dark(#8a6a00, #ffd60a);
     fill: #ffd60a;
   }
   .cap {
@@ -1725,6 +1941,46 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .under {
+    margin-top: -3px;
+    font-size: 12px;
+    color: var(--text-4);
+  }
+  .under .app-icon {
+    width: 16px;
+    height: 16px;
+  }
+  .from {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Its text sits exactly where the name was: nothing on the tile moves. */
+  .naming {
+    flex: none;
+    min-width: 0;
+    box-sizing: border-box;
+    width: calc(100% + 4px);
+    height: 20px;
+    margin: -2px;
+    padding: 0 3px;
+    border: 0;
+    border-radius: 5px;
+    outline: 2px solid var(--azure);
+    outline-offset: 0;
+    background: var(--bg-sunk);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 20px;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+  .cap .naming {
+    flex: 1;
+    font-size: 13px;
+    font-weight: 600;
   }
   .site {
     margin-left: 6px;
@@ -1821,6 +2077,10 @@
     box-shadow: 0 12px 34px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.45));
     white-space: nowrap;
   }
+  .look-stage .bar {
+    position: absolute;
+    left: 50%;
+  }
   .bar .count {
     padding: 0 10px 0 8px;
     color: var(--text-4);
@@ -1916,6 +2176,12 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .tagpop.mid {
+    left: 50%;
+  }
+  .tagpop.mid.aside {
+    left: calc(50% - 167px); /* half the Info panel: over the bar */
   }
   .tp-head {
     padding: 0 4px;
@@ -2067,14 +2333,20 @@
   .round:hover {
     background: light-dark(rgba(0, 0, 0, 0.098), rgba(255, 255, 255, 0.14));
   }
-  .look-stage {
+  .look-body {
     flex: 1;
     min-height: 0;
+    display: flex;
+  }
+  .look-stage {
+    position: relative;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 16px;
-    padding: 8px 20px 28px;
+    padding: 8px 20px 84px; /* the picture ends above the bar */
   }
   /* A grabbed text, with its button right under it. */
   .reading {
@@ -2084,9 +2356,6 @@
     gap: 16px;
     width: min(680px, calc(100% - 100px));
     max-height: 100%;
-  }
-  .reading .pill {
-    flex-shrink: 0;
   }
   /* The whole of it, to read or select from. */
   .page {

@@ -43,6 +43,16 @@ pub fn library_favourite(app: AppHandle, lib: State<'_, Library>, id: i64, on: b
     Ok(())
 }
 
+/// Names a capture (empty: back to the name it came with), and its file too if asked.
+#[tauri::command]
+pub async fn library_rename(app: AppHandle, id: i64, given: String, file: Option<bool>) -> Result<(), String> {
+    let lib = library::get(&app)?;
+    lib.rename(id, &given)?;
+    let moved = if file == Some(true) { lib.rename_file(id, &crate::settings::export(&app).name_template).map(|p| capture::file_moved(&app, id as u64, &p)) } else { Ok(()) };
+    let _ = app.emit("library:changed", 0);
+    moved
+}
+
 #[tauri::command]
 pub async fn library_set_tags(app: AppHandle, lib: State<'_, Library>, ids: Vec<i64>, add: Vec<String>, remove: Vec<String>) -> Result<(), String> {
     lib.set_tags(&ids, &add, &remove)?;
@@ -202,13 +212,13 @@ pub fn library_copy_path(app: AppHandle, id: i64) -> Result<(), String> {
 /// Everything known about a capture, for its Info panel (PRD LB-13).
 #[tauri::command]
 pub async fn library_info(app: AppHandle, id: i64) -> Result<library::Info, String> {
-    library::get(&app)?.info(id)
+    library::get(&app)?.info(id, &crate::settings::export(&app).name_template)
 }
 
 /// Copies one thing from a capture's Info panel.
 #[tauri::command]
 pub async fn library_copy_info(app: AppHandle, id: i64, what: String) -> Result<(), String> {
-    let info = library::get(&app)?.info(id)?;
+    let info = library::get(&app)?.info(id, &crate::settings::export(&app).name_template)?;
     let text = match what.as_str() {
         "url" => info.url,
         "title" => info.item.title,
@@ -221,7 +231,7 @@ pub async fn library_copy_info(app: AppHandle, id: i64, what: String) -> Result<
 /// Opens the page a capture shows, in the usual browser.
 #[tauri::command]
 pub async fn library_open_page(app: AppHandle, id: i64) -> Result<(), String> {
-    let info = library::get(&app)?.info(id)?;
+    let info = library::get(&app)?.info(id, &crate::settings::export(&app).name_template)?;
     let url = crate::website::openable(&info.url).ok_or("This capture has no web address")?;
     app.opener().open_url(url, None::<&str>).map_err(err)
 }

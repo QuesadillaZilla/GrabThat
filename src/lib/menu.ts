@@ -28,6 +28,7 @@ export function choose(id: string) {
     tick().then(() => ws.importImages?.()); // once there is a library
   } else if (id === "reveal") (ws.view === "editor" ? ws.revealOpen : ws.revealPicked)?.();
   else if (id === "share") (ws.view === "editor" ? ws.shareOpen : ws.sharePicked)?.();
+  else if (id === "print") (ws.view === "editor" ? ws.printOpen : ws.printPicked)?.();
   else if (id === "find") {
     ws.view = "library";
     setTimeout(() => play(window, "f")); // once the library is showing

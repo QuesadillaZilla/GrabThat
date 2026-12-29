@@ -28,7 +28,7 @@
   import Wordmark from "./Wordmark.svelte";
   import { still } from "./motion";
 
-  type Capture = { id: number; thumb: string; thumb_rev: number; name: string; app: string; title: string; /** Unix ms. */ taken: number; missing: boolean; edited: boolean; width: number; height: number; scale: number; /** Grabbed text: the start of it. It has no picture. */ slip: string | null };
+  type Capture = { id: number; thumb: string; thumb_rev: number; name: string; app: string; title: string; given: string; /** Unix ms. */ taken: number; missing: boolean; edited: boolean; width: number; height: number; scale: number; /** Grabbed text: the start of it. It has no picture. */ slip: string | null };
 
   // The same icons as the capture screen and the Capture button's menu.
   const KINDS: { id: Kind; label: string; name: string; d: string }[] = [
@@ -191,7 +191,7 @@
   /** The cards behind the front one are a little faded, so it's clear which one the buttons are for. */
   const veil = (i: number) => (0.42 * Math.max(0, Math.min(1, i - browse.pos))).toFixed(3);
 
-  const nameOf = (c: Capture) => c.title || c.app || c.name;
+  const nameOf = (c: Capture) => c.given || c.title || c.app || c.name;
   const moving = () => !still();
 
   function tell(text: string, ms = 1700, d: string | null = null) {

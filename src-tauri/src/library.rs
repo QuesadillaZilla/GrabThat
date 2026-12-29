@@ -24,9 +24,10 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::capture::Source;
 use crate::util::err;
 
-pub const THUMB_W: u32 = 480;
-pub const THUMB_H: u32 = 300;
-const SCHEMA_VERSION: i64 = 9;
+/// Sharp on a Retina screen at the Library's largest cards.
+pub const THUMB_W: u32 = 960;
+pub const THUMB_H: u32 = 600;
+const SCHEMA_VERSION: i64 = 10;
 /// `captures.ocr` is 0 until a capture's text is read, then 1, or 2 if that failed. This one was
 /// read and came back empty, and will be read once more.
 const READ_AGAIN: i64 = 3;
@@ -91,6 +92,10 @@ pub struct Item {
     pub app: String,
     /// The title of the window it shows, if it had one.
     pub title: String,
+    /// The name the user gave it; empty if none.
+    pub given: String,
+    /// The file's size, for sorting; 0 until it's known.
+    pub bytes: i64,
     /// The website it shows, by name ("docs.google.com"), if it was saved.
     pub site: String,
     /// Unix time in milliseconds.
@@ -115,6 +120,7 @@ pub struct Item {
     /// For searches: the window title, with any match marked the same way.
     pub title_hit: Option<String>,
     pub site_hit: Option<String>,
+    pub given_hit: Option<String>,
 }
 
 /// A capture with what its Info panel adds.
@@ -126,8 +132,28 @@ pub struct Info {
     pub url: String,
     /// The text read from it.
     pub text: String,
-    /// The file's size; none if it's missing.
-    pub bytes: Option<u64>,
+    /// The file's size as it is now; none if it's missing.
+    pub file_bytes: Option<u64>,
+    /// What its file would be called to match the name it was given, if it isn't yet.
+    pub rename_to: Option<String>,
+}
+
+impl Item {
+    pub fn called(&self) -> crate::settings::Called {
+        crate::settings::Called { given: self.given.clone(), app: self.app.clone(), taken: crate::editor::local_time(self.taken) }
+    }
+
+    /// The name its file should have, without the ending: none if it has no name of its own or
+    /// the file is already called that (or "that 2", as another file has the name).
+    fn file_stem_wanted(&self, template: &str) -> Option<String> {
+        if self.given.is_empty() || self.missing {
+            return None;
+        }
+        let want = self.called().stem(template, self.width, self.height);
+        let is = stem(Path::new(&self.path));
+        let same = is == want || is.strip_prefix(&want).and_then(|r| r.strip_prefix(' ')).is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n < 100));
+        (!same).then_some(want)
+    }
 }
 
 /// What an import did.
@@ -159,8 +185,11 @@ pub struct Query {
     pub until: Option<i64>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
-    /// "modified" lists the most recently edited first; otherwise newest captures first.
+    /// "modified", "name", "pixels" or "bytes"; otherwise by when they were taken.
     pub sort: Option<String>,
+    /// Oldest, smallest or A first, rather than last.
+    #[serde(default)]
+    pub up: bool,
 }
 
 #[derive(Serialize)]
@@ -247,8 +276,8 @@ impl Library {
         let conn = self.conn.lock().unwrap();
         let id = self.top.fetch_add(1, Ordering::Relaxed) + 1;
         conn.execute(
-            "INSERT INTO captures (id, path, name, app, title, taken, width, height, scale) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![id, path.to_string_lossy(), stem(path), from.app, from.title, taken.timestamp_millis(), w, h, scale],
+            "INSERT INTO captures (id, path, name, app, title, taken, width, height, scale, bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![id, path.to_string_lossy(), stem(path), from.app, from.title, taken.timestamp_millis(), w, h, scale, file_bytes(path)],
         )
         .map_err(err)?;
         Ok(id)
@@ -271,6 +300,10 @@ impl Library {
         let _ = self.jobs.send(Job { id, image: Some(image) });
     }
 
+    fn set_bytes(&self, id: i64, bytes: i64) -> Result<(), String> {
+        self.conn.lock().unwrap().execute("UPDATE captures SET bytes = ?2 WHERE id = ?1", params![id, bytes]).map(|_| ()).map_err(err)
+    }
+
     /// Keeps the web page a capture shows.
     pub fn set_page(&self, id: i64, page: &crate::website::Page) -> Result<(), String> {
         let conn = self.conn.lock().unwrap();
@@ -279,8 +312,12 @@ impl Library {
     }
 
     /// Everything known about a capture, for its Info panel.
-    pub fn info(&self, id: i64) -> Result<Info, String> {
+    pub fn info(&self, id: i64, template: &str) -> Result<Info, String> {
         let item = self.get(id)?;
+        let rename_to = item.file_stem_wanted(template).map(|s| match Path::new(&item.path).extension() {
+            Some(e) => format!("{s}.{}", e.to_string_lossy()),
+            None => s,
+        });
         let (url, text) = self
             .conn
             .lock()
@@ -288,7 +325,7 @@ impl Library {
             .query_row("SELECT url, text FROM captures WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
             .map_err(err)?;
         let bytes = std::fs::metadata(&item.path).ok().map(|m| m.len());
-        Ok(Info { item, url, text, bytes })
+        Ok(Info { item, url, text, file_bytes: bytes, rename_to })
     }
 
     /// Drops a row that never got a picture.
@@ -298,7 +335,7 @@ impl Library {
 
     pub fn get(&self, id: i64) -> Result<Item, String> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(&format!("SELECT {COLUMNS}, NULL, NULL, NULL FROM captures c WHERE c.id = ?1"), [id], |r| self.row(r))
+        conn.query_row(&format!("SELECT {COLUMNS}, NULL, NULL, NULL, NULL FROM captures c WHERE c.id = ?1"), [id], |r| self.row(r))
             .optional()
             .map_err(err)?
             .ok_or_else(|| "That capture is no longer in your Library".into())
@@ -339,15 +376,23 @@ impl Library {
         let (from, snippet) = if text.is_some() {
             (
                 "captures_fts JOIN captures c ON c.id = captures_fts.rowid",
-                "snippet(captures_fts, 0, char(1), char(2), '…', 12), highlight(captures_fts, 4, char(1), char(2)), highlight(captures_fts, 5, char(1), char(2))",
+                "snippet(captures_fts, 0, char(1), char(2), '…', 12), highlight(captures_fts, 4, char(1), char(2)), highlight(captures_fts, 5, char(1), char(2)), highlight(captures_fts, 6, char(1), char(2))",
             )
         } else {
-            ("captures c", "NULL, NULL, NULL")
+            ("captures c", "NULL, NULL, NULL, NULL")
         };
-        let order = if q.sort.as_deref() == Some("modified") { "coalesce(c.modified, c.taken)" } else { "c.taken" };
+        let order = match q.sort.as_deref() {
+            Some("modified") => "coalesce(c.modified, c.taken)",
+            // The Library puts numbers in names in order (2 before 10); this decides which it gets.
+            Some("name") => "lower(coalesce(nullif(c.given, ''), nullif(c.title, ''), nullif(c.app, ''), c.name))",
+            Some("pixels") => "c.width * c.height",
+            Some("bytes") => "c.bytes",
+            _ => "c.taken",
+        };
+        let way = if q.up { "ASC" } else { "DESC" };
         args.push(q.limit.unwrap_or(500).into());
         args.push(q.offset.unwrap_or(0).into());
-        let sql = format!("SELECT {COLUMNS}, {snippet} FROM {from} {wh} ORDER BY {order} DESC LIMIT ? OFFSET ?");
+        let sql = format!("SELECT {COLUMNS}, {snippet} FROM {from} {wh} ORDER BY {order} {way}, c.taken DESC LIMIT ? OFFSET ?");
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&sql).map_err(err)?;
         let rows = stmt.query_map(params_from_iter(args), |r| self.row(r)).map_err(err)?;
@@ -469,6 +514,34 @@ impl Library {
             .execute(SET_DOC, params![id, doc, chrono::Local::now().timestamp_millis()])
             .map_err(err)
             .and_then(|n| if n == 0 { Err("This capture is no longer in your Library".into()) } else { Ok(()) })
+    }
+
+    /// Names a capture; an empty name goes back to the one it came with.
+    pub fn rename(&self, id: i64, given: &str) -> Result<(), String> {
+        let n = self.conn.lock().unwrap().execute("UPDATE captures SET given = ?2 WHERE id = ?1", params![id, clean_name(given)]).map_err(err)?;
+        if n == 0 { Err("That capture is no longer in your Library".into()) } else { Ok(()) }
+    }
+
+    /// Names a capture's file after the name it was given, with the date and time. Returns where
+    /// the file is now.
+    pub fn rename_file(&self, id: i64, template: &str) -> Result<PathBuf, String> {
+        let item = self.get(id)?;
+        let old = PathBuf::from(&item.path);
+        if item.missing {
+            return Err("The original file is missing, so it can't be renamed".into());
+        }
+        let Some(want) = item.file_stem_wanted(template) else { return Ok(old) };
+        let is = stem(&old);
+        let dir = old.parent().ok_or("The file has no folder")?;
+        let ext = old.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        // A change of capitals only: the "other" file there is this one.
+        let new = if is.to_lowercase() == want.to_lowercase() { dir.join(format!("{want}.{ext}")) } else { free_name(dir, &want, &ext) };
+        std::fs::rename(&old, &new).map_err(|e| format!("The file couldn't be renamed: {e}"))?;
+        if let Err(e) = relink(&self.conn.lock().unwrap(), id, &new) {
+            let _ = std::fs::rename(&new, &old);
+            return Err(e);
+        }
+        Ok(new)
     }
 
     pub fn set_favourite(&self, id: i64, on: bool) -> Result<(), String> {
@@ -603,9 +676,12 @@ impl Library {
             title: r.get(13)?,
             site: r.get(14)?,
             slip: r.get(15)?,
-            snippet: r.get(16)?,
-            title_hit: r.get(17)?,
-            site_hit: r.get(18)?,
+            given: r.get(16)?,
+            bytes: r.get(17)?,
+            snippet: r.get(18)?,
+            title_hit: r.get(19)?,
+            site_hit: r.get(20)?,
+            given_hit: r.get(21)?,
         })
     }
 }
@@ -643,7 +719,7 @@ fn put_row(conn: &Connection, row: &[(String, Value)]) -> Result<(), String> {
 /// Saves a capture's annotations (?2) and, if they changed, when (?3).
 const SET_DOC: &str = "UPDATE captures SET modified = CASE WHEN doc IS ?2 THEN modified ELSE ?3 END, doc = ?2 WHERE id = ?1";
 
-const COLUMNS: &str = "c.id, c.path, c.name, c.app, c.taken, c.width, c.height, c.scale, c.favourite, c.ocr, c.tags, c.doc IS NOT NULL, coalesce(c.modified, c.taken), c.title, c.site, CASE WHEN c.kind = 'text' THEN substr(c.text, 1, 400) END"; // SLIP
+const COLUMNS: &str = "c.id, c.path, c.name, c.app, c.taken, c.width, c.height, c.scale, c.favourite, c.ocr, c.tags, c.doc IS NOT NULL, coalesce(c.modified, c.taken), c.title, c.site, CASE WHEN c.kind = 'text' THEN substr(c.text, 1, 400) END, c.given, c.bytes"; // SLIP
 
 /// Tags are stored one per line in `captures.tags` (so search sees them as words).
 fn split_tags(s: &str) -> Vec<String> {
@@ -654,6 +730,29 @@ fn split_tags(s: &str) -> Vec<String> {
 fn clean_tag(t: &str) -> Option<String> {
     let t: String = t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
     (!t.is_empty()).then_some(t)
+}
+
+/// A name as typed, tidied the same way.
+fn clean_name(t: &str) -> String {
+    t.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect::<String>().trim().to_string()
+}
+
+/// A name as a file can have it: nothing Finder shows oddly or hides, and not too long.
+pub fn file_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if "/:\\".contains(c) || c.is_control() { '-' } else { c }).collect();
+    let mut out = String::new();
+    for c in clean.trim_start_matches(['.', ' ']).chars() {
+        if out.len() + c.len_utf8() > 180 {
+            break;
+        }
+        out.push(c);
+    }
+    let out = out.trim().to_string();
+    if out.is_empty() { "Capture".into() } else { out }
+}
+
+fn file_bytes(path: &Path) -> i64 {
+    std::fs::metadata(path).map_or(0, |m| m.len() as i64)
 }
 
 /// Counts tags across captures, ignoring case (the first spelling seen wins), A–Z.
@@ -825,6 +924,38 @@ fn migrate_to(conn: &Connection, to: i64) -> Result<(), String> {
             ),
         )?;
     }
+    if version < 10 && to >= 10 {
+        // v10: a name of the user's own (PRD LB-11), searchable, and the file's size, to sort by
+        // (LB-8). `sync_folder` fills the sizes in.
+        step(
+            conn,
+            "
+            ALTER TABLE captures ADD COLUMN given TEXT NOT NULL DEFAULT '';
+            ALTER TABLE captures ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
+            DROP TRIGGER captures_ai;
+            DROP TRIGGER captures_ad;
+            DROP TRIGGER captures_au;
+            DROP TABLE captures_fts;
+            CREATE VIRTUAL TABLE captures_fts USING fts5(
+                text, app, name, tags, title, site, given,
+                content = 'captures', content_rowid = 'id',
+                tokenize = 'unicode61 remove_diacritics 2'
+            );
+            CREATE TRIGGER captures_ai AFTER INSERT ON captures BEGIN
+                INSERT INTO captures_fts (rowid, text, app, name, tags, title, site, given) VALUES (new.id, new.text, new.app, new.name, new.tags, new.title, new.site, new.given);
+            END;
+            CREATE TRIGGER captures_ad AFTER DELETE ON captures BEGIN
+                INSERT INTO captures_fts (captures_fts, rowid, text, app, name, tags, title, site, given) VALUES ('delete', old.id, old.text, old.app, old.name, old.tags, old.title, old.site, old.given);
+            END;
+            CREATE TRIGGER captures_au AFTER UPDATE OF text, app, name, tags, title, site, given ON captures BEGIN
+                INSERT INTO captures_fts (captures_fts, rowid, text, app, name, tags, title, site, given) VALUES ('delete', old.id, old.text, old.app, old.name, old.tags, old.title, old.site, old.given);
+                INSERT INTO captures_fts (rowid, text, app, name, tags, title, site, given) VALUES (new.id, new.text, new.app, new.name, new.tags, new.title, new.site, new.given);
+            END;
+            INSERT INTO captures_fts (captures_fts) VALUES ('rebuild');
+            PRAGMA user_version = 10;
+            ",
+        )?;
+    }
     Ok(())
 }
 
@@ -923,6 +1054,41 @@ fn has_black(thumb: &Path) -> bool {
     })
 }
 
+fn make_thumb(image: &RgbaImage, to: &Path) -> Result<(), String> {
+    let (w, h) = crate::util::fit(image.width(), image.height(), THUMB_W, THUMB_H);
+    std::fs::write(to, preview_jpeg(&image::imageops::thumbnail(image, w, h))?).map_err(err)
+}
+
+/// Whether a preview was made when they were smaller (before 0.4.3). Only its header is read.
+fn is_small(thumb: &Path, w: u32, h: u32) -> bool {
+    image::image_dimensions(thumb).is_ok_and(|(tw, _)| tw < crate::util::fit(w, h, THUMB_W, THUMB_H).0)
+}
+
+/// Makes small previews again at today's size, one at a time on a thread of its own, so new
+/// captures aren't kept waiting. If the app quits first, the rest are done next time.
+fn enlarge(app: &AppHandle, ids: Vec<i64>) {
+    if ids.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Ok(lib) = get(&app) else { return };
+        let t = std::time::Instant::now();
+        for (n, id) in ids.iter().enumerate() {
+            let made = lib.get(*id).and_then(|it| make_thumb(&image::open(&it.path).map_err(err)?.to_rgba8(), &lib.thumb_path(*id)));
+            if let Err(e) = made {
+                log::warn!("library: preview {id} not made larger: {e}");
+            }
+            if n % 40 == 39 {
+                let _ = app.emit("library:changed", 0);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        log::info!("library: made {} previews larger in {} ms", ids.len(), t.elapsed().as_millis());
+        let _ = app.emit("library:changed", 0);
+    });
+}
+
 /// Background job: thumbnail first (so the grid fills in), then the text.
 fn process(app: &AppHandle, job: &Job) -> Result<(), String> {
     let lib = get(app)?;
@@ -936,9 +1102,9 @@ fn process(app: &AppHandle, job: &Job) -> Result<(), String> {
     };
     let thumb = lib.thumb_path(job.id);
     if !thumb.exists() {
-        let (tw, th) = crate::util::fit(image.width(), image.height(), THUMB_W, THUMB_H);
-        let small = image::imageops::thumbnail(image.as_ref(), tw, th);
-        std::fs::write(&thumb, preview_jpeg(&small)?).map_err(err)?;
+        // The row is added before the picture is written.
+        lib.set_bytes(job.id, file_bytes(Path::new(&item.path)))?;
+        make_thumb(&image, &thumb)?;
         let _ = app.emit("library:changed", job.id);
     }
     if to_read(item.ocr) {
@@ -1011,25 +1177,31 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
     if recovered > 0 {
         log::info!("library: recovered {recovered} interrupted captures");
     }
-    let known: Vec<(Lost, String, i64, bool)> = {
+    let known: Vec<(Lost, String, i64, bool, i64)> = {
         let conn = lib.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, taken, width, height, path, ocr, kind = 'text' FROM captures").map_err(err)?;
+        let mut stmt = conn.prepare("SELECT id, taken, width, height, path, ocr, kind = 'text', bytes FROM captures").map_err(err)?;
         let rows = stmt
             .query_map([], |r| {
-                Ok((Lost { id: r.get(0)?, taken: r.get(1)?, width: r.get(2)?, height: r.get(3)? }, r.get(4)?, r.get(5)?, r.get(6)?))
+                Ok((Lost { id: r.get(0)?, taken: r.get(1)?, width: r.get(2)?, height: r.get(3)? }, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?))
             })
             .map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
     let mut changed = false;
     let mut queue = Vec::new();
+    let mut small = Vec::new();
+    let mut sizes = Vec::new();
     // Once: previews that may show see-through parts as black are made again.
     let on_white = lib.thumbs.join("on-white");
     let look = !on_white.exists();
     let known_paths: std::collections::HashSet<String> = known.iter().map(|(_, p, ..)| p.clone()).collect();
     let total = known.len();
     let mut lost = Vec::new();
-    for (row, path, ocr, text) in known {
+    for (row, path, ocr, text, bytes) in known {
+        let now = file_bytes(Path::new(&path));
+        if now > 0 && now != bytes {
+            sizes.push((row.id, now));
+        }
         if !Path::new(&path).exists() {
             lost.push(row);
         } else if is_dead_placeholder(Path::new(&path)) {
@@ -1047,10 +1219,22 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
             if to_read(ocr) || !thumb.exists() {
                 queue.push(row.id);
             }
+            if is_small(&thumb, row.width, row.height) {
+                small.push(row.id);
+            }
         }
     }
     if look {
         let _ = std::fs::write(&on_white, "");
+    }
+    if !sizes.is_empty() {
+        let mut conn = lib.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(err)?;
+        for (id, bytes) in sizes {
+            tx.execute("UPDATE captures SET bytes = ?2 WHERE id = ?1", params![id, bytes]).map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        changed = true;
     }
     if let Ok(entries) = std::fs::read_dir(&dir) {
         let mut new: Vec<PathBuf> = entries
@@ -1090,6 +1274,8 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
     for id in queue {
         let _ = lib.jobs.send(Job { id, image: None });
     }
+    small.sort_unstable_by(|a, b| b.cmp(a));
+    enlarge(app, small);
     if changed {
         let _ = app.emit("library:changed", 0);
     }
@@ -1259,6 +1445,7 @@ fn taken_from_name(path: &Path) -> Option<chrono::DateTime<chrono::Local>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     #[test]
     fn query_quotes_and_prefixes() {
@@ -1512,7 +1699,7 @@ mod tests {
         let find = |t: &str| lib.list(&Query { text: Some(t.into()), ..Default::default() }).unwrap();
         let page = crate::website::Page { site: "docs.google.com".into(), url: "https://docs.google.com/d/1?x=secret".into() };
         lib.set_page(sheet, &page).unwrap();
-        assert_eq!(lib.info(sheet).unwrap().url, page.url);
+        assert_eq!(lib.info(sheet, "").unwrap().url, page.url);
         assert!(find("secret").is_empty(), "only the site is searched");
         let google = find("google");
         assert_eq!((google.len(), google[0].site_hit.as_deref()), (1, Some("docs.\u{1}google\u{2}.com")));
@@ -1522,6 +1709,73 @@ mod tests {
         assert_eq!(hits[0].title_hit.as_deref(), Some("Q3 \u{1}Budget\u{2} – Sheets"));
         assert_eq!(find("safari").len(), 2);
         assert!(lib.get(sheet).unwrap().title_hit.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_of_its_own_is_shown_searched_and_undone() {
+        let (lib, dir) = scratch("names");
+        let path = dir.join("GrabThat 1.png");
+        std::fs::write(&path, b"picture").unwrap();
+        let at = chrono::Local.with_ymd_and_hms(2026, 12, 21, 9, 5, 7).unwrap();
+        let id = lib.add(&path, &Source::new("Safari", "Checkout"), at, 1, 1, 1.0).unwrap();
+        let find = |t: &str| lib.list(&Query { text: Some(t.into()), ..Default::default() }).unwrap();
+        lib.rename(id, "  Card declined,\n bug: 41/2 ").unwrap();
+        let hit = find("declin");
+        assert_eq!(hit[0].given, "Card declined, bug: 41/2");
+        assert_eq!(hit[0].given_hit.as_deref(), Some("Card \u{1}declined\u{2}, bug: 41/2"));
+        assert_eq!(find("checkout").len(), 1, "still found by its window");
+        assert_eq!(stem(Path::new(&lib.get(id).unwrap().path)), "GrabThat 1", "the file keeps its name unless asked");
+        let named = "Card declined, bug- 41-2 2026-12-21 at 09.05.07";
+        let t = crate::settings::DEFAULT_TEMPLATE;
+        assert_eq!(lib.info(id, t).unwrap().rename_to, Some(format!("{named}.png")));
+
+        std::fs::write(dir.join(format!("{named}.png")), b"other").unwrap();
+        let new = lib.rename_file(id, t).unwrap();
+        assert_eq!(new, dir.join(format!("{named} 2.png")), "never over another file");
+        assert_eq!(std::fs::read(&new).unwrap(), b"picture");
+        assert!(!path.exists() && !lib.get(id).unwrap().missing);
+        assert_eq!(lib.rename_file(id, t).unwrap(), new, "and asking again changes nothing");
+        assert_eq!(lib.info(id, t).unwrap().rename_to, None);
+
+        lib.rename(id, " ").unwrap();
+        assert_eq!(lib.get(id).unwrap().given, "");
+        assert_eq!(file_name("..hidden"), "hidden");
+        assert!(file_name(&"é".repeat(300)).len() <= 180);
+        std::fs::remove_file(&new).unwrap();
+        assert!(lib.rename_file(id, t).is_err());
+        assert!(lib.rename(99, "x").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lists_by_name_and_by_size_both_ways() {
+        let (lib, dir) = scratch("sorts");
+        let add = |file: &str, app: &str, title: &str, bytes: usize, side: u32| {
+            std::fs::write(dir.join(file), vec![0; bytes]).unwrap();
+            lib.add(&dir.join(file), &Source::new(app, title), chrono::Local::now(), side, side, 1.0).unwrap()
+        };
+        let (a, b, c) = (add("1.png", "Notes", "banana", 30, 5), add("2.png", "Mail", "", 10, 9), add("3.png", "Notes", "Cherry", 20, 1));
+        let by = |sort: &str, up: bool| lib.list(&Query { sort: Some(sort.into()), up, ..Default::default() }).unwrap().iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(by("name", true), [a, c, b]);
+        lib.rename(c, "Apple").unwrap();
+        assert_eq!(by("name", true), [c, a, b], "by the name shown");
+        assert_eq!(by("name", false), [b, a, c]);
+        assert_eq!((by("bytes", false), by("pixels", false)), (vec![a, c, b], vec![b, a, c]));
+        assert_eq!(by("bytes", true), [b, c, a]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn previews_from_before_are_made_larger() {
+        let (_lib, dir) = scratch("large");
+        let (big, file) = (RgbaImage::new(1600, 1000), dir.join("t.jpg"));
+        std::fs::write(&file, preview_jpeg(&RgbaImage::new(480, 300)).unwrap()).unwrap();
+        assert!(is_small(&file, 1600, 1000));
+        assert!(!is_small(&file, 480, 300), "all there is");
+        make_thumb(&big, &file).unwrap();
+        assert!(!is_small(&file, 1600, 1000));
+        assert!(!is_small(&dir.join("none.jpg"), 1600, 1000), "one not made yet is made anyway");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1537,7 +1791,7 @@ mod tests {
         let item = lib.get(text).unwrap();
         assert_eq!((item.ocr, item.slip.unwrap().chars().count()), (1, SLIP), "read already, and only its start is listed");
         assert_eq!(lib.get(image).unwrap().slip, None);
-        assert_eq!(lib.info(text).unwrap().text, long);
+        assert_eq!(lib.info(text, "").unwrap().text, long);
         let f = lib.facets().unwrap();
         assert_eq!((f.total, f.texts, f.pending), (2, 1, 1));
         let found = lib.list(&Query { text: Some("4471".into()), ..Default::default() }).unwrap();
@@ -1560,7 +1814,7 @@ mod tests {
 
     #[test]
     fn a_library_from_an_older_version_still_works() {
-        for version in [4, 5, 6, 7] {
+        for version in [4, 5, 6, 7, 8, 9] {
             upgrades_from(version);
         }
     }

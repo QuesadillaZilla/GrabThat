@@ -47,6 +47,10 @@ pub struct Burst {
 }
 
 impl Burst {
+    pub(super) fn items_mut(&mut self) -> impl Iterator<Item = &mut Last> {
+        self.items.iter_mut()
+    }
+
     /// Adds a capture, or starts over with it. True if it joined others.
     fn add(&mut self, c: Last) -> bool {
         let joins = self.open && !self.items.is_empty();

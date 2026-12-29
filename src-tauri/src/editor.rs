@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind, MessageDialogResult};
 
 use crate::capture::{self, CaptureState, Last, SESSION_ID_BASE};
+use crate::settings::Called;
 use crate::library::Library;
 use crate::util::err;
 
@@ -325,6 +326,8 @@ pub struct RecentItem {
     pub app: String,
     /// The title of the window it shows, if it had one.
     pub title: String,
+    /// The name the user gave it; empty if none.
+    pub given: String,
     pub taken: String,
     /// The library thumbnail file, once made. Without one the tray asks for pixels.
     pub thumb: Option<String>,
@@ -349,6 +352,7 @@ pub fn recent(app: &AppHandle, sort: Option<String>) -> Vec<RecentItem> {
             height: r.image.height(),
             app: r.app_name.clone(),
             title: String::new(),
+            given: String::new(),
             taken: r.taken.format("%H:%M").to_string(),
             thumb: None,
             thumb_rev: 0,
@@ -367,6 +371,7 @@ pub fn recent(app: &AppHandle, sort: Option<String>) -> Vec<RecentItem> {
                 height: i.height,
                 app: i.app,
                 title: i.title,
+                given: i.given,
                 taken: taken
                     .map(|t| if t.date_naive() == today { t.format("%H:%M") } else { t.format("%b %-d") }.to_string())
                     .unwrap_or_default(),
@@ -410,7 +415,8 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
 }
 
 /// Receives the flattened image (raw RGBA body, size in headers) and copies it, saves it,
-/// pins it on screen, or writes it to a temp file for dragging out. Returns the path for "save" and "drag".
+/// pins it on screen, or writes it to a temp file to drag out or print. Returns the path for
+/// "save", "drag" and "print".
 pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected raw image bytes".into());
@@ -442,10 +448,11 @@ pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, 
             capture::pin_capture(app, id, img, scale)?;
             Ok(None)
         }
-        "drag" => {
+        "drag" | "print" => {
             let id = header(request, "x-id")?.parse().map_err(err)?;
-            let (scale, name, taken) = details(app, id)?;
-            crate::dragout::prepare_edited(app, &img, sized(scale), &name, taken).map(Some)
+            let (scale, called) = details(app, id)?;
+            let e = if action == "print" { crate::dragout::to_print(app) } else { crate::settings::export(app) };
+            crate::dragout::prepare_edited(&img, sized(scale), &called, e).map(Some)
         }
         other => Err(format!("unknown export action {other}")),
     }
@@ -454,43 +461,44 @@ pub fn export(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, 
 /// Asks where to save, starting in the export folder with the default format and name.
 fn save_as(app: &AppHandle, img: &RgbaImage, sized: impl Fn(f64) -> crate::settings::Sizing) -> Result<Option<String>, String> {
     let cur = details_of_current(app);
-    let (scale, name, taken) = cur
-        .map(|c| (c.scale, c.app_name, c.taken))
-        .unwrap_or((1.0, String::new(), chrono::Local::now()));
-    crate::settings::save_dialog(app, "Export Image", img, sized(scale), &name, taken)
+    let (scale, called) = cur
+        .map(|c| (c.scale, c.called(app)))
+        .unwrap_or((1.0, Called { given: String::new(), app: String::new(), taken: chrono::Local::now() }));
+    crate::settings::save_dialog(app, "Export Image", img, sized(scale), &called)
 }
 
-/// A capture's scale, app and time, without reading its image.
-fn details(app: &AppHandle, id: u64) -> Result<(f64, String, chrono::DateTime<chrono::Local>), String> {
+/// A capture's scale and what its files are named after, without reading its image.
+fn details(app: &AppHandle, id: u64) -> Result<(f64, Called), String> {
     if id >= SESSION_ID_BASE {
-        return find(app, id).map(|c| (c.scale, c.app_name, c.taken));
+        return find(app, id).map(|c| (c.scale, c.called(app)));
     }
     let item = app.try_state::<Library>().ok_or("the library isn't available")?.get(id as i64)?;
-    Ok((item.scale, item.app, local_time(item.taken)))
+    Ok((item.scale, item.called()))
 }
 
-fn local_time(ms: i64) -> chrono::DateTime<chrono::Local> {
+pub fn local_time(ms: i64) -> chrono::DateTime<chrono::Local> {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|t| t.with_timezone(&chrono::Local))
         .unwrap_or_else(chrono::Local::now)
 }
 
-/// Writes a capture without edits to a file for dragging into another app. An edited one is
+/// Writes a capture without edits to a file, to drag into another app or print. An edited one is
 /// refused: its image here is the original, showing whatever was redacted.
-pub fn drag_original(app: &AppHandle, id: u64) -> Result<String, String> {
+pub fn drag_original(app: &AppHandle, id: u64, print: bool) -> Result<String, String> {
+    let e = if print { crate::dragout::to_print(app) } else { crate::settings::export(app) };
     if id >= SESSION_ID_BASE {
         let c = find(app, id)?;
-        return crate::dragout::prepare_capture(app, &c.image, c.scale, &c.app_name, c.taken);
+        return crate::dragout::prepare_capture(&c.image, c.scale, &c.called(app), e);
     }
     let item = app.try_state::<Library>().ok_or("the library isn't available")?.get(id as i64)?;
     if item.slip.is_some() {
-        let text = crate::library::get(app)?.info(id as i64)?.text;
-        return crate::dragout::prepare_text(app, &text, &item.app, local_time(item.taken));
+        let text = crate::library::get(app)?.info(id as i64, "")?.text;
+        return crate::dragout::prepare_text(app, &text, &item.called());
     }
     if item.edited {
         return Err("its edits are still being saved. Try again in a moment.".into());
     }
-    crate::dragout::prepare_capture(app, &open_original(&item)?, item.scale, &item.app, local_time(item.taken))
+    crate::dragout::prepare_capture(&open_original(&item)?, item.scale, &item.called(), e)
 }
 
 /// A capture's scale: 2 for Retina.
@@ -523,8 +531,11 @@ pub fn save_project(app: &AppHandle, id: u64, doc: serde_json::Value, ask: bool)
     let path = match known {
         Some(p) if !ask => p,
         _ => {
-            let name = capture::file_name(app, &cur.app_name, "png");
-            let stem = name.trim_end_matches(".png").to_string();
+            let mut called = cur.called(app);
+            if called.given.is_empty() {
+                called.taken = chrono::Local::now();
+            }
+            let stem = called.stem(&crate::settings::export(app).name_template, 0, 0);
             let picked = app
                 .dialog()
                 .file()

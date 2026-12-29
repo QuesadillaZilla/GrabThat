@@ -56,6 +56,8 @@ try {
 /** What can follow the text. */
 export type FollowTool = "highlighter" | "blur" | "spotlight";
 
+export type CutOpts = { axis: "x" | "y"; mode: "cut" | "add"; seam: Seam; fill: "stretch" | "band"; color: string | null; edge: Seam; line: string | null; lineW: number; pick: number };
+
 export class EditorState {
   /** Items snap to each other while they're dragged and resized. Kept between launches. */
   #snap = $state(localStorage.getItem("grabthat.snap") !== "off");
@@ -99,7 +101,10 @@ export class EditorState {
   viewTick = $state(0); // bumps when the view moves, for the text overlay position
   textEdit = $state<TextEdit | null>(null);
   redact = $state<RedactState>({ busy: false, items: null, error: null });
-  cutOpts = $state<{ axis: "x" | "y"; seam: Seam }>({ axis: "y", seam: "straight" });
+  /** Cut Out's settings for the next cut (its `seam`), or the next space it adds: the picture
+   *  stretched, or a band with a color (null for see-through), an edge, and a line `lineW` points
+   *  wide. `pick` is the cut or space whose own settings show, -1 for none. */
+  cutOpts = $state<CutOpts>({ axis: "y", mode: "cut", seam: "straight", fill: "stretch", color: "#FFFFFF", edge: "straight", line: null, lineW: 2, pick: -1 });
   /** The canvas's height below the top bar, and the recent bar's height (the canvas runs on
    *  under it). */
   stageH = $state(0);
@@ -234,16 +239,16 @@ export class EditorState {
    *  their width instead, and get a map beside the canvas to travel by. This goes by height
    *  only: the map takes some of the width, so going by that could make it flicker. */
   tall = $derived.by(() => {
-    const o = this.tool === "crop" || this.tool === "cut" ? { w: this.imgW, h: this.imgH } : this.outer;
+    const o = this.tool === "crop" ? { w: this.imgW, h: this.imgH } : this.outer;
     return !!this.info && this.stageH > 80 && o.h / o.w > 1.3 && ((this.stageH - 80) / o.h) * this.px < 0.5;
   });
 
-  /** Crop and cut out show the whole image, without the canvas effects. */
+  /** Crop shows the whole image, without the canvas effects. */
   bare() {
-    return this.tool === "crop" || this.tool === "cut";
+    return this.tool === "crop";
   }
 
-  /** What the view frames: the whole image while cropping or cutting, else the output. */
+  /** What the view frames: the whole image while cropping, else the output. */
   viewed(): Rect {
     return this.bare() ? { x: 0, y: 0, w: this.imgW, h: this.imgH } : this.outer;
   }

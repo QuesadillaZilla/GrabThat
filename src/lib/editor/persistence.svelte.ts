@@ -63,13 +63,14 @@ export class Persistence {
       if (ws.view === "library") untrack(() => this.autosave(true));
     });
     ws.copyCapture = (id) => this.copyCapture(id);
+    ws.remakeThumb = (id) => this.remakeThumb(id);
     ws.finished = async (id) => (await this.finished(id))?.img ?? null;
     ws.openFile = (say) => this.openFile(null, say);
     ws.revealOpen = () => {
       const id = st.info?.id;
       if (id !== undefined) invoke("reveal_capture", { id }).then(() => this.originalNote(id), (e) => st.flash(String(e), 5000));
     };
-    ws.dragFile = (id) => this.dragFile(id);
+    ws.dragFile = this.dragFile;
   }
 
   fetchPicture = async (id: string) => rgbaCanvas(await invoke<ArrayBuffer>("picture_image", { id }));
@@ -123,6 +124,7 @@ export class Persistence {
     const missing = await loadPictures(nextDoc, this.fetchPicture);
     if (missing) st.flash(missing === 1 ? "A pasted image is missing" : `${missing} pasted images are missing`, 5000);
     forgetOthers(nextDoc);
+    this.ed.cutTool.leave();
     scene.setPicture(canvas);
     if (st.info) s.parkHistory(st.info.id);
     st.info = next;
@@ -205,8 +207,32 @@ export class Persistence {
   async #saveThumb(id: number) {
     const { st, scene } = this.ed;
     const o = st.outer;
-    const k = Math.min(480 / o.w, 300 / o.h, 1);
-    const canvas = scene.renderOut(k);
+    // As large as the plain ones (THUMB_W and THUMB_H in library.rs).
+    await this.#sendThumb(id, scene.renderOut(Math.min(960 / o.w, 600 / o.h, 1)));
+  }
+
+  /** Makes a capture's preview again, from before they were this large. */
+  async remakeThumb(id: number) {
+    const { st } = this.ed;
+    if (st.info?.id === id) return; // the open one's is made as it's edited
+    const done = await this.finished(id);
+    if (!done) return;
+    const { img } = done;
+    const k = Math.min(960 / img.width, 600 / img.height, 1);
+    const full = new OffscreenCanvas(img.width, img.height);
+    full.getContext("2d")!.putImageData(img, 0, 0);
+    freeBuffer(img.data.buffer);
+    const small = document.createElement("canvas");
+    small.width = Math.max(1, Math.round(full.width * k));
+    small.height = Math.max(1, Math.round(full.height * k));
+    const g = small.getContext("2d")!;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(full, 0, 0, small.width, small.height);
+    full.width = full.height = 0;
+    await this.#sendThumb(id, small);
+  }
+
+  async #sendThumb(id: number, canvas: HTMLCanvasElement) {
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
     free(canvas);
     if (!blob) return;
@@ -370,11 +396,12 @@ export class Persistence {
     else await invoke("library_pin", { id });
   }
 
-  /** Writes any capture to a file to drag: the finished image, so what was redacted stays so. */
-  async dragFile(id: number): Promise<string> {
+  /** Writes any capture to a file to drag, or to print (every pixel, whatever Export says): the
+   *  finished image, so what was redacted stays so. */
+  dragFile = async (id: number, print = false): Promise<string> => {
     const done = await this.finished(id);
-    return done ? (await this.#exportImage(done.img, "drag", done.scale, done.sized, id))! : invoke<string>("capture_drag", { id });
-  }
+    return done ? (await this.#exportImage(done.img, print ? "print" : "drag", done.scale, done.sized, id))! : invoke<string>("capture_drag", { id, print });
+  };
 
   /** Files on disk are the untouched captures: say so when this one has edits. */
   async originalNote(id: number, done = "") {

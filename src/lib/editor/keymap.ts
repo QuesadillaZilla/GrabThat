@@ -32,6 +32,9 @@ const DELETE = ["Backspace", "Delete"];
 const hasArea = (ed: Ed) => ed.st.tool === "area" && !!ed.st.area;
 
 const RULES: Rule[] = [
+  { key: () => true, when: (ed) => !!ed.cutTool.drag, run: (ed, e) => e.key === "Escape" && ed.cutTool.cancel() },
+  { key: DELETE, when: (ed) => ed.st.tool === "cut" && ed.st.cutOpts.pick >= 0, run: (ed) => ed.cutTool.remove(ed.st.cutOpts.pick) },
+  { key: "Escape", when: (ed) => ed.st.tool === "cut" && ed.st.cutOpts.pick >= 0, run: (ed) => ed.cutTool.pick(-1) },
   { key: "z", mod: true, run: (ed, e) => (e.shiftKey ? ed.s.redo() : ed.s.undo()) },
   { key: "r", mod: true, shift: true, run: (ed) => scanRedact(ed) },
   { key: "c", mod: true, when: (ed) => ed.st.tool === "words" && !!ed.words.selected, run: (ed) => ed.words.copy() },

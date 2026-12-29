@@ -3,6 +3,7 @@
 // pictures are framed and centered) is the part they don't cover.
 
 import { tick } from "svelte";
+import { free } from "./canvasStore";
 import type { Rect } from "./doc";
 import type { Ed } from "./ed.svelte";
 import { sameRect } from "./state.svelte";
@@ -107,7 +108,7 @@ export class Viewport {
   }
 
   /** Frames the picture, filling the view up to GROW times its actual size: all of it, or for a tall one its full width at the place you were
-   *  (`at`), unless you asked for the whole. Cropping and cutting always start on the whole. */
+   *  (`at`), unless you asked for the whole. While cropping, it's the whole image. */
   fitZoom(whole = this.whole) {
     const { st } = this.ed;
     const o = st.viewed();
@@ -117,6 +118,7 @@ export class Viewport {
 
   fit = () => {
     const { st, scene } = this.ed;
+    this.stopSlide();
     if (!scene.stage || !st.info) return;
     scene.syncBase();
     if (st.tall && !this.whole && !st.bare()) return this.fitWidth();
@@ -126,6 +128,63 @@ export class Viewport {
     st.viewTick++;
     scene.render();
   };
+
+  /** Ends the slide below, if one is going. */
+  stopSlide: () => void = () => {};
+  /** Call before a cut or space changes, with the strip it's on. Calling what it returns, with
+   *  where that strip is after, slides the picture together or apart: pictures of the screen as it
+   *  was move, then the finished one fades in over them, so nothing is drawn again. */
+  slide(axis: "x" | "y", a: number, b: number): (a: number, b: number) => void {
+    const { st, scene } = this.ed;
+    if (!this.#stage || still()) return () => {};
+    scene.annLayer.draw();
+    const shot = scene.annLayer.getCanvas()._canvas;
+    const was = { ...this.#stage.position(), zoom: st.zoom };
+    const rows = axis === "y";
+    const [w, h] = [this.#stage.width(), this.#stage.height()];
+    const on = (v: number) => Math.max(0, Math.min(rows ? h : w, was[axis] + v * was.zoom));
+    // Before the strip, the strip, and after it.
+    const parts = [[0, on(a)], [on(a), on(b)], [on(b), rows ? h : w]].map(([from, to]) => {
+      const r = rows ? { x: 0, y: from, w, h: to - from } : { x: from, y: 0, w: to - from, h };
+      if (to - from < 0.5) return null;
+      const k = shot.width / w;
+      const el = document.createElement("canvas");
+      el.width = Math.ceil(r.w * k);
+      el.height = Math.ceil(r.h * k);
+      el.getContext("2d")!.drawImage(shot, r.x * k, r.y * k, r.w * k, r.h * k, 0, 0, r.w * k, r.h * k);
+      el.style.cssText = `position:absolute;left:${r.x}px;top:${r.y}px;width:${el.width / k}px;height:${el.height / k}px;transform-origin:0 0;pointer-events:none`;
+      return { el, r };
+    });
+    return (a2, b2) => {
+      this.stopSlide();
+      const now = this.#stage.position();
+      const k = st.zoom / was.zoom;
+      const moved = Math.abs(k - 1) > 1e-6 || Math.abs(now.x - was.x) > 0.5 || Math.abs(now.y - was.y) > 0.5 || a !== a2 || b !== b2;
+      const { content } = this.#stage;
+      const [move, swap] = [240, 60];
+      const all = !moved
+        ? []
+        : parts.flatMap((p, i) => {
+            if (!p) return [];
+            content.before(p.el);
+            // Where its corner was on the picture, and is now.
+            const at = { x: (p.r.x - was.x) / was.zoom, y: (p.r.y - was.y) / was.zoom };
+            at[axis] += i === 2 ? b2 - b : i === 1 ? a2 - a : 0;
+            const squash = i === 1 ? (k * (b2 - a2)) / (b - a) : k;
+            const to = `translate(${now.x + at.x * st.zoom - p.r.x}px, ${now.y + at.y * st.zoom - p.r.y}px) scale(${rows ? k : squash}, ${rows ? squash : k})`;
+            return p.el.animate([{ transform: "none" }, { transform: to }], { duration: move, easing: "cubic-bezier(0.3, 0, 0.2, 1)", fill: "forwards" });
+          });
+      if (moved) for (const el of [content, this.edgeEl]) if (el) all.push(el.animate([{ opacity: 0 }, { opacity: 0, offset: move / (move + swap) }, { opacity: 1 }], move + swap));
+      const stop = () => {
+        clearTimeout(timer);
+        for (const m of all) m.cancel();
+        for (const p of parts) if (p) (p.el.remove(), free(p.el));
+        if (this.stopSlide === stop) this.stopSlide = () => {};
+      };
+      const timer = setTimeout(stop, moved ? move + swap : 0);
+      this.stopSlide = stop;
+    };
+  }
 
   #swing: Animation[] = [];
   /** After a turn or flip, and once it's drawn: the picture swings into place from how it was,
@@ -187,6 +246,50 @@ export class Viewport {
     return { x: axis(pos.x, o.x, o.w, 0, this.viewW()), y: axis(pos.y, o.y, o.h, this.viewTop(), this.viewH(), this.#under()) };
   }
 
+  /** Where a drag or scroll may take the picture. Cropping starts with it where it was, which can
+   *  be off center or past those edges: it moves from there, without a jump. */
+  bound(to: { x: number; y: number }): { x: number; y: number } {
+    const p = this.clampPos(to);
+    if (!this.ed.st.bare()) return p;
+    const now = this.#stage.position();
+    const axis = (k: "x" | "y") => (p[k] === to[k] ? p[k] : Math.max(Math.min(now[k], p[k]), Math.min(Math.max(now[k], p[k]), to[k])));
+    return { x: axis("x"), y: axis("y") };
+  }
+
+  /** Where the picture was when Crop was picked. */
+  #before = { x: 0, y: 0, zoom: 0 };
+  startCrop() {
+    this.#before = { ...this.#stage?.position(), zoom: this.ed.st.zoom };
+  }
+  /** Call as Crop is put down; what it returns shows the finished picture. A new crop is fitted,
+   *  and so is a picture that was fitted while cropping. Any other stays where it is. */
+  afterCrop(): () => void {
+    const { st, scene } = this.ed;
+    const { x, y, zoom } = this.#before;
+    const fit = !sameRect(st.doc.crop, st.cropStart) || (st.zoom !== zoom && Math.abs(st.zoom - this.fitZoom()) < 1e-6);
+    const still = !!this.#stage && !fit && st.zoom === zoom && this.#stage.x() === x && this.#stage.y() === y;
+    const place = () => {
+      if (!fit) this.#stage.position(this.clampPos(this.#stage.position()));
+      this.noteAt();
+      if (fit) this.fit();
+    };
+    return () => {
+      if (!this.#stage) return;
+      st.viewTick++;
+      if (still) return scene.render();
+      const covered = this.viewRight();
+      place();
+      if (!fit) scene.render();
+      // A tall picture's map can come or go with the tool, which changes the room there is.
+      tick().then(() => {
+        if (this.viewRight() === covered || st.bare() || !st.info) return;
+        place();
+        st.viewTick++;
+        this.#stage.batchDraw();
+      });
+    };
+  }
+
   /** Zooms about the middle of the window. A picture that fits stays centered; one that's
    *  bigger keeps whatever part you'd panned to in the middle, within its edges. */
   zoomBy = (factor: number) => {
@@ -206,7 +309,7 @@ export class Viewport {
 
   /** Pans by screen pixels, within the picture's edges (does nothing while it fits). */
   panBy = (dx: number, dy: number) => {
-    this.#stage.position(this.clampPos({ x: this.#stage.x() - dx, y: this.#stage.y() - dy }));
+    this.#stage.position(this.bound({ x: this.#stage.x() - dx, y: this.#stage.y() - dy }));
     this.noteAt();
     this.ed.st.viewTick++;
     this.#stage.batchDraw();

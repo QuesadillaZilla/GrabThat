@@ -26,10 +26,15 @@ export const ws = $state({
   /** Opens the Mac's share menu for the open capture, or the ones selected in the library. */
   shareOpen: null as (() => void) | null,
   sharePicked: null as (() => void) | null,
+  /** Opens the Mac's print window for them. */
+  printOpen: null as (() => void) | null,
+  printPicked: null as (() => void) | null,
   /** Set by the editor, which draws annotations: copies a library capture with its edits. */
   copyCapture: null as ((id: number) => Promise<void>) | null,
+  /** Makes the preview of a library capture with edits again, larger. */
+  remakeThumb: null as ((id: number) => Promise<void>) | null,
   /** The finished image of a library capture, or null if it has no edits. */
   finished: null as ((id: number) => Promise<ImageData | null>) | null,
-  /** Writes a capture, with its edits, to a file to drag out. Returns its path. */
-  dragFile: null as ((id: number) => Promise<string>) | null,
+  /** Writes a capture, with its edits, to a file to drag out, or to print. Returns its path. */
+  dragFile: null as ((id: number, print?: boolean) => Promise<string>) | null,
 });

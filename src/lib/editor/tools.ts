@@ -44,7 +44,7 @@ export const HINTS: Partial<Record<Tool, string>> = {
   spotlight: "Drag around what matters; everything else dims",
   magnify: "Drag over a detail to magnify it, then move the magnified view",
   crop: "Drag over the part to keep · Return or another tool crops · esc cancels",
-  cut: "Drag across the part to remove; the two sides join up",
+  cut: "Drag across the part to remove · right-click turns the line · Add Space pushes the picture apart",
   words: "Drag over words to select them · double-click takes one · ⌘C copies · esc when you're done",
 };
 

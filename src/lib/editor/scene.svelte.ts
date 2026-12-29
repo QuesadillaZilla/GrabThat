@@ -6,10 +6,11 @@
 import Konva from "konva";
 import { angle, moveAnn, snapAngle, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type PenAnn, type Rect, type Turn } from "./doc";
 import { free, newTurn, tidy } from "./canvasStore";
-import { cutImage, type Cut } from "./cutout";
+import { parseColor } from "./color";
+import { cutImage, placeOf, type Cut } from "./cutout";
 import { ItemsLayer } from "./itemsLayer";
 import { around, linesOf, snapAlong, snapMove, snapResize, type Guide, type Line } from "./lineup";
-import { MarksLayer } from "./marksLayer";
+import { MarksLayer, sizeCanvas } from "./marksLayer";
 import { resized } from "./several";
 import { faded, tornOutline, traceOutline } from "./effects";
 import { outSize } from "./size";
@@ -29,7 +30,7 @@ import type { Ed } from "./ed.svelte";
 type P = { x: number; y: number };
 
 /** How a picture is drawn: for the screen, or for the finished image (no checkerboard), and
- *  whether it's the whole image for cropping and cutting. */
+ *  whether it's the whole image for cropping. */
 type Look = { exporting: boolean; cropping: boolean };
 
 /** How near something has to be to snap, in points on screen. */
@@ -129,7 +130,7 @@ export class Scene {
     if (!this.stage || (!on && !woken)) return;
     this.stage.listening(!on); // off, Konva lets go of the canvases it finds clicks with too
     this.annLayer.release();
-    this.annLayer.getCanvas().setSize(on ? 0 : this.stage.width(), on ? 0 : this.stage.height());
+    sizeCanvas(this.annLayer, on ? 0 : this.stage.width(), on ? 0 : this.stage.height());
     this.annLayer.draw();
     this.uiLayer.resting = on;
     this.uiLayer.draw();
@@ -227,6 +228,8 @@ export class Scene {
     if (!cropping && st.backdrop) nodes.push(new Konva.Rect({ ...back, fill: st.backdrop }));
     // See-through room shows as a checkerboard, on screen only.
     else if (!cropping && st.grown && !exporting) nodes.push(new Konva.Rect({ ...back, ...this.#checkFill() }));
+    // Whether a cut's seam or added space can be seen through.
+    const gaps = doc.cuts.some((k) => k.gap > 0 && k.fill !== "stretch" && !(k.fill && (k.edge ?? "straight") === "straight" && (parseColor(k.fill)?.a ?? 0) >= 1));
     if (!cropping && c.shadow)
       nodes.push(
         new Konva.Shape({
@@ -234,9 +237,9 @@ export class Scene {
             outline(ctx);
             ctx.fillStrokeShape(shape);
           },
-          // Filled with the image itself, so the shadow follows its real shape: cut-out gaps
+          // With any, filled with the image itself, so the shadow follows its real shape: cut-out gaps
           // and see-through corners stay clear, and each piece casts its own shadow.
-          ...(doc.cuts.length || fades ? { fillPatternImage: pic as unknown as HTMLImageElement, fillPatternRepeat: "no-repeat" } : { fill: "#000" }),
+          ...(gaps || fades ? { fillPatternImage: pic as unknown as HTMLImageElement, fillPatternRepeat: "no-repeat" } : { fill: "#000" }),
           shadowColor: "#000",
           shadowOpacity: c.shadowOpacity,
           shadowBlur: c.shadowBlur * px,
@@ -249,6 +252,13 @@ export class Scene {
     // see-through page, unless a background shows through it.
     const clear = !exporting && (cropping || !st.backdrop) && (fades || this.#seeThrough());
     if (clear || (!exporting && doc.patches.some((p) => p.fill === "clear"))) img.add(new Konva.Rect({ x: 0, y: 0, width: imgW, height: imgH, ...this.#checkFill() }));
+    // And so does see-through space that was added.
+    if (!exporting && (cropping || !st.backdrop))
+      doc.cuts.forEach((k, i) => {
+        if (!k.fill || k.fill === "stretch" || (parseColor(k.fill)?.a ?? 0) >= 1) return;
+        const { axis, a, b } = placeOf(doc.cuts, i)!;
+        img.add(new Konva.Rect({ ...(axis === "y" ? { x: 0, y: a, width: imgW, height: b - a } : { x: a, y: 0, width: b - a, height: imgH }), ...this.#checkFill() }));
+      });
     img.add(new Konva.Image({ image: pic, x: 0, y: 0, width: imgW, height: imgH }));
     // The border is stroked along the outline at twice its width; the clip keeps the inner half.
     // One that fades is in the picture already.
@@ -755,6 +765,7 @@ export class Scene {
       }
     }
     tr.moveToTop();
+    if (st.tool === "cut") this.ed.cutTool.mark();
     uiLayer.batchDraw();
     this.ed.cursor.update();
   };
@@ -965,23 +976,6 @@ export class Scene {
       });
     g.add(outline("#000000"), outline("#FFFFFF", [5 / zoom, 5 / zoom]));
     return g;
-  }
-
-  /** The cut band preview (and the guide line under the pointer before dragging). */
-  bandNode(r: Rect, guide = false): Konva.Rect {
-    const zoom = this.ed.st.zoom;
-    return new Konva.Rect({
-      x: r.x,
-      y: r.y,
-      width: r.w,
-      height: r.h,
-      fill: guide ? undefined : "rgba(255,69,58,0.28)",
-      stroke: "#FF453A",
-      strokeWidth: 1.5 / zoom,
-      dash: [6 / zoom, 4 / zoom],
-      listening: false,
-      name: "ui cutband",
-    });
   }
 
   // ---- The finished image ----------------------------------------------------------------------

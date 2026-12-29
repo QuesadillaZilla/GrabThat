@@ -33,10 +33,14 @@ fn new_folder(kind: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// Writes the image, following the export settings (format, name and 1x), and a small preview
+/// How files are written to print: every pixel, whatever the export settings say.
+pub fn to_print(app: &AppHandle) -> settings::Export {
+    settings::Export { format: settings::Format::Png, one_x: false, ..settings::export(app) }
+}
+
+/// Writes the image, following these export settings (format, name and 1x), and a small preview
 /// to show under the pointer. Returns the file's path, for `begin`.
-fn prepare(app: &AppHandle, img: &RgbaImage, size: Sizing, app_name: &str, taken: chrono::DateTime<chrono::Local>, kind: &str) -> Result<String, String> {
-    let e = settings::export(app);
+fn prepare(img: &RgbaImage, size: Sizing, called: &settings::Called, kind: &str, e: settings::Export) -> Result<String, String> {
     let small = settings::output_image(img, size, &e);
     let out = small.as_ref().unwrap_or(img);
     let bytes = match e.format {
@@ -44,7 +48,7 @@ fn prepare(app: &AppHandle, img: &RgbaImage, size: Sizing, app_name: &str, taken
         f => settings::encode(out, f, &e, size.ppi(&e))?,
     };
     let dir = new_folder(kind)?;
-    let stem = settings::file_stem(&e.name_template, app_name, taken, out.width(), out.height());
+    let stem = called.stem(&e.name_template, out.width(), out.height());
     let path = dir.join(format!("{stem}.{}", e.format.ext()));
     std::fs::write(&path, bytes).map_err(err)?;
     let (pw, ph) = crate::util::fit(img.width(), img.height(), 180, 180);
@@ -53,15 +57,15 @@ fn prepare(app: &AppHandle, img: &RgbaImage, size: Sizing, app_name: &str, taken
     Ok(path.to_string_lossy().into_owned())
 }
 
-pub fn prepare_edited(app: &AppHandle, img: &RgbaImage, size: Sizing, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
-    prepare(app, img, size, app_name, taken, EDITED)
+pub fn prepare_edited(img: &RgbaImage, size: Sizing, called: &settings::Called, e: settings::Export) -> Result<String, String> {
+    prepare(img, size, called, EDITED, e)
 }
 
 /// Captures on the corner card, in the order given.
 pub fn prepare_from_card(app: &AppHandle, ids: &[u64]) -> Result<Vec<String>, String> {
     let one = |id: &u64| {
         let c = capture::on_card(app, *id)?;
-        prepare_capture(app, &c.finished(), c.scale, &c.app_name, c.taken)
+        prepare_capture(&c.finished(), c.scale, &c.called(app), settings::export(app))
     };
     ids.iter().map(one).collect()
 }
@@ -74,14 +78,14 @@ pub fn copy_files(files: Vec<String>) -> Result<(), String> {
 }
 
 /// A capture as it was taken.
-pub fn prepare_capture(app: &AppHandle, img: &RgbaImage, scale: f64, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
-    prepare(app, img, scale.into(), app_name, taken, CAPTURE)
+pub fn prepare_capture(img: &RgbaImage, scale: f64, called: &settings::Called, e: settings::Export) -> Result<String, String> {
+    prepare(img, scale.into(), called, CAPTURE, e)
 }
 
 /// Grabbed text, as a text file. Under the pointer it's a small sheet with a line for each of its.
-pub fn prepare_text(app: &AppHandle, text: &str, app_name: &str, taken: chrono::DateTime<chrono::Local>) -> Result<String, String> {
+pub fn prepare_text(app: &AppHandle, text: &str, called: &settings::Called) -> Result<String, String> {
     let dir = new_folder(CAPTURE)?;
-    let stem = settings::file_stem(&settings::export(app).name_template, app_name, taken, 0, 0);
+    let stem = called.stem(&settings::export(app).name_template, 0, 0);
     let path = dir.join(format!("{stem}.txt"));
     std::fs::write(&path, text).map_err(err)?;
     std::fs::write(dir.join(PREVIEW), capture::encode_png_fast(&sheet(text))?).map_err(err)?;
@@ -174,6 +178,26 @@ pub fn share(window: &WebviewWindow, files: Vec<String>, at: [f64; 4]) -> Result
     window
         .run_on_main_thread(move || {
             let _ = tx.send(on.ns_window().map_err(err).and_then(|w| crate::macos::share(w, &paths, at)));
+        })
+        .map_err(err)?;
+    rx.recv().map_err(err)?
+}
+
+/// Opens the Mac's print window for prepared files, in this order.
+#[cfg(target_os = "macos")]
+pub fn print(window: &WebviewWindow, files: Vec<String>) -> Result<(), String> {
+    let paths = checked(files)?;
+    let title = match &paths[..] {
+        [one] => one.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+        many => format!("{} captures", many.len()),
+    };
+    // Read here, as finding the gaps in large pictures takes a moment.
+    let things = paths.iter().map(|p| crate::print::Thing::read(p)).collect::<Result<Vec<_>, _>>()?;
+    let on = window.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(on.ns_window().map_err(err).and_then(|w| crate::print::show(w, things, &title)));
         })
         .map_err(err)?;
     rx.recv().map_err(err)?
