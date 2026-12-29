@@ -41,10 +41,12 @@
   import CutPanel from "./CutPanel.svelte";
   import LineUp from "./LineUp.svelte";
   import Section from "./panel/Section.svelte";
+  import StackProps from "./props/StackProps.svelte";
   import SwitchLine from "./props/SwitchLine.svelte";
   import QuickStyles from "./QuickStyles.svelte";
   import SaveStyle from "./SaveStyle.svelte";
   import Shared from "./Shared.svelte";
+  import { STACK_NAME } from "./stack";
   import { QUICK } from "./styles";
   import { toolLabel } from "./tools";
   import WordsPanel from "./WordsPanel.svelte";
@@ -67,6 +69,7 @@
 {#if st.many}<Section icon="lineup" title="Line up {st.picked.length} items"><LineUp {ed} /></Section>{/if}
 {#if quickTool}<Section id="quick" icon="styles" title="Looks" action={save}><QuickStyles {ed} t={quickTool} /></Section>{/if}
 
+{#if ed.stack.shows}<Section id="stack" icon="stack" title={STACK_NAME}><StackProps {ed} /></Section>{/if}
 {#if t && Props}
   <Section tool={t} title={name} {says}><Props {ed} /></Section>
 {:else if st.many}

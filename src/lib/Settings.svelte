@@ -164,6 +164,7 @@
     input.checked = shadow;
   }
 
+
   async function checkPointer() {
     await attempt("pointer", async () => {
       const s = await invoke<{ showPointer: boolean; captureOnRelease: boolean }>("settings_get");

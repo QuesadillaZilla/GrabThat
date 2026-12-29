@@ -220,6 +220,7 @@ pub fn run() {
             commands::editor::editor_recent_thumb,
             commands::editor::editor_select,
             commands::editor::editor_save_project,
+            commands::editor::stack_export,
             commands::editor::editor_open,
             commands::settings::permission_status,
             commands::settings::request_permission,

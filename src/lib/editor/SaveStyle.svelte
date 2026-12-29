@@ -6,7 +6,7 @@
   let { ed, t }: { ed: Ed; t: StyledTool } = $props();
   const st = $derived(ed.st);
   /** Not saved yet, nor a look that's there already. */
-  const fresh = $derived(isNewLook(t, st.lookOf(t), ed.own.of(t), st.applied[t]));
+  const fresh = $derived(!(t === "arrow" && ed.stack.picked) && isNewLook(t, st.lookOf(t), ed.own.of(t), st.applied[t]));
 
   async function keep() {
     try {

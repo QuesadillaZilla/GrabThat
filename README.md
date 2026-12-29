@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.4.3). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.4.4). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.4
 
@@ -139,15 +139,37 @@ Up from 34: checks, arrows, pointers, badges, emoji and more. Type a word such a
   <img src="docs/images/stamps-light.png" alt="The stamp menu, with a search and nine groups, beside a list marked with checks, a star, a heart and a badge that says New" width="100%">
 </picture>
 
+### Things grow into place
+
+New in 0.4.4. Steps, stamps and labels swell from a dot, a callout pulls out its tail and opens, the magnifier's lens slides out, and a spotlight dims softly. With Reduce Motion on, they simply appear.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/grow-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/grow-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/grow-dark.webp">
+  <img src="docs/images/grow-light.webp" alt="Animation: three steps, a callout, a magnifier and a spotlight are drawn, and each grows into place" width="100%">
+</picture>
+
+### Labels that always fit
+
+New in 0.4.4. A label on an arrow or line keeps its size. If there's no room it sits beside the arrow on a thin line, and you can drag it wherever you like.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/labels-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/labels-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/labels-dark.webp">
+  <img src="docs/images/labels-light.webp" alt="Animation: a label appears on an arrow and is dragged off it, then a short arrow's label comes out beside it" width="100%">
+</picture>
+
 ### A calendar for your captures
 
-New in 0.4.3. The more you captured on a day, the deeper its blue. Click a day, the month or the year to see only that.
+The more you captured on a day, the deeper its blue. Click a day to go there, and a ring follows along as you scroll (0.4.4).
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/calendar-dark.png">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/calendar-light.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/calendar-dark.webp">
-  <img src="docs/images/calendar-light.webp" alt="Animation: days are picked on the calendar in the Library, another month is opened, and the heading follows the day while scrolling" width="100%">
+  <img src="docs/images/calendar-light.webp" alt="Animation: days are clicked on the calendar and the Library scrolls to them, while a ring on the calendar follows the day in view" width="100%">
 </picture>
 
 ### Cut a strip out, or add space
@@ -195,6 +217,9 @@ Make the cards larger or smaller, and sort by date, name, picture size or file s
 - **Names of your own** (0.4.3). Rename a capture, and search, exported files and files you drag out all use the new name.
 - **Print** (0.4.3), one capture or several, with <kbd>⌘</kbd><kbd>P</kbd>. Tall ones run over more pages without splitting a line of text, wherever there's a gap.
 - **Captures slide into the recent bar** (0.4.3) as they arrive, and out when you delete them.
+- **Your tool stays in your hand** (0.4.4). Move something that's under the pointer, and the tool you picked is ready for the next one.
+- **Arrows end exactly where you point** (0.4.4). The tip lands on the spot, and bars line up flush.
+- **A secret** (0.4.4), for mechanical engineers. It's all in what you name your look.
 
 <details>
 <summary><b>What was new in 0.3</b></summary>

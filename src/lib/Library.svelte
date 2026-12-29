@@ -2,6 +2,7 @@
   // Library window (PRD LB-1–4/6/7): every capture, newest first, searchable by the text in it.
   // Sidebar of collections, timeline, apps and tags; a grid grouped by day; Quick Look; an
   // action bar; tagging; and importing images (File menu, paste or drop).
+  import { still } from "./motion";
   import DayCalendar from "./DayCalendar.svelte";
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -11,7 +12,7 @@
   import { dragOut } from "./dragOut";
   import { onEvent } from "./events";
   import { pillScroll } from "./pillScroll";
-  import { cardRow, dayAt, dayLabel, fileSize, givenName, groupByDay, nameOf, ordered, periodRange, snippetParts, type Sort } from "./library";
+  import { cardRow, dayAt, dayKey, dayLabel, fileSize, givenName, groupByDay, nameOf, ordered, snippetParts, type Sort } from "./library";
   import { cmd, keys, os } from "./platform";
   import { pngUrl } from "./blobUrl";
   import { printFiles, shareFiles } from "./share";
@@ -71,24 +72,23 @@
     favourites: number;
     /** How many are grabbed text; the rest are images. */
     texts: number;
+    stacks: number;
     apps: [string, number][];
     tags: [string, number][];
     /** Captures per local day, "2026-12-21", newest first. */
     days: [string, number][];
     pending: number;
   };
-  /** A timeline period is a year ("2026"), a month ("2026-12") or a day ("2026-12-21"). */
   type Scope =
     | { kind: "all" }
     | { kind: "favourites" }
-    | { kind: "type"; type: "image" | "text" }
+    | { kind: "type"; type: "image" | "text" | "stack" }
     | { kind: "app"; app: string }
-    | { kind: "tag"; tag: string }
-    | { kind: "period"; key: string };
-  const TYPES = { image: "Images", text: "Text" };
+    | { kind: "tag"; tag: string };
+  const TYPES = { image: "Images", text: "Text", stack: "Tolerance Stacks" };
 
   let items = $state<Item[]>([]);
-  let facets = $state<Facets>({ total: 0, favourites: 0, texts: 0, apps: [], tags: [], days: [], pending: 0 });
+  let facets = $state<Facets>({ total: 0, favourites: 0, texts: 0, stacks: 0, apps: [], tags: [], days: [], pending: 0 });
   let scope = $state<Scope>({ kind: "all" });
   let text = $state("");
   let sort = $state<Sort>(savedSort("grabthat.librarySort"));
@@ -193,6 +193,7 @@
   function follow() {
     if (!grid) return;
     moved = grid.scrollTop > 2;
+    if (landed && !gliding && Math.abs(grid.scrollTop - landed.top) > 2) landed = null;
     const aim = headingEl?.querySelector(".aim");
     if (!aim) return; // searching: there are no days
     const mid = (r: DOMRect) => r.top + r.height / 2;
@@ -200,6 +201,65 @@
     const now = dayAt(days, mid(aim.getBoundingClientRect()), REACH);
     if (now.day !== at.day || now.next !== at.next) at = now;
   }
+  // The calendar goes to a day; it doesn't filter. The day it went to keeps its ring until you
+  // scroll on, also when the list ends before that day can reach the top.
+  let landed = $state<{ day: string; top: number } | null>(null);
+  let gliding = 0;
+  /** `key` is a day, or a month or year, which goes to the first of its days in the list. */
+  async function goTo(key: string) {
+    navOpen = false;
+    const listed = () => (!searching && sort === "taken" ? groups.find((g) => g.key.startsWith(key)) : undefined);
+    if (!listed()) {
+      text = "";
+      sort = "taken";
+      // Not in this app, tag or such: it's among all of them.
+      if (!items.some((i) => dayKey(i.taken).startsWith(key))) scope = { kind: "all" };
+      const before = facets.days.filter(([d]) => (up ? d < key || d.startsWith(key) : d >= key)).reduce((n, [, c]) => n + c, 0);
+      most = Math.max(most, before + 200);
+      await refresh();
+      await tick();
+    }
+    const g = listed();
+    if (g) glideTo(g.key);
+  }
+  /** Scrolls until the day's label is where the heading names it. A long way is mostly skipped. */
+  function glideTo(day: string) {
+    const label = grid?.querySelector<HTMLElement>(`h2[data-day="${day}"]`);
+    const aim = headingEl?.querySelector(".aim");
+    if (!grid || !label || !aim) return;
+    const el = grid;
+    const mid = (e: Element) => ((r) => r.top + r.height / 2)(e.getBoundingClientRect());
+    const end = () => (groups[0]?.key === day ? 0 : Math.min(el.scrollHeight - el.clientHeight, Math.max(0, Math.ceil(el.scrollTop + mid(label) - mid(aim)))));
+    cancelAnimationFrame(gliding);
+    const to = end();
+    landed = { day, top: to };
+    const near = el.clientHeight * 0.9;
+    const from = Math.abs(to - el.scrollTop) > near ? to - Math.sign(to - el.scrollTop) * near : el.scrollTop;
+    const done = () => {
+      gliding = 0;
+      el.scrollTop = end();
+      landed = { day, top: el.scrollTop };
+      follow();
+    };
+    if (still() || from === to) return done();
+    const start = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, Math.max(0, now - start) / 420);
+      if (k === 1) return done();
+      el.scrollTop = from + (to - from) * (1 - (1 - k) ** 4);
+      gliding = requestAnimationFrame(step);
+    };
+    gliding = requestAnimationFrame(step);
+  }
+  /** Your own scrolling takes over from a glide. */
+  function takeOver() {
+    if (!gliding) return;
+    cancelAnimationFrame(gliding);
+    gliding = 0;
+    landed = null;
+    follow();
+  }
+
   // The list changed under it: a new sort, a search, another collection, bigger cards.
   $effect(() => {
     void groups;
@@ -258,19 +318,10 @@
           ? TYPES[scope.type]
           : scope.kind === "app"
             ? scope.app
-            : scope.kind === "tag"
-              ? scope.tag
-              : periodLabel(scope.key),
+            : scope.tag,
   );
 
   /** "2026", "December 2026", "Monday, December 21, 2026". */
-  function periodLabel(key: string) {
-    const [y, m, d] = key.split("-").map(Number);
-    if (d) return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-    if (m) return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-    return String(y);
-  }
-
   /** Day groups for browsing, keyed by the day; a single flat list while searching (ranked
       newest first). Grouping sorts too, so switching the sort regroups at once, before the new
       list arrives. */
@@ -281,19 +332,21 @@
     return up ? g.reverse().map((x) => ({ ...x, items: [...x.items].reverse() })) : g;
   });
 
+  /** The day being looked at, for the calendar: the one in the heading, or the first at the top. */
+  const viewing = $derived(searching || sort !== "taken" ? null : (landed?.day ?? groups[Math.max(0, at.day)]?.key ?? null));
+
   let seq = 0;
+  /** How many captures are listed. A jump to a day further back asks for more. */
+  let most = 2000;
   async function refresh() {
     const mine = ++seq;
-    const period = scope.kind === "period" ? periodRange(scope.key) : null;
     const query = {
       text: text.trim() || null,
       app: scope.kind === "app" ? scope.app : null,
       tag: scope.kind === "tag" ? scope.tag : null,
       kind: scope.kind === "type" ? scope.type : null,
       favourites: scope.kind === "favourites",
-      since: period?.[0] ?? null,
-      until: period?.[1] ?? null,
-      limit: 2000,
+      limit: most,
       sort,
       up,
     };
@@ -1038,6 +1091,7 @@
     {#if name === "all"}<rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
     {:else if name === "image"}<rect x="3.5" y="4.5" width="17" height="15" rx="2.5" /><circle cx="9" cy="9.7" r="1.6" /><path d="M4 17l5-4.5 3.5 3 3-2.5 5 4" />
     {:else if name === "text"}<path d="M5 7V5h14v2M12 5v14M9 19h6" />
+    {:else if name === "stack"}<path d="M4 4.5v6M4 7.5h15M16 4.5l3 3-3 3M20 13.5v6M20 16.5H9M12 13.5l-3 3 3 3" />
     {:else if name === "star"}<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
     {:else if name === "app"}<rect x="4" y="4" width="16" height="16" rx="4" />
     {:else if name === "look"}<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" />
@@ -1130,10 +1184,13 @@
           {@render caret(sections.types)}Types
         </button>
         {#if sections.types}
-          {#each [["image", facets.total - facets.texts], ["text", facets.texts]] as const as [type, n] (type)}
+          <!-- Tolerance stacks are a surprise in the editor: nothing tells of them before the first. -->
+          {#each [["image", facets.total - facets.texts], ["text", facets.texts], ["stack", facets.stacks]] as const as [type, n] (type)}
+            {#if type !== "stack" || n || (scope.kind === "type" && scope.type === type)}
             <button class={["nav", { on: scope.kind === "type" && scope.type === type }]} onclick={() => (scope = { kind: "type", type })}>
               {@render icon(type)}<span>{TYPES[type]}</span><em>{n}</em>
             </button>
+            {/if}
           {/each}
         {/if}
       {/if}
@@ -1142,7 +1199,7 @@
           {@render caret(sections.timeline)}Timeline
         </button>
         {#if sections.timeline}
-          <DayCalendar days={facets.days} chosen={scope.kind === "period" ? scope.key : null} pick={(key) => (scope = key ? { kind: "period", key } : { kind: "all" })} />
+          <DayCalendar days={facets.days} {viewing} go={goTo} />
         {/if}
       {/if}
       {#if facets.apps.length}
@@ -1195,7 +1252,7 @@
       {/if}
     </nav>
 
-    <main bind:this={grid} onscroll={follow} {@attach gridScroll} {@attach watchWidth} style:--card="{cardW}px" onclick={(e) => { if (e.target === e.currentTarget) selected = []; }} role="presentation">
+    <main bind:this={grid} onscroll={follow} onwheel={takeOver} onpointerdown={takeOver} {@attach gridScroll} {@attach watchWidth} style:--card="{cardW}px" onclick={(e) => { if (e.target === e.currentTarget) selected = []; }} role="presentation">
       <div class={["heading", { moved }]} bind:this={headingEl}>
         <button class="round aside" bind:this={navButton} aria-label="Collections" title="Collections" aria-expanded={navOpen} onclick={() => (navOpen = !navOpen)}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3zM9 5v14" /></svg>
@@ -1231,7 +1288,7 @@
           {:else if scope.kind === "favourites"}
             <p>Star a capture to keep it here.</p>
           {:else if scope.kind === "type" && facets.total}
-            <p>{scope.type === "text" ? "Text you copy with Grab Text is kept here." : "No images yet."}</p>
+            <p>{scope.type === "text" ? "Text you copy with Grab Text is kept here." : scope.type === "stack" ? "No tolerance stacks now." : "No images yet."}</p>
           {:else if scope.kind === "tag"}
             <p>No captures are tagged “{scope.tag}”.</p>
           {:else}

@@ -13,7 +13,9 @@ import { reshaped, spaceFor } from "./callout";
 import { copies, kindOf, mates, sharedKey, tidyGroups, unitsOf } from "./several";
 import { canFollow, fromRows, ROOM } from "./region";
 import type { FollowTool } from "./state.svelte";
-import { LABEL_KEYS, type StyledTool } from "./styles";
+import { LABEL_KEYS, sameLook, type StyledTool } from "./styles";
+import { attached, inStack, markStack, type Ends } from "./stack";
+import { holdGap } from "./stackGap";
 import { LEN, toolOf } from "./tools";
 import { hasAngle, sameTurn, setAngle, turnBy, turnDoc, turnRect, type TurnOp } from "./turn";
 import type { Ed } from "./ed.svelte";
@@ -93,6 +95,12 @@ export class Session {
     return this.#history.pictures;
   }
 
+  /** A tolerance stack's letters, then its gap, which reads them. */
+  #keepStack(): boolean {
+    const marked = markStack(this.doc.anns, this.ed.stack.set.colors);
+    return holdGap(this.doc.anns) || marked;
+  }
+
   /** One undo step. Afterwards the page is redrawn, or fitted again if `then` says so (for
    *  changes to the page's size or the image itself). */
   commit(mutate: (d: Doc) => void, then: "follow" | "fit" = "follow") {
@@ -100,6 +108,7 @@ export class Session {
     this.#history.push(this.snap());
     this.ed.st.sinceToast++;
     mutate(this.doc);
+    this.#keepStack();
     this.rev++;
     this.histTick++;
     if (follow) follow();
@@ -165,6 +174,10 @@ export class Session {
     const was = this.#liveSnap;
     const follow = this.#liveFollow;
     this.#liveSnap = this.#liveFollow = null;
+    if (was && this.#keepStack()) {
+      this.rev++;
+      this.ed.scene.render();
+    }
     // Only a real change is an undo step.
     if (was && was !== this.snap()) {
       this.#history.push(was);
@@ -240,20 +253,37 @@ export class Session {
     this.commit((d) => d.anns.push(...more));
   }
 
-  /** Moves annotations together, as one undo step. */
-  move(ids: string[], dx: number, dy: number) {
-    this.#moveEach(ids.map((id) => ({ id, dx, dy })));
+  /** Moves annotations together, as one undo step. A tolerance stack's arrows take the ones attached
+   *  to them along, unless they go `alone`. */
+  move(ids: string[], dx: number, dy: number, alone = false) {
+    this.#moveEach(ids.map((id) => ({ id, dx, dy })), alone);
+  }
+
+  /** Changes an arrow's ends. In a tolerance stack, the ones attached to it follow. */
+  pull(id: string, patch: Ends & Record<string, unknown>) {
+    this.commit((d) => {
+      const rest = attached($state.snapshot(d.anns) as Ann[], new Map([[id, patch]]));
+      patchAnn(d, id, patch);
+      for (const [other, ends] of rest) patchAnn(d, other, ends);
+    });
   }
 
   /** What's locked stays where it is. */
-  #moveEach(all: { id: string; dx: number; dy: number }[]) {
+  #moveEach(all: { id: string; dx: number; dy: number }[], alone = false) {
     const moves = all.filter((m) => !this.doc.anns.find((a) => a.id === m.id)?.locked);
     if (!moves.length) return;
     this.commit((d) => {
+      const ends = new Map<string, Ends>();
+      for (const { id, dx, dy } of moves) {
+        const a = d.anns.find((x) => x.id === id);
+        if (a && inStack(a)) ends.set(id, moveAnn(a, dx, dy) as Ends);
+      }
+      const rest = alone || !ends.size ? [] : attached($state.snapshot(d.anns) as Ann[], ends);
       for (const { id, dx, dy } of moves) {
         const a = d.anns.find((x) => x.id === id);
         if (a) patchAnn(d, id, moveAnn(a, dx, dy));
       }
+      for (const [id, e] of rest) patchAnn(d, id, e);
     });
   }
 
@@ -426,7 +456,9 @@ export class Session {
   setProp = (key: string, v: unknown, live = false) => {
     const { st } = this.ed;
     const t = st.panelTool;
-    if (t && key in st.styles[t]) {
+    // One in a tolerance stack changes alone, but the next ones keep its size.
+    const { stack } = this.ed;
+    if (t && key in st.styles[t] && (!stack.picked || (stack.carries(key) && stack.inHand))) {
       // The space around a callout's words goes with their size.
       if (t === "callout" && key === "size") st.styles.callout.space = spaceFor(st.styles.callout.space, st.styles.callout.size, v as number);
       (st.styles[t] as Record<string, unknown>)[key] = v;
@@ -451,7 +483,7 @@ export class Session {
       ...(to.text && !to.label && (a.label ?? "none") === "none" ? { label: "rounded" as const } : {}),
       ...(to.label && to.label !== "none" && to.text === undefined && !a.text?.trim() ? { text: "Label" } : {}),
     });
-    if (t === "arrow" || t === "line") Object.assign(st.styles[t], given(st.styles[t]));
+    if ((t === "arrow" || t === "line") && !this.ed.stack.picked) Object.assign(st.styles[t], given(st.styles[t]));
     const patches = st.picked.flatMap((a) => (a.type === "line" ? [[a.id, given(a)] as const] : []));
     if (!patches.length) return;
     if (live) {
@@ -465,7 +497,7 @@ export class Session {
   setShadow(to: Partial<OwnShadow>, live = false) {
     const { st } = this.ed;
     const t = st.panelTool;
-    if (t && "shadow" in st.styles[t]) st.styles[t].shadow = reshade(st.vals.shadow as Shadow, to);
+    if (t && "shadow" in st.styles[t] && !this.ed.stack.picked) st.styles[t].shadow = reshade(st.vals.shadow as Shadow, to);
     const change = st.picked.flatMap((a) => ("shadow" in a && a.shadow ? [[a.id, { shadow: reshade(a.shadow, to) }] as const] : []));
     if (!change.length) return;
     const apply = (d: Doc) => change.forEach(([id, p]) => patchAnn(d, id, p));
@@ -487,7 +519,13 @@ export class Session {
         // An arrow's words stay its own: a style without a label only hides them, for when it has one again.
         const kept = (k: string) => a.type === "line" && ((style.label === "none" && k !== "label" && LABEL_KEYS.includes(k)) || (k === "text" && !!a.text?.trim()));
         const keys = Object.entries(from(a)).filter(([k]) => k !== "draw" && !(k === "shape" && a.type === "pen") && !kept(k));
-        return [a.id, Object.assign({}, ...keys.map(([k, v]) => this.#patchFor(a, k, v))) as Record<string, unknown>] as const;
+        const patch: Record<string, unknown> = Object.assign({}, ...keys.map(([k, v]) => this.#patchFor(a, k, v)));
+        // One in a tolerance stack keeps its color with that look, and leaves the stack with another.
+        if (inStack(a)) {
+          if (this.ed.stack.look && sameLook(style, this.ed.stack.look.look)) delete patch.color;
+          else patch.stack = undefined;
+        }
+        return [a.id, patch] as const;
       });
     if (patches.length) this.commit((d) => patches.forEach(([id, p]) => patchAnn(d, id, p)));
     st.applied = { ...st.applied, [t]: st.lookOf(t) };

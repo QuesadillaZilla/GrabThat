@@ -6,7 +6,9 @@ import { bounds, dragRect, newId, snapAngle, type Ann, type Rect, type Tool } fr
 import { draft } from "./draft";
 import { snapAlong, snapCorner, snapMove, snapPoint, type Guide, type Line } from "./lineup";
 import { fromCorners, ROOM, trace } from "./region";
+import { roomy } from "./callout";
 import { boxOf, buildNode, lineBox } from "./render";
+import { joined, levels, square, stacked } from "./stack";
 import { freeSelection, inMask, snapRect } from "./selection";
 import { itemMenu, pictureMenu } from "./itemMenu";
 import { adds, cmd, os } from "../platform";
@@ -17,7 +19,11 @@ type KEvent = Konva.KonvaEventObject<MouseEvent>;
 
 export class Pointer {
   ed: Ed;
-  drawing: { kind: Tool; x0: number; y0: number; node: Konva.Node | null; points?: number[]; strips?: (p: P, q: P) => Rect[] | null; /** What it can snap to. */ lines?: Line[] } | null = null;
+  drawing: { kind: Tool; x0: number; y0: number; node: Konva.Node | null; points?: number[]; strips?: (p: P, q: P) => Rect[] | null; /** What it can snap to. */ lines?: Line[]; /** Where a stack's next arrow was pressed, and the tip it lines up with. */ join?: { at: P; tip: P } } | null = null;
+  /** The item last clicked with another tool than Move in hand. */
+  held: string | null = null;
+  /** Where that was, on screen, until it's let go or dragged. */
+  #grip: P | null = null;
   /** What a click could snap to, until something changes. */
   #still: { key: string; lines: Line[] } | null = null;
 
@@ -50,8 +56,11 @@ export class Pointer {
   }
 
   #draft(kind: Tool, x0: number, y0: number, p: P, shift: boolean, points?: number[], strips?: (p: P, q: P) => Rect[] | null): Ann | null {
-    const { st } = this.ed;
-    return draft(kind, x0, y0, p, shift, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect, strips });
+    const { st, stack } = this.ed;
+    const next = kind === "arrow" && stack.drawing;
+    if (next) p = square({ x: x0, y: y0 }, p, levels(st.doc.anns));
+    const a = draft(kind, x0, y0, p, shift && !next, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect, strips });
+    return next && a?.type === "line" ? stacked(a, st.doc.anns, stack.set.colors) : a;
   }
 
   // ---- Lining up while drawing (./lineup.ts) ---------------------------------------------------
@@ -99,19 +108,29 @@ export class Pointer {
   #drawnTo(p: P, e: MouseEvent): P {
     const { st, scene } = this.ed;
     const d = this.drawing;
+    const joint: Guide[] = [];
+    // The next arrow of a stack, once it's more than a click.
+    if (d?.join) {
+      const { at, tip } = d.join;
+      const from = Math.hypot(p.x - at.x, p.y - at.y) * st.zoom < 4 ? at : joined(at, tip, levels(st.doc.anns));
+      Object.assign(d, { x0: from.x, y0: from.y });
+      if (from.x === tip.x && from.y !== tip.y) joint.push({ axis: "x", at: tip.x, from: Math.min(from.y, tip.y), to: Math.max(from.y, tip.y), page: false });
+      else if (from.y === tip.y && from.x !== tip.x) joint.push({ axis: "y", at: tip.y, from: Math.min(from.x, tip.x), to: Math.max(from.x, tip.x), page: false });
+    }
     const to = !d?.lines?.length || cmd(e) ? null : this.#end(d.kind, { x: d.x0, y: d.y0 }, p, e.shiftKey, d.lines);
-    if (d?.lines) scene.guides(to?.guides ?? []);
+    if (d?.lines) scene.guides([...(to?.guides ?? []), ...joint]);
     return to?.p ?? p;
   }
 
   #end(kind: Tool, from: P, p: P, shift: boolean, lines: Line[]): { p: P; guides: Guide[] } | null {
     const { st, scene } = this.ed;
     const line = kind === "arrow" || kind === "line" || (kind === "highlighter" && st.styles.highlighter.draw === "line");
+    if (kind === "arrow" && this.ed.stack.drawing) return snapAlong(from, square(from, p, levels(st.doc.anns)), lines, scene.near);
     if (line) return shift ? snapAlong(from, snapAngle(from.x, from.y, p.x, p.y, kind === "highlighter" ? 45 : 15), lines, scene.near) : snapPoint(p, lines, scene.near);
     if (kind === "callout") {
       // By its bubble, once it's away from what it points at.
       const a = this.#draft(kind, from.x, from.y, p, shift);
-      if (a?.type !== "callout" || (a.tail !== "none" && Math.hypot(p.x - from.x, p.y - from.y) <= 12 * st.px)) return null;
+      if (a?.type !== "callout" || (a.tail !== "none" && (Math.hypot(p.x - from.x, p.y - from.y) <= 12 * st.px || !roomy(a, st.px)))) return null;
       const { dx, dy, guides } = snapMove(lineBox(a, st.px), lines, scene.near);
       return { p: { x: p.x + dx, y: p.y + dy }, guides };
     }
@@ -120,8 +139,9 @@ export class Pointer {
 
   /** The id of the annotation a click landed on, if any. With a drawing tool, a shape with no
    *  fill only counts on its outline, so you can still start drawing inside a box. */
-  annAt(target: Konva.Node, p: P): string | null {
+  annAt(target: Konva.Node, p: P, menu = false): string | null {
     const { st, scene } = this.ed;
+    if (!menu && this.ed.stack.tip(p)) return null;
     let t: Konva.Node | null = target;
     while (t && t !== scene.stage && !t.hasName("ann")) t = t.getParent();
     if (!t || t === scene.stage || t.getLayer() !== scene.annLayer) return null;
@@ -183,14 +203,14 @@ export class Pointer {
     // A handle, or the box around what's selected, stands for the item it's on.
     const onHandle = e.target !== scene.stage && e.target.getLayer() === scene.uiLayer;
     const under = onHandle ? scene.annLayer.getIntersection(scene.stage.getPointerPosition()!) : e.target;
-    const hit = (under && this.annAt(under, p)) ?? (onHandle ? (st.selectedIds[0] ?? null) : null);
+    const hit = (under && this.annAt(under, p, true)) ?? (onHandle ? (st.selectedIds[0] ?? null) : null);
     const id = this.#lockedAt(p, hit) ?? hit;
     const a = st.doc.anns.find((x) => x.id === id);
     if (!id || !a) {
       if (this.ed.areaTool.clip) pictureMenu(this.ed).catch((err) => console.error("the picture menu failed", err));
       return;
     }
-    if (st.tool !== "select") this.ed.pickTool("select");
+    this.#pickUp();
     if (!st.selectedIds.includes(id)) st.selectedIds = st.reach(id);
     scene.renderUi();
     itemMenu(this.ed, a).catch((err) => console.error("the item menu failed", err));
@@ -204,9 +224,17 @@ export class Pointer {
     return n;
   }
 
+  /** Makes way for a selection while another tool than Move is in hand. */
+  #pickUp() {
+    const { st } = this.ed;
+    st.area = null;
+    st.panelTab = "tool";
+  }
+
   onDown = (e: KEvent) => {
     queueMicrotask(() => this.ghost(this.drawing ? null : this.pointer()));
     const { st, s, scene, areaTool, text } = this.ed;
+    this.held = this.#grip = null;
     if (e.evt.button !== 0 || (os === "mac" && e.evt.ctrlKey) || !st.info || st.textEdit || st.spaceHeld) return;
     // Handles and the transformer handle their own drags.
     if (e.target !== scene.stage && e.target.getLayer() === scene.uiLayer) return;
@@ -215,17 +243,20 @@ export class Pointer {
     if (tool === "words") return this.ed.words.down(p, e.evt);
     const area = st.area;
     // Clicking an element with a drawing tool picks it up instead of drawing on top of it
-    // (owner request, like Snagit): switch to Move, select it, and let the drag carry on.
-    // Crop and Cut work on the image itself, and a polygon in progress takes every click.
+    // (owner request): it's selected and a drag moves it. The tool stays in hand, for
+    // when the pointer is off it again. Crop and Cut work on the image itself, and a polygon in progress takes every click.
     const hit = this.annAt(e.target, p);
     if (hit && tool !== "select" && tool !== "crop" && tool !== "cut" && !st.polyPts && !(tool === "area" && area && inMask(area, area.mask, p.x, p.y))) {
-      const add = adds(e.evt);
-      this.ed.pickTool("select");
-      if (add) st.togglePicked(hit);
-      else st.selectedIds = st.reach(hit);
+      this.#pickUp();
+      this.ed.stack.fresh = null;
+      this.held = hit;
+      if (adds(e.evt)) st.togglePicked(hit);
+      else {
+        // One of several stays with the others, to drag them all.
+        if (!st.selectedIds.includes(hit)) st.selectedIds = st.reach(hit);
+        this.#grip = { x: e.evt.clientX, y: e.evt.clientY };
+      }
       scene.renderUi();
-      if (add) return;
-      (scene.annLayer.findOne("#" + hit) as Konva.Node | undefined)?.startDrag();
       return;
     }
     if (tool === "select") {
@@ -259,11 +290,15 @@ export class Pointer {
       return;
     }
     if (tool === "step") {
-      s.addAnn(this.#mark(tool, this.#placed(p, e.evt)));
+      const a = this.#mark(tool, this.#placed(p, e.evt));
+      s.addAnn(a);
+      scene.pop(a.id);
       return;
     }
     if (tool === "stamp") {
-      s.addAnn(this.#mark(tool, this.#placed(p, e.evt)));
+      const a = this.#mark(tool, this.#placed(p, e.evt));
+      s.addAnn(a);
+      scene.pop(a.id);
       this.ed.ownStamps.used(st.styles.stamp.value);
       return;
     }
@@ -274,13 +309,17 @@ export class Pointer {
     if (tool === "cut") return this.ed.cutTool.down(p);
     if (tool === "callout") e.evt.preventDefault();
     if (st.follows) this.ed.words.read();
+    scene.budded();
+    scene.came();
     this.drawing = { kind: tool, x0: p.x, y0: p.y, node: null, points: [p.x, p.y], strips: this.#strips() };
     scene.renderUi();
     // After that, which clears the guides.
-    const at = this.#placed(p, e.evt);
+    const at = (tool === "arrow" && this.ed.stack.tip(p)) || this.#placed(p, e.evt);
     const { highlighter } = st.styles;
     const free = tool === "pen" || (tool === "highlighter" && highlighter.draw === "pen") || !!st.follows;
     if (tool !== "crop" && !free) Object.assign(this.drawing, { x0: at.x, y0: at.y, lines: this.#stillLines() });
+    const tip = tool === "arrow" ? this.ed.stack.last : null;
+    if (tip) this.drawing.join = { at, tip };
   };
 
   /** The stroke width a brush tool (pen, highlighter pen or line) would draw with, in image
@@ -332,7 +371,22 @@ export class Pointer {
     const { st, scene, areaTool } = this.ed;
     const { uiLayer, annLayer } = scene;
     if (st.tool === "words") return st.info && !st.spaceHeld ? this.ed.words.move(this.pointer(), e.evt) : undefined;
-    this.ghost(this.pointer());
+    if (this.#grip) {
+      const far = Math.hypot(e.evt.clientX - this.#grip.x, e.evt.clientY - this.#grip.y);
+      // Let go where the picture didn't hear of it.
+      if (!(e.evt.buttons & 1)) this.#grip = null;
+      else if (far >= 3) {
+        // From where it was pressed, so it doesn't trail behind the pointer.
+        const { x: clientX, y: clientY } = this.#grip;
+        this.#grip = null;
+        scene.stage.setPointersPositions({ clientX, clientY });
+        (scene.annLayer.findOne("#" + this.held) as Konva.Node | undefined)?.startDrag();
+        scene.stage.setPointersPositions(e.evt);
+      }
+    }
+    // Over an item there's nothing to draw.
+    const busy = this.#grip || Konva.isDragging() || (!this.drawing && (e.target.getLayer() === uiLayer || this.annAt(e.target, this.pointer())));
+    this.ghost(busy ? null : this.pointer());
     if (st.polyPts) return this.drawPolyPreview(e.evt);
     if (areaTool.lift) return areaTool.moveLift(this.pointer());
     const drawing = this.drawing;
@@ -402,6 +456,11 @@ export class Pointer {
         // Multiply needs the image beneath it on the same canvas, and a spotlight the others.
         annLayer.add(n as Konva.Shape);
       } else uiLayer.add(n as Konva.Shape);
+      if (a.type === "line") scene.slide(n as Konva.Shape, true);
+      if (a.type === "callout") scene.bud(n as Konva.Group, a, p);
+      if (a.type === "magnify") scene.come(n as Konva.Shape, a.sr > 16 * st.px);
+      // With another there, the picture is dim already.
+      if (a.type === "spotlight" && !scene.anns().some((o) => o.type === "spotlight")) scene.come(n as Konva.Shape, true);
       drawing.node = n;
     }
     annLayer.batchDraw();
@@ -410,6 +469,7 @@ export class Pointer {
 
   onUp = (e: KEvent) => {
     const { st, s, scene, areaTool, text } = this.ed;
+    this.#grip = null;
     if (st.tool === "words") return this.ed.words.up();
     if (areaTool.lift) return areaTool.endLift();
     if (this.ed.cutTool.drag) return this.ed.cutTool.up();
@@ -417,6 +477,9 @@ export class Pointer {
     if (!drawing) return;
     const p = this.#drawnTo(this.pointer(), e.evt);
     scene.guides([]);
+    const shown = scene.slid();
+    const there = scene.budded();
+    const came = scene.came();
     const { kind, x0, y0, points } = drawing;
     drawing.node?.destroy();
     this.drawing = null;
@@ -457,13 +520,22 @@ export class Pointer {
     }
     const a = this.#draft(kind, x0, y0, p, e.evt.shiftKey, points, drawing.strips ?? this.#strips());
     if (kind === "callout" && a?.type === "callout") {
-      text.start("callout", a.x, a.y, null, "", a);
+      // Only a click: it opens beside the spot, out of it.
+      const clicked = a.tail !== "none" && Math.hypot(p.x - x0, p.y - y0) <= 12 * st.px;
+      text.start("callout", a.x, a.y, null, "", a, clicked ? 0 : there, clicked ? { x: x0, y: y0 } : null);
       return;
     }
-    if (a) s.addAnn({ ...a, id: newId() } as Ann);
-    else {
+    if (a) {
+      const id = newId();
+      this.ed.stack.fresh = a.type === "line" && a.stack ? id : null;
+      s.addAnn({ ...a, id } as Ann);
+      scene.settle(id, shown);
+      if (a.type === "magnify" || a.type === "spotlight") scene.arrive(id, came);
+    } else {
       scene.annLayer.batchDraw();
-      scene.uiLayer.batchDraw();
+      // Only a click: on a stack's gap it keeps it.
+      if (kind === "arrow" && this.ed.stack.onGap(p)) this.ed.stack.keep();
+      else scene.renderUi();
     }
   };
 

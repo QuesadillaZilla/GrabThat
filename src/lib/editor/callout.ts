@@ -73,3 +73,27 @@ export function reshaped(a: CalloutAnn, was: Pick<CalloutAnn, "shape" | "points"
   const [m, n] = [half(was), half({ w, h })];
   return { x: a.x + m.x - n.x, y: a.y + m.y - n.y, w, h };
 }
+
+// ---- Coming in ----------------------------------------------------------------------------------
+
+/** Whether a callout is far enough from the first thing it points at to be drawn whole: its box,
+ *  with a little of the tail showing. */
+export function roomy(a: Pick<CalloutAnn, "x" | "y" | "w" | "h" | "tail" | "tails">, px: number): boolean {
+  if (a.tail === "none" || !a.tails.length) return true;
+  const [dx, dy] = [Math.abs(a.tails[0].x - a.x - a.w / 2), Math.abs(a.tails[0].y - a.y - a.h / 2)];
+  const far = Math.hypot(dx, dy);
+  // Where the way to the tip leaves the box.
+  const edge = far * Math.min(dx ? a.w / 2 / dx : Infinity, dy ? a.h / 2 / dy : Infinity);
+  return far > 0 && far >= edge + 10 * px;
+}
+
+/** A new callout on its way in, from 0 (a dot on the end of a thin tail) to 1 (all of it), with its
+ *  middle at `at`. `dot` is how much of the dot there is. */
+export function budding(a: CalloutAnn, by: number, at: { x: number; y: number }, dot = 1): CalloutAnn {
+  const k = 1 - (1 - Math.max(0, Math.min(1, by))) ** 3;
+  const mix = (from: number, to: number) => from + (to - from) * k;
+  const across = Math.max(1, Math.min(a.w, a.h) * 0.3 * dot);
+  const [w, h] = [mix(across, a.w), mix(across, a.h)];
+  // Round while it's a dot, whatever it turns into.
+  return { ...a, shape: k < 0.12 ? "oval" : a.shape, w, h, x: at.x - w / 2, y: at.y - h / 2, size: mix(a.size * 0.35, a.size) };
+}

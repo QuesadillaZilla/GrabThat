@@ -18,14 +18,17 @@ export class TextEditing {
   textArea: HTMLTextAreaElement | undefined = $state();
   /** It has been focused: losing focus before that is the click that opened it, not leaving. */
   ready = false;
+  /** The new callout it goes in is still coming in, so it's hidden, but typing works. */
+  waits = $state(false);
 
   constructor(ed: Ed) {
     this.ed = ed;
   }
 
-  async start(kind: "text" | "callout" | "label", x: number, y: number, id: string | null, value: string, newCallout?: CalloutAnn) {
+  async start(kind: "text" | "callout" | "label", x: number, y: number, id: string | null, value: string, newCallout?: CalloutAnn, there = 1, from: { x: number; y: number } | null = null) {
     const { st, scene } = this.ed;
     st.draftCallout = newCallout ?? null;
+    this.waits = false;
     this.ready = false;
     if (!id) st.panelTab = "tool";
     st.textEdit = { id, kind, x, y, value };
@@ -36,6 +39,8 @@ export class TextEditing {
       n.listening(false);
       scene.uiLayer.add(n as Konva.Group);
       scene.uiLayer.batchDraw();
+      this.waits = true;
+      scene.bloom(n as Konva.Group, st.draftCallout, there, from, () => (this.waits = false));
     }
     await tick();
     // Focus after the click has fully finished, so nothing steals it back.
@@ -63,6 +68,7 @@ export class TextEditing {
     st.textEdit = null;
     const fresh = st.draftCallout;
     st.draftCallout = null;
+    this.waits = false;
     scene.uiLayer.find(".draft-callout").forEach((n) => n.destroy());
     const text = t.value.replace(/\s+$/, "");
     if (!save) return scene.render();

@@ -1,5 +1,6 @@
 // Quick Styles you've saved yourself, kept by the app in a file of their own.
 import { invoke } from "@tauri-apps/api/core";
+import { stackLook } from "./stack";
 import { freeName, NAME_MAX, styleName } from "./styleNames";
 import { readSaved, sameLook, toSave, type Look, type Own, type Saved, type StyledTool } from "./styles";
 
@@ -9,18 +10,22 @@ export class OwnStyles {
 
   constructor() {
     this.#ready = invoke("quick_styles_get").then((d) => {
-      this.items = readSaved(d);
+      const saved = readSaved(d);
+      this.items = saved.arrow ? { ...saved, arrow: saved.arrow.map(stackLook) } : saved;
     });
     this.#ready.catch((e) => console.error("saved styles not read", e));
   }
 
   of = (t: StyledTool): Own[] => this.items[t] ?? [];
 
+  /** One name sets the color of an arrow (stack.ts). */
+  #named = (t: StyledTool, own: Own) => (t === "arrow" ? stackLook(own) : own);
+
   /** Keeps a look under a plain name. Null if it's there already. */
   async add(t: StyledTool, look: Look): Promise<Own | null> {
     await this.#ready; // never save over styles that couldn't be read
     if (this.of(t).some((o) => sameLook(o.look, look))) return null;
-    const own = { name: freeName(styleName(t, look), this.of(t).map((o) => o.name)), look };
+    const own = this.#named(t, { name: freeName(styleName(t, look), this.of(t).map((o) => o.name)), look });
     await this.#set(t, [...this.of(t), own]);
     return own;
   }
@@ -41,7 +46,7 @@ export class OwnStyles {
     await this.#ready;
     const name = to.trim().slice(0, NAME_MAX);
     if (!name || name === own.name) return own;
-    const next = { ...own, name };
+    const next = this.#named(t, { ...own, name });
     await this.#set(t, this.of(t).map((o) => (o === own ? next : o)));
     return next;
   }

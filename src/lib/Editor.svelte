@@ -22,7 +22,7 @@
   import WindowButtons from "./WindowButtons.svelte";
   import { createEditor } from "./editor/ed.svelte";
   import { onKey, onKeyUp } from "./editor/keymap";
-  import { CORNERS_HINT, DROP_HINT, HINTS, PAN_HINT, TOOLS } from "./editor/tools";
+  import { CORNERS_HINT, DROP_HINT, GAP_HINT, HINTS, PAN_HINT, stackHint, TOOLS } from "./editor/tools";
   import OutputMenu from "./editor/OutputMenu.svelte";
   import RecentTray from "./editor/RecentTray.svelte";
   import TagButton from "./editor/TagButton.svelte";
@@ -32,6 +32,8 @@
   import ColorMixer from "./editor/ColorMixer.svelte";
   import Dropper from "./editor/Dropper.svelte";
   import CanvasEdge from "./editor/CanvasEdge.svelte";
+  import { levels } from "./editor/stack";
+  import StackHowTo from "./editor/StackHowTo.svelte";
   import TextOverlay from "./editor/TextOverlay.svelte";
   import ZoomMenu from "./editor/ZoomMenu.svelte";
   import Toolbar from "./editor/Toolbar.svelte";
@@ -61,7 +63,7 @@
   $effect(() => {
     if (!past) panned = false;
   });
-  const hint = $derived(ed.colors.dropping ? DROP_HINT : past && !panned ? PAN_HINT : st.tool !== "shape" && st.corners ? CORNERS_HINT : HINTS[st.tool]);
+  const hint = $derived(ed.colors.dropping ? DROP_HINT : past && !panned ? PAN_HINT : st.tool !== "shape" && st.corners ? CORNERS_HINT : st.tool === "arrow" && ed.stack.drawing ? (ed.stack.gap ? GAP_HINT : stackHint(levels(st.doc.anns))) : HINTS[st.tool]);
 
   $effect(() => {
     ws.hasElement = !!st.selected;
@@ -343,6 +345,7 @@
     {#if st.tall}<TallMap {ed} />{/if}
 
     <SidePanel {ed} />
+    {#if ed.stack.teaching}<StackHowTo found={ed.stack.teaching === "found"} onclose={() => (ed.stack.teaching = null)} onstart={ed.stack.start} />{/if}
     {#if ed.colors.mixing && ed.colors.target}<ColorMixer {ed} />{/if}
   </div>
 

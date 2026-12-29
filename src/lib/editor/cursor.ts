@@ -3,13 +3,14 @@
 import Konva from "konva";
 import { cursorCss, savedCursors, watchCursors, type CursorName, type CursorStyle } from "../cursors";
 import type { Ed } from "./ed.svelte";
-import { stepLabel } from "./render";
+import type { LineAnn } from "./doc";
+import { labelBox, stepLabel } from "./render";
 import { inMask } from "./selection";
 
 /** The way a transformer's handle pulls, in degrees, before the item is turned. */
 const WAY: Record<string, number> = { "middle-left": 0, "middle-right": 0, "top-left": 45, "bottom-right": 45, "top-center": 90, "bottom-center": 90, "top-right": 135, "bottom-left": 135 };
 
-export type Does = "item" | "resize" | "turn";
+export type Does = "item" | "resize" | "turn" | "press";
 
 export class Cursor {
   ed: Ed;
@@ -65,8 +66,17 @@ export class Cursor {
     if (st.spaceHeld) return this.#draw("hand");
     const tool = st.tool;
     if (tool === "words") return ed.words.cursor(ptr.pointer());
+    const p = ptr.pointer();
+    const gap: LineAnn | null = node?.getAttr("ann")?.gap ? node.getAttr("ann") : null;
+    // A tolerance stack's gap goes away from its arrows and back, and its label anywhere.
+    if (gap && (node!.getLayer() === scene.uiLayer || ptr.annAt(node!, p))) {
+      const b = labelBox(gap);
+      const label = b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+      return label ? this.#draw("item") : this.#draw("resize", gap.gap!.flat ? 90 : 0);
+    }
     if (node?.getLayer() === scene.uiLayer) {
       const does: Does | undefined = node.getAttr("does");
+      if (does === "press") return "pointer";
       if (does) return this.#draw(does, 0);
       const name = node.name().split(" ")[0];
       if (name === "rotater") return this.#draw("turn");
@@ -74,7 +84,6 @@ export class Cursor {
     }
     // These work on the whole picture, and a shape's corners go anywhere.
     if (tool === "crop" || tool === "cut" || st.polyPts) return this.#draw(tool);
-    const p = ptr.pointer();
     if (tool === "area" && st.area && inMask(st.area, st.area.mask, p.x, p.y)) return this.#draw("item");
     return this.#draw(node && ptr.annAt(node, p) ? "item" : tool);
   }

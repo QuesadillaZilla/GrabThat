@@ -31,8 +31,8 @@ export const LEN = new Set(["width", "size", "outlineWidth", "space"]);
 export const HINTS: Partial<Record<Tool, string>> = {
   select: "Click to select · ⇧-click or drag a box for several · drag to move, ⌘ to skip snapping · double-click text to edit",
   area: "Drag to select part of the image (⇧ for a square or circle) · drag inside to move it · ⌫ deletes · ⌘C copies",
-  arrow: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label",
-  line: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label",
+  arrow: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label, drag it off the line",
+  line: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label, drag it off the line",
   shape: "Drag to draw · ⇧ for a square or circle",
   text: "Click to type",
   callout: "Drag from what you're pointing at to where the bubble goes, or just click",
@@ -50,6 +50,12 @@ export const HINTS: Partial<Record<Tool, string>> = {
 
 /** Shown instead of a tool's tip once you zoom in past the edges, until you move around. */
 export const CORNERS_HINT = "Click each corner · click the first one or press Return to close it · esc to cancel";
+/** Shown for the arrow in Tolerance Stack mode. */
+/** `flat`: the way its first arrow set, if there's one. */
+export const stackHint = (flat: boolean | null) =>
+  (flat === null ? "Drag up, down, left or right · up and right are +, down and left are −" : flat ? "Drag left or right, like the first arrow · right is +, left is −" : "Drag up or down, like the first arrow · up is +, down is −") + " · each arrow is the next letter";
+/** Shown while its gap is offered. */
+export const GAP_HINT = "Draw the next arrow, or click or drag the gap to keep it";
 /** Shown while the dropper is in hand. */
 export const DROP_HINT = "Click to pick a color · ⌥-click copies its code · esc cancels";
 export const PAN_HINT = "Hold Space and drag to move around the picture";

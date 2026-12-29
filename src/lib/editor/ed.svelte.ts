@@ -13,6 +13,7 @@ import { RecentList } from "./recent.svelte";
 import { Scene } from "./scene.svelte";
 import { OwnStamps } from "./ownStamps.svelte";
 import { OwnStyles } from "./ownStyles.svelte";
+import { StackMode } from "./stackMode.svelte";
 import type { Session } from "./session.svelte";
 import { EditorState, sameRect } from "./state.svelte";
 import { TextEditing } from "./text.svelte";
@@ -37,6 +38,8 @@ export type Ed = {
   recent: RecentList;
   /** Quick Styles saved by the user. */
   own: OwnStyles;
+  /** Tolerance Stack mode. */
+  stack: StackMode;
   /** The color picker and the dropper. */
   colors: Colors;
   /** Stamps added by the user. */
@@ -62,6 +65,7 @@ export function createEditor(): Ed {
   ed.io = new Persistence(ed);
   ed.recent = new RecentList(ed);
   ed.own = new OwnStyles();
+  ed.stack = new StackMode(ed);
   ed.colors = new Colors(ed);
   ed.ownStamps = new OwnStamps(ed.io.fetchPicture);
 

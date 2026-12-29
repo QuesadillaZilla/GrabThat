@@ -77,6 +77,17 @@ export type LineAnn = Look & Partial<LineLabel> & {
   startSize?: number;
   /** Line gets thicker towards the end, like a brush stroke. */
   taper: boolean;
+  /** Where the label was dragged to, from the line's middle. Without these it finds its own place
+   *  (labelSpot.ts). */
+  lx?: number | null;
+  ly?: number | null;
+  /** Which of a tolerance stack's arrows it is, from 1 (stack.ts). */
+  stack?: number;
+  /** What it measures, for the stack's table. It isn't on the picture. */
+  note?: string;
+  /** It's that stack's gap (stackGap.ts): what it goes from and to, whether it's level, where across
+   *  it would be by itself, how far off that it was moved, and how it's worked out (`How`). */
+  gap?: { from: { x: number; y: number }; to: { x: number; y: number }; flat: boolean; at: number; off: number; math?: boolean; says?: "result" | "formula" | "off"; way?: "worst" | "rss" | "rss2" };
 };
 
 export type ShapeKind = "rect" | "rounded" | "ellipse" | "polygon";

@@ -2,6 +2,7 @@
 // annotation from the node's `ann` attribute, so a drag handle can update it live with
 // `node.setAttr("ann", ...)` before the change is committed to the document.
 
+import { beside, centerAt, leaderTo, reach } from "./labelSpot";
 import { ART_LINE, STAMP_COLOR, stampOf } from "./stamps";
 import { around, clearOf, foldOf, headOf, wordsOf } from "./callout";
 import { shadowRoom, shadowVec } from "./shadow";
@@ -145,6 +146,12 @@ function headLen(kind: Head, w: number, s: number) {
 
 const barWidth = (w: number) => Math.max(1.5, w * 0.8);
 
+/** How far in from the end of the line a head goes. */
+function headDepth(kind: Head, w: number, s: number) {
+  const L = headLen(kind, w, s);
+  return kind === "bar" ? barWidth(w) : kind === "open" ? L * 0.9 + w / 2 : kind === "ring" ? L * 0.8 + w * 0.3 : L;
+}
+
 /** How far the line stops short of its end so it doesn't poke through the head. */
 function trimFor(kind: Head, w: number, s: number) {
   const L = headLen(kind, w, s);
@@ -154,7 +161,7 @@ function trimFor(kind: Head, w: number, s: number) {
     case "triangle":
       return L * 0.9;
     case "open":
-      return w * 0.4;
+      return w / 2;
     case "ring":
       return L;
     case "circle":
@@ -162,8 +169,8 @@ function trimFor(kind: Head, w: number, s: number) {
     case "diamond":
       return L * 0.6;
     case "bar":
-      // The line's round end is level with the bar's far side.
-      return Math.max(0, (w - barWidth(w)) / 2);
+      // The line's round end is level with the bar's outer edge.
+      return Math.max(w, barWidth(w)) / 2;
     default:
       return 0;
   }
@@ -182,12 +189,15 @@ function drawHead(c: CanvasRenderingContext2D, tip: Point, d: Point, kind: Head,
   c.beginPath();
   switch (kind) {
     case "arrow": {
-      const pts = [at(0, 0), at(L, L * 0.62), at(L * 0.72, 0), at(L, -L * 0.62)];
+      // A thin stroke in the same colour rounds the tip slightly. Its outer edge is where the
+      // line ends, so the tip you see is what lines up with things.
+      const round = Math.max(1, w * 0.25);
+      const r = round / 2;
+      const pts = [at(r, 0), at(L + r, L * 0.62), at(L * 0.72 + r, 0), at(L + r, -L * 0.62)];
       pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
       c.closePath();
       c.fill();
-      // A thin stroke in the same colour rounds the tip slightly.
-      c.lineWidth = Math.max(1, w * 0.25);
+      c.lineWidth = round;
       c.stroke();
       break;
     }
@@ -201,7 +211,8 @@ function drawHead(c: CanvasRenderingContext2D, tip: Point, d: Point, kind: Head,
     case "open": {
       const a = at(L * 0.9, L * 0.6);
       const b = at(L * 0.9, -L * 0.6);
-      const t = at(w * 0.3, 0);
+      // Its round corner ends where the line does.
+      const t = at(w / 2, 0);
       c.moveTo(a.x, a.y);
       c.lineTo(t.x, t.y);
       c.lineTo(b.x, b.y);
@@ -233,11 +244,13 @@ function drawHead(c: CanvasRenderingContext2D, tip: Point, d: Point, kind: Head,
       break;
     }
     case "bar": {
-      const a = at(0, L);
-      const b = at(0, -L);
+      // Its outer edge is where the line ends, so that's what lines up with things.
+      const t = barWidth(w);
+      const a = at(t / 2, L);
+      const b = at(t / 2, -L);
       c.moveTo(a.x, a.y);
       c.lineTo(b.x, b.y);
-      c.lineWidth = barWidth(w);
+      c.lineWidth = t;
       c.stroke();
       break;
     }
@@ -250,45 +263,106 @@ const quad = (p0: Point, c: Point, p1: Point, t: number) => ({
   y: (1 - t) * (1 - t) * p0.y + 2 * (1 - t) * t * c.y + t * t * p1.y,
 });
 
-type LineLook = Pick<LineAnn, "x1" | "y1" | "x2" | "y2" | "cx" | "cy" | "width" | "dash" | "start" | "end" | "headSize" | "startSize" | "taper" | "color" | "shadow"> & Partial<LineLabel>;
+type LineLook = Pick<LineAnn, "x1" | "y1" | "x2" | "y2" | "cx" | "cy" | "width" | "dash" | "start" | "end" | "headSize" | "startSize" | "taper" | "color" | "shadow" | "lx" | "ly"> & Partial<LineLabel> & { /** How far a label is on its way from the line (0) to beside it (1), while it slides. */ side?: number; /** How much of it shows, from 0 to 1, while it comes in. */ pop?: number };
 
 let measuring: CanvasRenderingContext2D | undefined;
 const labelFont = (a: LineLook, size: number) => `${a.italic ? "italic " : ""}${a.bold ? "bold" : "normal"} ${size}px ${fontCss(a.font ?? "system")}`;
 
-/** Where a line's label goes, level over the line's middle, and the size of its words. Too big for
- *  a short line, it's drawn smaller, so both ends still show. Null without a label. */
+const depths = (a: LineLook) => [headDepth(a.start, a.width, a.startSize ?? a.headSize), headDepth(a.end, a.width, a.headSize)];
+/** Where a line's label belongs: the middle of the line between its heads. Without a label, just
+ *  the line's middle. */
+export function lineCenter(a: LineLook): Point {
+  if (!hasLabel(a)) return lineMid(a);
+  const [start, end] = depths(a);
+  const t = centerAt(Math.hypot(a.x2 - a.x1, a.y2 - a.y1), start, end);
+  const c = a.cx != null && a.cy != null ? { x: a.cx, y: a.cy } : lineMid(a);
+  return quad({ x: a.x1, y: a.y1 }, c, { x: a.x2, y: a.y2 }, t);
+}
+/** The label's own size, and whether the line is long enough to have it on it with both ends showing. */
+function labelRoom(a: LineLook) {
+  const c = (measuring ??= document.createElement("canvas").getContext("2d")!);
+  const size = a.size ?? a.width * 4.8;
+  c.font = labelFont(a, size);
+  const words = c.measureText(a.text!).width / size;
+  const [w, h] = [size * (a.label === "words" ? words + 0.5 : Math.max(1.86, words + (a.label === "pill" ? 1.2 : 0.78))), size * 1.86];
+  const d = unit(a.x2 - a.x1, a.y2 - a.y1);
+  const heads = [headLen(a.start, a.width, a.startSize ?? a.headSize), headLen(a.end, a.width, a.headSize)];
+  const [start, end] = depths(a);
+  const room = (Math.hypot(a.x2 - a.x1, a.y2 - a.y1) - start - end) / 2 - a.width;
+  /** How far the ends go to the sides. */
+  const wide = Math.max(a.width / 2, ...[a.start, a.end].map((k, i) => heads[i] * (k === "bar" ? 1 : 0.6)));
+  return { size, w, h, d, wide, fits: room >= reach(w, h, d) };
+}
+/** Whether a label is off its line by itself, as the line is too short for it. */
+export const labelAside = (a: LineLook) => hasLabel(a) && a.lx == null && !labelRoom(a).fits;
+
+/** Where a line's label goes, level, and the size of its words: on the line's middle, beside a line
+ *  that's too short for it, or where it was dragged to. Null without a label. */
 export function labelBox(a: LineLook): (Rect & { size: number }) | null {
   if (!hasLabel(a)) return null;
-  const c = (measuring ??= document.createElement("canvas").getContext("2d")!);
-  const set = a.size ?? a.width * 4.8;
-  c.font = labelFont(a, set);
-  const words = c.measureText(a.text!).width / set;
-  const [w, h] = [a.label === "words" ? words + 0.5 : Math.max(1.86, words + (a.label === "pill" ? 1.2 : 0.78)), 1.86];
-  const d = unit(a.x2 - a.x1, a.y2 - a.y1);
-  const room = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) / 2 - Math.max(headLen(a.start, a.width, a.startSize ?? a.headSize), headLen(a.end, a.width, a.headSize)) - a.width * 1.5;
-  const size = Math.max(set * 0.3, Math.min(set, Math.max(0, room) / reach(w, h, d)));
-  const m = lineMid(a);
-  return { x: m.x - (w * size) / 2, y: m.y - (h * size) / 2, w: w * size, h: h * size, size };
+  const { size, w, h, d, wide, fits } = labelRoom(a);
+  const side = a.side ?? (fits ? 0 : 1);
+  const o = a.lx != null && a.ly != null ? { x: a.lx, y: a.ly } : side ? beside(d, w, h, wide + size * 0.9) : { x: 0, y: 0 };
+  const k = a.lx != null ? 1 : side;
+  const m = lineCenter(a);
+  return { x: m.x + o.x * k - w / 2, y: m.y + o.y * k - h / 2, w, h, size };
 }
-/** How far a box goes from its middle, along `d`. */
-const reach = (w: number, h: number, d: Point) => Math.min(w / 2 / (Math.abs(d.x) || 1e-9), h / 2 / (Math.abs(d.y) || 1e-9));
 /** How far a line's handles have to be from its middle to be off its label. */
 export function labelReach(a: LineAnn): number {
   const b = labelBox(a);
+  if (!b || leaderTo(lineCenter(a), b)) return 0;
   const d = unit(a.x2 - a.x1, a.y2 - a.y1);
-  return b ? reach(b.w, b.h, { x: -d.y, y: d.x }) : 0;
+  return reach(b.w, b.h, { x: -d.y, y: d.x });
+}
+/** Where the label's middle is, from the line's. */
+export function labelOffset(a: LineAnn): Point | null {
+  const b = labelBox(a);
+  const m = lineCenter(a);
+  return b && { x: b.x + b.w / 2 - m.x, y: b.y + b.h / 2 - m.y };
+}
+/** The dot a label's leader starts from, and that a label on the line grows out of. */
+const dotRadius = (w: number, size: number) => Math.max(w * 0.9, size * 0.16);
+
+type LabelLook = Rect & { size: number; /** How round its corners are. */ round: number; /** How much its box and its words show. */ alpha: number; ink: number; /** What's left of the dot, for words without a box. */ dot: number };
+/** A line's label as it's drawn: whole, or while it comes in. On the line, a dot appears and swells
+ *  into it. Going off beside the line, it grows on its way. None before it does. */
+function labelLook(a: LineLook): LabelLook | null {
+  const b = labelBox(a);
+  const pop = a.pop ?? 1;
+  if (!b || pop <= 0) return null;
+  const round = a.label === "pill" ? b.h / 2 : b.size * (a.label === "square" ? 0.05 : 0.27);
+  if (pop >= 1) return { ...b, round, alpha: 1, ink: 1, dot: 0 };
+  const sized = (w: number, h: number) => ({ x: b.x + (b.w - w) / 2, y: b.y + (b.h - h) / 2, w, h });
+  if (a.side) {
+    const k = 0.6 + 0.4 * pop;
+    return { ...sized(b.w * k, b.h * k), size: b.size * k, round: round * k, alpha: pop, ink: 1, dot: 0 };
+  }
+  const part = (from: number, to: number) => Math.max(0, Math.min(1, (pop - from) / (to - from)));
+  const out = (t: number) => 1 - (1 - t) ** 3;
+  const mix = (u: number, v: number, t: number) => u + (v - u) * t;
+  // A little bigger than the leader's, to stand out from the line while it's there.
+  const dot = dotRadius(a.width, b.size) * 1.3 * out(part(0, 0.4));
+  const swell = out(part(0.35, 1));
+  return { ...sized(mix(dot * 2, b.w, swell), mix(dot * 2, b.h, swell)), size: b.size, round: mix(dot, round, swell), alpha: 1, ink: part(0.6, 1), dot: dot * (1 - swell) };
 }
 /** The color of a label's words. */
 export const labelInk = (a: LineLook) => a.textColor ?? (a.label === "words" ? a.color : inkOn(a.fill ?? a.color));
 
-function drawLabel(c: CanvasRenderingContext2D, a: LineLook, b: Rect & { size: number }) {
+function drawLabel(c: CanvasRenderingContext2D, a: LineLook, b: LabelLook) {
   c.setLineDash([]);
   if (a.label !== "words") {
     c.fillStyle = a.fill ?? a.color;
     c.beginPath();
-    c.roundRect(b.x, b.y, b.w, b.h, a.label === "pill" ? b.h / 2 : b.size * (a.label === "square" ? 0.05 : 0.27));
+    c.roundRect(b.x, b.y, b.w, b.h, b.round);
+    c.fill();
+  } else if (b.dot) {
+    c.fillStyle = a.color;
+    c.beginPath();
+    c.arc(b.x + b.w / 2, b.y + b.h / 2, b.dot, 0, Math.PI * 2);
     c.fill();
   }
+  if (!b.ink) return;
+  c.globalAlpha *= b.ink;
   c.font = labelFont(a, b.size);
   c.fillStyle = labelInk(a);
   c.textAlign = "center";
@@ -393,7 +467,7 @@ function drawLineBody(c: CanvasRenderingContext2D, a: LineLook) {
   const q2 = { x: p2.x - dEnd.x * t2, y: p2.y - dEnd.y * t2 };
 
   const cp = ctrl ?? { x: (q1.x + q2.x) / 2, y: (q1.y + q2.y) / 2 };
-  const box = labelBox(a);
+  const box = labelLook(a);
   // Behind a see-through box the line would show.
   const open = box && (a.label === "words" || (a.fill ?? a.color).length > 7);
   const gap = open ? (a.label === "words" ? { ...box, y: box.y + box.h * 0.08, h: box.h * 0.84 } : box) : null;
@@ -442,7 +516,43 @@ function drawLineBody(c: CanvasRenderingContext2D, a: LineLook) {
   }
   drawHead(c, p2, dEnd, a.end, w, s2, a.color);
   drawHead(c, p1, dStart, a.start, a.taper ? w * 0.5 : w, s1, a.color);
-  if (box) drawLabel(c, a, box);
+  if (box) {
+    const m = lineCenter(a);
+    const to = leaderTo(m, box);
+    if (to) {
+      c.setLineDash([]);
+      c.lineCap = "round";
+      c.lineWidth = Math.max(w * 0.4, box.size * 0.08);
+      c.beginPath();
+      c.moveTo(m.x, m.y);
+      c.lineTo(to.x, to.y);
+      c.stroke();
+      c.beginPath();
+      c.arc(m.x, m.y, dotRadius(w, box.size), 0, Math.PI * 2);
+      c.fill();
+    }
+    c.save();
+    c.globalAlpha *= box.alpha;
+    drawLabel(c, a, box);
+    c.restore();
+  }
+  c.restore();
+}
+
+/** Thin dashes from a tolerance stack's gap to the ends it measures, where it isn't level with them. */
+function drawReach(c: CanvasRenderingContext2D, a: LineAnn, px: number) {
+  const { from, to } = a.gap!;
+  c.save();
+  c.strokeStyle = a.color;
+  c.lineWidth = Math.max(px, a.width * 0.25);
+  c.setLineDash([4 * px, 3 * px]);
+  c.beginPath();
+  for (const [p, x, y] of [[from, a.x1, a.y1], [to, a.x2, a.y2]] as const) {
+    if (Math.hypot(p.x - x, p.y - y) < a.width) continue;
+    c.moveTo(p.x, p.y);
+    c.lineTo(x, y);
+  }
+  c.stroke();
   c.restore();
 }
 
@@ -456,7 +566,11 @@ function lineNode(a: LineAnn, r: RenderCtx) {
     stroke: a.color,
     strokeWidth: a.width,
     hitStrokeWidth: Math.max(a.width * 3, 14 * r.px),
-    sceneFunc: (ctx, shape) => drawLine(raw(ctx), shape.getAttr("ann") as LineAnn, r.px),
+    sceneFunc: (ctx, shape) => {
+      const l = shape.getAttr("ann") as LineAnn;
+      if (l.gap) drawReach(raw(ctx), l, r.px);
+      drawLine(raw(ctx), l, r.px);
+    },
     hitFunc: (ctx, shape) => {
       const l = shape.getAttr("ann") as LineAnn;
       ctx.beginPath();
@@ -968,6 +1082,9 @@ export function stampNode(a: { id?: string; x: number; y: number; size: number; 
 
 /** Every spotlight on the picture shares one dimmed background, with a hole for each. The last of
  *  them draws it, from where they all are now, so it's right while one is dragged or pulled. */
+/** How much of a new magnifier or spotlight is there, from 0 to 1, while it comes in (`Scene.come`). */
+const there = (shape: Konva.Shape): number => shape.getAttr("there") ?? 1;
+
 function spotlightNode(a: SpotlightAnn, r: RenderCtx) {
   return new Konva.Shape({
     id: a.id,
@@ -1001,6 +1118,8 @@ function spotlightNode(a: SpotlightAnn, r: RenderCtx) {
           c.clip("evenodd");
         }
       }
+      // A new one dims the picture little by little.
+      c.globalAlpha *= there(shape);
       if (a.blur > 0 && r.base) {
         c.filter = `blur(${a.blur * r.px * scaleOf(c)}px)`;
         c.drawImage(r.base, r.at?.x ?? 0, r.at?.y ?? 0);
@@ -1034,9 +1153,12 @@ function magnifyNode(a: MagnifyAnn, r: RenderCtx) {
     fill: "black",
     sceneFunc: (ctx, shape) => {
       const m = shape.getAttr("ann") as MagnifyAnn;
-      const Rr = m.sr * m.zoom;
+      const Rr = m.sr * (1 + (m.zoom - 1) * there(shape));
       const c = raw(ctx);
       const S = { x: m.sx - shape.x(), y: m.sy - shape.y() };
+      // The view, which slides out of the source while it's new.
+      const k = there(shape);
+      const V = { x: S.x * (1 - k), y: S.y * (1 - k) };
       const outline = (cx: number, cy: number, rad: number) => {
         c.beginPath();
         if (m.shape === "circle") c.arc(cx, cy, rad, 0, Math.PI * 2);
@@ -1048,14 +1170,14 @@ function magnifyNode(a: MagnifyAnn, r: RenderCtx) {
       c.save();
       c.strokeStyle = m.color;
       c.lineWidth = Math.max(1, m.width * 0.5);
-      if (m.connect) {
+      if (m.connect && k > 0) {
         // Lines along the outer tangents between the source and the view.
-        const d = unit(-S.x, -S.y);
+        const d = unit(V.x - S.x, V.y - S.y);
         const n = { x: -d.y, y: d.x };
         c.beginPath();
         for (const sgn of [1, -1]) {
           c.moveTo(S.x + n.x * m.sr * sgn, S.y + n.y * m.sr * sgn);
-          c.lineTo(n.x * Rr * sgn, n.y * Rr * sgn);
+          c.lineTo(V.x + n.x * Rr * sgn, V.y + n.y * Rr * sgn);
         }
         c.stroke();
       }
@@ -1063,22 +1185,23 @@ function magnifyNode(a: MagnifyAnn, r: RenderCtx) {
       outline(S.x, S.y, m.sr);
       c.stroke();
       c.setLineDash([]);
+      if (k <= 0) return c.restore();
       if (m.shadow) {
         rawShadow(c, m.shadow, r.px);
-        outline(0, 0, Rr);
+        outline(V.x, V.y, Rr);
         c.fillStyle = "#000";
         c.fill();
         rawShadow(c, false, r.px);
       }
       if (r.base) {
         c.save();
-        outline(0, 0, Rr);
+        outline(V.x, V.y, Rr);
         c.clip();
         c.imageSmoothingEnabled = m.zoom < 3;
-        c.drawImage(r.base, m.sx - m.sr - (r.at?.x ?? 0), m.sy - m.sr - (r.at?.y ?? 0), m.sr * 2, m.sr * 2, -Rr, -Rr, Rr * 2, Rr * 2);
+        c.drawImage(r.base, m.sx - m.sr - (r.at?.x ?? 0), m.sy - m.sr - (r.at?.y ?? 0), m.sr * 2, m.sr * 2, V.x - Rr, V.y - Rr, Rr * 2, Rr * 2);
         c.restore();
       }
-      outline(0, 0, Rr);
+      outline(V.x, V.y, Rr);
       c.lineWidth = m.width;
       c.stroke();
       c.restore();
@@ -1106,8 +1229,14 @@ export function boxOf(a: Ann, px: number): Rect {
 }
 
 /** The box an item is lined up by: what you see of it, turned or not. A callout goes by its
- *  body, since its tail can point anywhere. */
-export const lineBox = (a: Ann, px: number): Rect => (a.type === "callout" ? turnedBox(a) : boxOf(a, px));
+ *  body, since its tail can point anywhere, and a line without a label that's off it. */
+export const lineBox = (a: Ann, px: number): Rect =>
+  a.type === "callout" ? turnedBox(a) : boxOf(a.type === "line" && leads(a) ? { ...a, label: "none" } : a, px);
+/** Whether a line's label is off it, with a leader. */
+const leads = (a: LineAnn) => {
+  const b = labelBox(a);
+  return !!b && !!leaderTo(lineCenter(a), b);
+};
 
 /** Everything an annotation draws on, with room to spare for its shadow, line and heads. Null when
  *  that can't be told: a spotlight dims the whole page, a magnifier reaches back to its source. */

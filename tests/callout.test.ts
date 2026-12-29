@@ -14,7 +14,7 @@ registerHooks({
     }
   },
 });
-const { around, clearOf, foldOf, reshaped, SPACE_MOST, spaceFor, wordsOf } = await import("../src/lib/editor/callout.ts");
+const { around, budding, clearOf, foldOf, reshaped, roomy, SPACE_MOST, spaceFor, wordsOf } = await import("../src/lib/editor/callout.ts");
 const { upgradeDoc } = await import("../src/lib/editor/doc.ts");
 const { defaultStyles, readSaved } = await import("../src/lib/editor/styles.ts");
 
@@ -77,5 +77,33 @@ test("a folded note's corner stays small on a big note, and its box fits either 
     const a = { shape: "folded", points: "r", size };
     const box = around(a, 200, 90);
     near(clearOf({ ...a, ...box }).h, 90, `size ${size}`);
+  }
+});
+
+test("a new callout is whole once some of its tail shows, and one without a tail always", () => {
+  const at = (x, y, tail = "wedge") => ({ x: x - 50, y: y - 20, w: 100, h: 40, tail, tails: [{ x: 0, y: 0 }] });
+  assert.equal(roomy(at(0, 0), 1), false, "on the spot");
+  assert.equal(roomy(at(55, 0), 1), false, "beside it, with no tail to see");
+  assert.equal(roomy(at(61, 0), 1), true);
+  assert.equal(roomy(at(0, -31), 1), true, "it's less tall than wide");
+  assert.equal(roomy(at(0, 0, "none"), 1), true);
+});
+
+test("a new callout grows from a dot to just what it will be, around the same middle", () => {
+  for (const shape of SHAPES) {
+    const a = { shape, points: "r", size: 20, x: 100, y: 50, w: 120, h: 50, tails: [{ x: 0, y: 0 }] };
+    const at = { x: 160, y: 75 };
+    assert.deepEqual(budding(a, 1, at), a);
+    let was = 0;
+    for (const by of [0, 0.2, 0.5, 0.9]) {
+      const b = budding(a, by, at);
+      near(b.x + b.w / 2, 160, shape);
+      near(b.y + b.h / 2, 75, shape);
+      assert.ok(b.w > was && b.w < a.w && b.h < a.h, shape);
+      assert.deepEqual(b.tails, a.tails);
+      was = b.w;
+    }
+    const dot = budding(a, 0, at);
+    near(dot.w, dot.h, "a dot is round");
   }
 });

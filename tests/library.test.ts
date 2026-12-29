@@ -3,22 +3,10 @@
 process.env.TZ = "America/New_York";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cardRow, dateLabel, dayAt, dayKey, dayLabel, fileSize, givenName, groupByDay, monthGrid, nameOf, ordered, periodRange, snippetParts } from "../src/lib/library.ts";
+import { cardRow, dateLabel, dayAt, dayKey, dayLabel, fileSize, givenName, groupByDay, monthGrid, nameOf, ordered, snippetParts } from "../src/lib/library.ts";
 
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
 const NOW = at(2026, 12, 22, 9);
-
-test("periods cover whole local days, months and years", () => {
-  assert.deepEqual(periodRange("2026-12-21"), [at(2026, 12, 21, 0), at(2026, 12, 22, 0)]);
-  // December runs into January of the next year.
-  assert.deepEqual(periodRange("2026-12"), [at(2026, 12, 1, 0), at(2027, 1, 1, 0)]);
-  assert.deepEqual(periodRange("2026"), [at(2026, 1, 1, 0), at(2027, 1, 1, 0)]);
-  // The day the clocks go forward is 23 hours long, and still one period.
-  const [from, to] = periodRange("2026-03-08");
-  assert.equal(to - from, 23 * 3600000);
-  // Leap day.
-  assert.deepEqual(periodRange("2028-02-29"), [at(2028, 2, 29, 0), at(2028, 3, 1, 0)]);
-});
 
 test("day labels: today, yesterday, then the date", () => {
   const date = (t, year?) => new Date(t).toLocaleDateString(undefined, { month: "long", day: "numeric", year });

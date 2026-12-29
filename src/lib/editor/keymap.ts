@@ -110,6 +110,7 @@ const RULES: Rule[] = [
       ed.scene.renderUi();
     },
   },
+  { key: "Enter", when: (ed) => !!ed.stack.gap, run: (ed) => ed.stack.keep() },
   {
     key: "Enter",
     when: (ed) => ed.st.single?.type === "text" || ed.st.single?.type === "callout" || ed.st.single?.type === "line",

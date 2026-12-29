@@ -67,6 +67,12 @@ pub async fn editor_save_project(app: AppHandle, id: u64, doc: serde_json::Value
     editor::save_project(&app, id, doc, ask)
 }
 
+/// Saves a tolerance stack as a spreadsheet, from a raw body (`editor::Sheet`). Async so the save dialog never blocks the main thread.
+#[tauri::command]
+pub async fn stack_export(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    editor::save_sheet(&app, &request)
+}
+
 #[tauri::command]
 pub async fn editor_open(app: AppHandle, path: Option<std::path::PathBuf>) -> Result<bool, String> {
     editor::open_file(&app, path)

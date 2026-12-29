@@ -1,9 +1,10 @@
 <script lang="ts">
   // The Library sidebar's Timeline: a month at a time, days with more captures in a deeper blue.
-  // Picking a day, the month or the year shows only that; picking it again shows everything.
+  // Picking a day, the month or the year scrolls the captures to it. A ring is around the day
+  // being looked at, and moves along as they scroll; today's is blue.
   import { dayKey, monthGrid } from "./library";
 
-  let { days, chosen, pick }: { days: [string, number][]; chosen: string | null; pick: (key: string | null) => void } = $props();
+  let { days, viewing, go }: { days: [string, number][]; viewing: string | null; go: (key: string) => void } = $props();
 
   const date = (key: string) => {
     const [y, m, d = 1] = key.split("-").map(Number);
@@ -26,9 +27,14 @@
   /** The months to step through, oldest first: this one, and those with captures. */
   const months = $derived([...new Set([today, ...days.map((d) => d[0])].map((d) => d.slice(0, 7)))].sort());
   let turned = $state<string | null>(null);
-  /** The month in view: the one turned to, or the chosen day's, or this one. */
+  // Scrolling on to another day brings its month back.
+  $effect.pre(() => {
+    void viewing;
+    turned = null;
+  });
+  /** The month in view: the one turned to, or that of the day being looked at, or this one. */
   const month = $derived.by(() => {
-    const want = turned ?? (chosen && chosen.length > 4 ? chosen.slice(0, 7) : null);
+    const want = turned ?? viewing?.slice(0, 7);
     return want && months.includes(want) ? want : today.slice(0, 7);
   });
   const at = $derived(months.indexOf(month));
@@ -45,7 +51,13 @@
       ? `${say(over, { weekday: "short", month: "short", day: "numeric" })} · ${captures(has(over))}`
       : `${captures(total)} in ${name}`,
   );
-  const choose = (key: string) => pick(chosen === key ? null : key);
+  const grid = $derived(monthGrid(month, weekStart));
+  /** Where the ring is, in places from the first; -1 when that day is in another month. */
+  const ring = $derived(viewing ? grid.indexOf(viewing) : -1);
+  function choose(key: string) {
+    turned = null;
+    go(key);
+  }
   function turn(by: number) {
     turned = months[at + by] ?? month;
     over = null;
@@ -59,23 +71,22 @@
 {/snippet}
 
 <div class="top">
-  <button class={["name", { on: chosen === month }]} aria-pressed={chosen === month} title="Show all of {name}" onclick={() => choose(month)}>{name}</button>
-  <button class={["name", "year", { on: chosen === year }]} aria-pressed={chosen === year} title="Show all of {year}" onclick={() => choose(year)}>{year}</button>
+  <button class="name" title="Go to {name}" onclick={() => choose(month)}>{name}</button>
+  <button class="name year" title="Go to {year}" onclick={() => choose(year)}>{year}</button>
   <span class="grow"></span>
   {@render step(-1, "Earlier month", "M15 5l-7 7 7 7")}
   {@render step(1, "Later month", "M9 5l7 7-7 7")}
 </div>
 <div class="days" role="group" aria-label="{name} {year}">
   {#each heads as h, i (i)}<span class="head" aria-hidden="true">{h}</span>{/each}
-  {#each monthGrid(month, weekStart) as key, i (key ?? i)}
+  {#each grid as key, i (key ?? i)}
     {#if key}
       <button
-        class={["day", { some: has(key), today: key === today, on: chosen === key }]}
+        class={["day", { some: has(key), today: key === today }]}
         style:--busy={has(key) / most}
-        disabled={!has(key) && chosen !== key}
-        aria-label="{say(key, { weekday: 'long', month: 'long', day: 'numeric' })}, {captures(has(key))}"
+        disabled={!has(key)}
+        aria-label="{say(key, { weekday: 'long', month: 'long', day: 'numeric' })}, {captures(has(key))}{key === viewing ? ', in view' : ''}"
         aria-current={key === today ? "date" : undefined}
-        aria-pressed={chosen === key}
         onclick={() => choose(key)}
         onpointerenter={() => (over = key)}
         onpointerleave={() => (over = null)}
@@ -84,6 +95,10 @@
       >
     {:else}<span></span>{/if}
   {/each}
+  <!-- New for each month, so it only slides within one. -->
+  {#key month}
+    {#if ring >= 0}<i class={["ring", { blue: viewing === today }]} aria-hidden="true" style:--col={ring % 7} style:--row={Math.floor(ring / 7)}></i>{/if}
+  {/key}
 </div>
 <p>{words}</p>
 
@@ -120,10 +135,6 @@
   .step:hover:not(:disabled) {
     background: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.08));
   }
-  .name.on {
-    background: rgba(30, 140, 255, 0.22);
-    color: var(--text);
-  }
   .step {
     width: 24px;
     height: 24px;
@@ -136,6 +147,7 @@
     opacity: 0.3;
   }
   .days {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 2px;
@@ -168,11 +180,25 @@
     box-shadow: inset 0 0 0 1.5px var(--azure);
     font-weight: 700;
   }
-  /* A solid blue, unlike elsewhere: the soft one would look like a busy day. */
-  .on {
-    background: #1470d8;
-    box-shadow: none;
-    color: #fff;
+  /* The day being looked at. On today it turns blue and lies on today's own, so there's one.
+     Placed as the grid places the days (not with a transform), so both land on the same pixels. */
+  .ring {
+    --wide: calc((100% - 16px) / 7);
+    position: absolute;
+    left: calc(2px + var(--col) * (var(--wide) + 2px));
+    top: calc(22px + var(--row) * 26px); /* under the weekdays */
+    width: var(--wide);
+    height: 24px;
+    border-radius: 7px;
+    box-shadow: inset 0 0 0 1.5px var(--text);
+    pointer-events: none;
+    transition:
+      left 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      top 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.22s ease;
+  }
+  .blue {
+    box-shadow: inset 0 0 0 1.5px var(--azure);
   }
   p {
     flex-shrink: 0;

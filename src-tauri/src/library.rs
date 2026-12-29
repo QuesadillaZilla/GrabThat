@@ -176,13 +176,9 @@ pub struct Query {
     pub text: Option<String>,
     pub app: Option<String>,
     pub tag: Option<String>,
-    /// "image" or "text" (from Grab Text): only those.
+    /// "image", "text" (from Grab Text), or "stack" for images with a tolerance stack: only those.
     pub kind: Option<String>,
     pub favourites: bool,
-    /// Unix ms; only captures taken at or after this.
-    pub since: Option<i64>,
-    /// Unix ms; only captures taken before this.
-    pub until: Option<i64>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
     /// "modified", "name", "pixels" or "bytes"; otherwise by when they were taken.
@@ -198,6 +194,8 @@ pub struct Facets {
     pub favourites: i64,
     /// How many are grabbed text; the rest are images.
     pub texts: i64,
+    /// How many of the images have a tolerance stack.
+    pub stacks: i64,
     pub apps: Vec<(String, i64)>,
     /// Every tag in use with how many captures have it, A–Z.
     pub tags: Vec<(String, i64)>,
@@ -221,6 +219,8 @@ impl Library {
         std::fs::create_dir_all(&thumbs).map_err(err)?;
         let conn = Connection::open(dir.join("library.db")).map_err(err)?;
         migrate(&conn)?;
+        // Finds them without reading every capture's annotations.
+        conn.execute_batch(&format!("CREATE INDEX IF NOT EXISTS captures_stacks ON captures (taken) WHERE {HAS_STACK};")).map_err(err)?;
         backfill_modified(&conn, &thumbs);
         let top: i64 = conn.query_row("SELECT coalesce(max(id), 0) FROM captures", [], |r| r.get(0)).map_err(err)?;
         // Left over from last time: past undoing.
@@ -358,19 +358,15 @@ impl Library {
             args.push(t.clone().into());
         }
         if let Some(k) = &q.kind {
-            filters.push("c.kind = ?".into());
-            args.push(k.clone().into());
+            if k == "stack" {
+                filters.push(HAS_STACK.into());
+            } else {
+                filters.push("c.kind = ?".into());
+                args.push(k.clone().into());
+            }
         }
         if q.favourites {
             filters.push("c.favourite = 1".into());
-        }
-        if let Some(s) = q.since {
-            filters.push("c.taken >= ?".into());
-            args.push(s.into());
-        }
-        if let Some(u) = q.until {
-            filters.push("c.taken < ?".into());
-            args.push(u.into());
         }
         let wh = if filters.is_empty() { String::new() } else { format!("WHERE {}", filters.join(" AND ")) };
         let (from, snippet) = if text.is_some() {
@@ -408,6 +404,7 @@ impl Library {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(err)?;
+        let stacks = conn.query_row(&format!("SELECT count(*) FROM captures WHERE {HAS_STACK}"), [], |r| r.get(0)).map_err(err)?;
         let mut stmt = conn
             .prepare("SELECT app, count(*) FROM captures WHERE app != '' GROUP BY app ORDER BY count(*) DESC, app")
             .map_err(err)?;
@@ -429,7 +426,7 @@ impl Library {
             .map_err(err)?;
         let mut stmt = conn.prepare("SELECT tags FROM captures WHERE tags != ''").map_err(err)?;
         let all: Vec<String> = stmt.query_map([], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-        Ok(Facets { total, favourites, texts, apps, tags: count_tags(&all), days, pending })
+        Ok(Facets { total, favourites, texts, stacks, apps, tags: count_tags(&all), days, pending })
     }
 
     /// Adds and removes tags on captures. A tag already used elsewhere keeps its spelling.
@@ -715,6 +712,10 @@ fn put_row(conn: &Connection, row: &[(String, Value)]) -> Result<(), String> {
     .map(|_| ())
     .map_err(err)
 }
+
+/// An arrow of a tolerance stack is on it: only those have this key (`stack.ts`). In something typed
+/// the quotes are escaped, so words never match.
+const HAS_STACK: &str = "instr(doc, '\"stack\":') > 0";
 
 /// Saves a capture's annotations (?2) and, if they changed, when (?3).
 const SET_DOC: &str = "UPDATE captures SET modified = CASE WHEN doc IS ?2 THEN modified ELSE ?3 END, doc = ?2 WHERE id = ?1";
@@ -1796,6 +1797,21 @@ mod tests {
         assert_eq!((f.total, f.texts, f.pending), (2, 1, 1));
         let found = lib.list(&Query { text: Some("4471".into()), ..Default::default() }).unwrap();
         assert_eq!(found[0].id, text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn captures_with_a_tolerance_stack_are_found() {
+        let (lib, dir) = scratch("stacks");
+        let (from, now) = (Source::new("Preview", ""), chrono::Local::now());
+        let [stack, words, _plain] = ["a", "b", "c"].map(|n| lib.add(&dir.join(format!("{n}.png")), &from, now, 1, 1, 1.0).unwrap());
+        let doc = |ann: serde_json::Value| serde_json::json!({ "anns": [ann] }).to_string();
+        lib.set_doc(stack, Some(&doc(serde_json::json!({ "type": "line", "stack": 1 })))).unwrap();
+        lib.set_doc(words, Some(&doc(serde_json::json!({ "type": "text", "text": "\"stack\":1" })))).unwrap();
+        let found = || lib.list(&Query { kind: Some("stack".into()), ..Default::default() }).unwrap().iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!((found(), lib.facets().unwrap().stacks), (vec![stack], 1));
+        lib.set_doc(stack, None).unwrap();
+        assert_eq!((found(), lib.facets().unwrap().stacks), (vec![], 0), "its arrows were deleted");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

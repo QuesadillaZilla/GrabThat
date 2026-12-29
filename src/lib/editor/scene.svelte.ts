@@ -15,7 +15,11 @@ import { resized } from "./several";
 import { faded, tornOutline, traceOutline } from "./effects";
 import { outSize } from "./size";
 import { beneath, magnified } from "./redact";
-import { boxOf, buildNode, labelReach, lineBox, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
+import { budding, roomy } from "./callout";
+import { caught } from "./labelSpot";
+import { attached, inStack, levels, signed, square, type Ends } from "./stack";
+import { holdGap, isGap } from "./stackGap";
+import { boxOf, buildNode, labelAside, labelBox, labelOffset, labelReach, lineBox, lineCenter, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
 import { applyPatches, traceMask } from "./selection";
 import { redactBox } from "./redactScan.svelte";
 import { eachStep, hasAngle, sameTurn, spin, stepsBack, stepsTo, turnImage, turnPoint, turnRect, turnSides } from "./turn";
@@ -475,9 +479,33 @@ export class Scene {
     return { ...b, x: box.x * zoom + o.x, y: box.y * zoom + o.y, width: box.w * zoom, height: box.h * zoom };
   }
 
+  /** What goes along as arrows of a tolerance stack (`ids`) are dragged: the ones attached to them,
+   *  and the gap. `show` draws those as they'll be once let go, or as they were without `moved`. */
+  trailing(ids: string[]) {
+    const all = ($state.snapshot(this.ed.st.doc.anns) as Ann[]).filter((a): a is LineAnn => inStack(a) || isGap(a));
+    const from = all.filter((a) => inStack(a) && ids.includes(a.id));
+    if (!from.length) return { ids: [] as string[], from, show: (_: Map<string, Ends> | null) => {} };
+    const far = new Map(from.map((a) => [a.id, moveAnn(a, 1e4, 1e4) as Ends]));
+    const rest = [...attached(all, far).keys(), ...all.filter((a) => isGap(a)).map((a) => a.id)].filter((id) => !ids.includes(id));
+    const show = (moved: Map<string, Ends> | null) => {
+      const now = structuredClone(all);
+      if (moved) {
+        const ends = new Map([...moved, ...attached(all, moved)]);
+        for (const a of now) {
+          Object.assign(a, ends.get(a.id));
+          if (inStack(a)) a.text = signed(a.text, a);
+        }
+        holdGap(now);
+      }
+      for (const a of now) if (rest.includes(a.id)) this.annLayer.findOne("#" + a.id)?.setAttr("ann", a);
+      this.annLayer.batchDraw();
+    };
+    return { ids: rest, from, show };
+  }
+
   /** A round handle to drag. One that `snaps` lines up with other items, and with
    *  ⇧ keeps to steps of 15° around `about`. `does` is for the pointer. */
-  handle(x: number, y: number, color: string, onMove: (p: P, shift: boolean) => void, onEnd: (p: P) => void, { snaps = false, about, does = "item" as Does }: { snaps?: boolean; about?: () => P; does?: Does } = {}) {
+  handle(x: number, y: number, color: string, onMove: (p: P, shift: boolean) => void, onEnd: (p: P) => void, { snaps = false, about, only, does = "item" as Does, along = [] }: { snaps?: boolean; /** What else it changes. */ along?: string[]; about?: () => P; /** Always straight up, down or across from there, or just one of those (`levels`). */ only?: { flat: boolean | null }; does?: Does } = {}) {
     const zoom = this.ed.st.zoom;
     const h = new Konva.Circle({
       name: "ui",
@@ -492,9 +520,11 @@ export class Scene {
       does,
     });
     h.on("dragmove", (e) => {
-      if (about && e.evt?.shiftKey) {
+      if (about && (only || e.evt?.shiftKey)) {
         const o = about();
-        const to = snapAlong(o, snapAngle(o.x, o.y, h.x(), h.y()), cmd(e.evt) ? [] : this.#lines, this.near);
+        const at = { x: h.x(), y: h.y() };
+        const free = cmd(e.evt) || (only && !this.ed.st.snap);
+        const to = snapAlong(o, only ? square(o, at, only.flat) : snapAngle(o.x, o.y, at.x, at.y), free ? [] : this.#lines, this.near);
         this.guides(to.guides);
         h.position(to.p);
       } else if (snaps) {
@@ -505,7 +535,7 @@ export class Scene {
     });
     h.on("dragstart", () => {
       this.openEdges();
-      this.hold(this.ed.st.selectedIds);
+      this.hold([...this.ed.st.selectedIds, ...along]);
     });
     h.on("dragend", () => {
       this.letGo();
@@ -633,6 +663,8 @@ export class Scene {
       }
     }
 
+    if (this.ed.stack.gap && !this.ed.ptr.drawing) uiLayer.add(this.#offer(this.ed.stack.gap));
+
     // Locked items have a badge, so it's clear why clicks go through them.
     if (st.tool === "select" && !st.textEdit)
       for (const p of st.doc.anns) if (p.locked) uiLayer.add(this.#badge(lineBox(p, px)));
@@ -651,20 +683,28 @@ export class Scene {
     else if (a && !st.textEdit) {
       const node = annLayer.findOne("#" + a.id) as Konva.Shape | Konva.Group | undefined;
       const redraw = (live: Ann) => {
+        if (inStack(live)) live.text = signed(live.text, live);
         (node as Konva.Node).setAttr("ann", { ...live });
+        if (live.type === "line") this.slide(node as Konva.Shape, false);
         annLayer.batchDraw();
       };
-      if (a.type === "line" && node) {
+      // A gap is where its arrows are: it has no ends to pull.
+      if (a.type === "line" && a.gap) uiLayer.add(this.#ring(lineBox(a, px), 1));
+      else if (a.type === "line" && node) {
         const live = { ...$state.snapshot(a) } as LineAnn;
-        const mid = lineMid(live);
+        const mid = lineCenter(live);
+        const half = lineMid(live);
         const zoomed = 34 / zoom;
         /** Where the turning handle goes: off the line's middle, on its upper side. */
         const beside = () => {
           const [dx, dy] = [live.x2 - live.x1, live.y2 - live.y1];
-          const m = lineMid(live);
+          const m = lineCenter(live);
           const off = labelReach(live);
           const l = Math.hypot(dx, dy);
-          const [u, v] = l ? [((dx < 0 ? -1 : 1) * dy) / l, ((dx < 0 ? 1 : -1) * dx) / l] : [0, -1];
+          let [u, v] = l ? [((dx < 0 ? -1 : 1) * dy) / l, ((dx < 0 ? 1 : -1) * dx) / l] : [0, -1];
+          // Across from a label that's off the line there.
+          const o = off ? null : labelOffset(live);
+          if (o && o.x * u + o.y * v > 0) [u, v] = [-u, -v];
           // The yellow one is on the middle, or on the edge of a label there, at the other side.
           return { from: { x: m.x + u * off, y: m.y + v * off }, x: m.x + u * (off + zoomed), y: m.y + v * (off + zoomed), curve: { x: m.x - u * off, y: m.y - v * off } };
         };
@@ -672,17 +712,22 @@ export class Scene {
         const stalk = new Konva.Line({ name: "ui", points: [at.from.x, at.from.y, at.x, at.y], stroke: "#1E8CFF", strokeWidth: 1 / zoom, listening: false });
         uiLayer.add(stalk);
         const ends: Konva.Circle[] = [];
+        const trail = this.trailing([a.id]);
         const turnBy = this.handle(at.x, at.y, "#FFFFFF", (p, shift) => {
           const dir = (x: number, y: number) => (Math.atan2(y, x) * 180) / Math.PI;
           let by = dir(p.x - mid.x, p.y - mid.y) - dir(at.x - mid.x, at.y - mid.y);
-          if (shift) {
+          // The others in its stack go the same way: it only turns around.
+          const step = !a.stack ? 15 : levels(st.doc.anns, a.id) === null ? 90 : 180;
+          if (shift || a.stack) {
             // To the line's own angle, in steps of 15°.
             const was = dir(a.x2 - a.x1, a.y2 - a.y1);
-            by = Math.round((was + by) / 15) * 15 - was;
+            by = Math.round((was + by) / step) * step - was;
           }
           const c = a.cx != null && a.cy != null ? [a.cx, a.cy] : [];
           const [x1, y1, x2, y2, hx, hy, cx = null, cy = null] = spin([a.x1, a.y1, a.x2, a.y2, at.x, at.y, ...c], mid, by);
           Object.assign(live, { x1, y1, x2, y2, cx, cy });
+          // A label that was put somewhere goes around with it.
+          if (a.lx != null && a.ly != null) [live.lx, live.ly] = spin([a.lx, a.ly], { x: 0, y: 0 }, by);
           turnBy.position({ x: hx, y: hy });
           const k = labelReach(live) / (Math.hypot(hx - mid.x, hy - mid.y) || 1);
           stalk.points([mid.x + (hx - mid.x) * k, mid.y + (hy - mid.y) * k, hx, hy]);
@@ -690,19 +735,21 @@ export class Scene {
           ends[1].position({ x: x2, y: y2 });
           curve.position(beside().curve);
           redraw(live);
-        }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { does: "turn" });
+        }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy, ...(a.lx != null ? { lx: live.lx, ly: live.ly } : {}) }), { does: "turn" });
         const follow = () => {
           const q = beside();
           turnBy.position(q);
           stalk.points([q.from.x, q.from.y, q.x, q.y]);
         };
         const curve = this.handle(at.curve.x, at.curve.y, "#FFD60A", (p) => {
-          const c = ctrlThrough(live, { x: p.x + mid.x - at.curve.x, y: p.y + mid.y - at.curve.y });
+          const c = ctrlThrough(live, { x: p.x + half.x - at.curve.x, y: p.y + half.y - at.curve.y });
           live.cx = c.x;
           live.cy = c.y;
           follow();
           redraw(live);
         }, () => s.update(a.id, { cx: live.cx, cy: live.cy }));
+        // A tolerance stack's arrows are straight.
+        if (a.stack) curve.setAttrs({ visible: false, listening: false });
         // A double-click on it straightens the line. One on the line's middle picks the line first, so
         // only the second click lands here: that's for the label, as it is while there's no bend.
         let both = false;
@@ -713,6 +760,8 @@ export class Scene {
           }
           both = true;
         });
+        // The tip of a stack's arrow just drawn starts the next.
+        const taken = a.id === this.ed.stack.fresh && this.ed.stack.drawing && st.tool === "arrow";
         for (const end of [1, 2] as const) {
           ends.push(this.handle(end === 1 ? a.x1 : a.x2, end === 1 ? a.y1 : a.y2, "#FFFFFF", (p) => {
             // Keep the curve's shape: move the control point by half the end's movement.
@@ -726,8 +775,10 @@ export class Scene {
             curve.position(beside().curve);
             follow();
             redraw(live);
-          }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { snaps: true, about: () => (end === 1 ? { x: live.x2, y: live.y2 } : { x: live.x1, y: live.y1 }) }));
+            trail.show(new Map([[a.id, live]]));
+          }, () => s.pull(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy }), { snaps: true, along: trail.ids, only: a.stack ? { flat: levels(st.doc.anns, a.id) } : undefined, about: () => (end === 1 ? { x: live.x2, y: live.y2 } : { x: live.x1, y: live.y1 }) }));
         }
+        if (taken) ends[1].setAttrs({ visible: false, listening: false });
       } else if (a.type === "magnify" && node) {
         const live = { ...$state.snapshot(a) } as MagnifyAnn;
         const edge = this.handle(a.sx + a.sr, a.sy, "#FFD60A", (p) => {
@@ -770,6 +821,83 @@ export class Scene {
     this.ed.cursor.update();
   };
 
+  /** A tolerance stack's gap as it's dragged from `at`: only away from its arrows and back, still as
+   *  long as what it measures. Dashes go from it to the first arrow's start and the last one's tip. */
+  #slid(a: LineAnn, at: P, e: MouseEvent | undefined): LineAnn {
+    const p = this.ed.ptr.pointer();
+    const { flat } = a.gap!;
+    const [x, y] = flat ? [0, p.y - at.y] : [p.x - at.x, 0];
+    const lines = this.ed.st.snap && !(e && cmd(e)) ? this.#lines.filter((l) => l.axis === (flat ? "y" : "x")) : [];
+    const { dx, dy, guides } = snapMove({ x: a.x1 + x, y: a.y1 + y, w: 0, h: 0 }, lines, this.near);
+    this.guides(guides);
+    return { ...a, ...moveAnn(a, x + dx, y + dy) } as LineAnn;
+  }
+
+  /** Where a line's label is from its middle, if that's what was pressed at `at`. */
+  #onLabel(a: LineAnn, at: P): P | null {
+    const b = labelBox(a);
+    return b && at.x >= b.x && at.x <= b.x + b.w && at.y >= b.y && at.y <= b.y + b.h ? labelOffset(a) : null;
+  }
+
+  /** Where the label is as it's dragged from `at`, where it was `was` from the middle. It catches on
+   *  the line and beside it. */
+  #pulled(a: LineAnn, was: P, at: P, e: MouseEvent | undefined): P {
+    // By the pointer: Konva may tell of a move without having moved the node again.
+    const p = this.ed.ptr.pointer();
+    const o = { x: was.x + p.x - at.x, y: was.y + p.y - at.y };
+    const l = Math.hypot(a.x2 - a.x1, a.y2 - a.y1) || 1;
+    const free = !this.ed.st.snap || (e && cmd(e));
+    return caught(o, { x: (a.x2 - a.x1) / l, y: (a.y2 - a.y1) / l }, free ? 0 : this.near, labelBox(a)!.h / 2);
+  }
+
+  /** The gap, faint until it's kept: a click or a drag does that. Near the last arrow's tip it lets
+   *  clicks through, for the next arrow. */
+  #offer(gap: LineAnn): Konva.Shape {
+    const n = buildNode({ ...gap, dash: "dash", shadow: false }, "", this.ctxFor([...this.anns(), gap], this.anns().length, this.rctx(false))) as Konva.Shape;
+    const faint = 0.7;
+    n.setAttrs({ id: "", name: "ui", opacity: faint, draggable: true });
+    n.hitFunc((ctx, shape) => {
+      const a = shape.getAttr("ann") as LineAnn;
+      const [end, half] = [14 / this.ed.st.zoom, 8 / this.ed.st.zoom];
+      const [x, y, w, h] = [Math.min(a.x1, a.x2), Math.min(a.y1, a.y2), Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1)];
+      const b = labelBox(a);
+      ctx.beginPath();
+      if (b) ctx.rect(b.x, b.y, b.w, b.h);
+      if (Math.max(w, h) > end * 2) ctx.rect(x + (w ? end : -half), y + (h ? end : -half), w ? w - end * 2 : half * 2, h ? h - end * 2 : half * 2);
+      ctx.fillShape(shape);
+    });
+    n.fill("#000"); // for the clicks: what's drawn has its own colors
+    const to = (opacity: number) => (n.opacity(opacity), this.uiLayer.batchDraw());
+    n.on("mouseenter", () => to(0.9));
+    n.on("mouseleave", () => to(faint));
+    n.on("click", () => this.ed.stack.keep());
+    let at: P = { x: 0, y: 0 };
+    let now = gap;
+    /** The label, when that's what is dragged. */
+    let label: P | null = null;
+    n.on("mousedown", () => {
+      at = this.ed.ptr.pointer();
+      label = this.#onLabel(gap, at);
+    });
+    n.on("dragstart", () => {
+      this.openEdges();
+      this.#lines = this.linesBut([]);
+    });
+    n.on("dragmove", (e) => {
+      if (label) {
+        const { x, y } = this.#pulled(gap, label, at, e.evt);
+        now = { ...gap, ...(x || y ? { lx: x, ly: y } : { lx: null, ly: null }) };
+      } else now = this.#slid(gap, at, e.evt);
+      n.position({ x: 0, y: 0 });
+      n.setAttr("ann", { ...now, dash: "dash", shadow: false });
+    });
+    n.on("dragend", () => {
+      this.guides([]);
+      this.ed.stack.keep(now);
+    });
+    return n;
+  }
+
   /** Lets something be seen past the page's edge while it's dragged; letting go redraws the
    *  page at its new size. Not when a crop is hiding things out there. */
   openEdges = () => {
@@ -801,7 +929,243 @@ export class Scene {
     this.annLayer.release();
     this.annLayer.batchDraw();
     this.#lines = [];
+    this.#label = null;
     this.guides([]);
+  }
+
+  /** The label of the line being drawn or pulled: which of two ways it is (`on`), and since when. */
+  #label: { node: Konva.Shape; drawn: boolean; on: boolean; at: number; frame: number } | null = null;
+  static #still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /** How long a label takes to come in on its line, and to slide off it or back. */
+  static #POP = 260;
+  static #SLIDE = 160;
+
+  /** How far along it is, from 0 to 1. Coming in goes evenly: how it looks is up to `labelLook`. */
+  #along() {
+    const s = this.#label;
+    if (!s) return 0;
+    const k = Scene.#still() ? 1 : Math.min(1, (performance.now() - s.at) / (s.drawn ? Scene.#POP : Scene.#SLIDE));
+    const v = s.drawn ? k : 1 - (1 - k) ** 2;
+    return s.on ? v : 1 - v;
+  }
+
+  /** Moves the label of a line as it's pulled, or drawn (`drawn`), and gets too short for it or
+   *  long enough. Pulled, the label slides off the line and back. Drawn, there's no label until it
+   *  fits, then it comes in on the line; `settle` does the rest. `node` may be a new one each time. */
+  slide(node: Konva.Shape, drawn: boolean) {
+    const TIME = drawn ? Scene.#POP : Scene.#SLIDE;
+    const aside = labelAside(node.getAttr("ann"));
+    const on = drawn ? !aside : aside;
+    const now = performance.now();
+    // A new line starts without one.
+    const s = (this.#label ??= { node, drawn, on: drawn ? false : on, at: -1e9, frame: 0 });
+    s.node = node;
+    if (s.on !== on) {
+      // Turning back halfway carries on from there.
+      s.at = now - Math.max(0, TIME - (now - s.at));
+      s.on = on;
+    }
+    const step = () => {
+      s.frame = 0;
+      if (this.#label !== s) return;
+      const v = this.#along();
+      const { side: _, pop: __, ...ann } = s.node.getAttr("ann");
+      s.node.setAttr("ann", drawn ? { ...ann, side: 0, pop: v } : v > 0 && v < 1 ? { ...ann, side: v } : ann);
+      s.node.getLayer()?.batchDraw();
+      if (performance.now() - s.at < TIME) s.frame = requestAnimationFrame(step);
+    };
+    cancelAnimationFrame(s.frame);
+    step();
+  }
+
+  /** The line that was being drawn is done. Says how much of its label showed. */
+  slid(): number {
+    const v = this.#along();
+    this.#label = null;
+    return v;
+  }
+
+  /** A line was just drawn: one too short for its label gets it now, coming out from the line on its
+   *  leader. One that was long enough finishes bringing it in, from `shown`. */
+  settle(id: string, shown: number) {
+    const a = this.ed.st.doc.anns.find((x) => x.id === id);
+    if (a?.type !== "line" || Scene.#still()) return;
+    const aside = labelAside(a);
+    if (!aside && shown >= 1) return;
+    const TIME = aside ? 240 : Scene.#POP * (1 - shown);
+    const from = shown;
+    const start = performance.now();
+    const step = () => {
+      const node = this.annLayer.findOne("#" + id) as Konva.Shape | undefined;
+      if (!node) return;
+      const k = Math.min(1, (performance.now() - start) / TIME);
+      const v = aside ? 1 - (1 - k) ** 3 : from + (1 - from) * k;
+      const { side: _, pop: __, ...ann } = node.getAttr("ann");
+      node.setAttr("ann", k < 1 ? { ...ann, ...(aside ? { side: v } : {}), pop: v } : ann);
+      this.annLayer.batchDraw();
+      if (k < 1) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  /** A step or stamp was just placed: a dot swells into it, in the middle of where it goes. */
+  pop(id: string) {
+    if (Scene.#still()) return;
+    const TIME = 180;
+    const start = performance.now();
+    let node: Konva.Group | undefined;
+    let dot: Konva.Circle | null = null;
+    let parts: { n: Konva.Node; x: number; y: number; k: number; o: number }[] = [];
+    const out = (t: number) => 1 - (1 - Math.max(0, Math.min(1, t))) ** 3;
+    const step = () => {
+      const now = this.annLayer.findOne("#" + id) as Konva.Group | undefined;
+      if (!now) return void this.tr.visible(true);
+      if (now !== node) {
+        // The first time, or everything was drawn again since.
+        node = now;
+        parts = now.getChildren().map((n) => ({ n, x: n.x(), y: n.y(), k: n.scaleX(), o: n.opacity() }));
+        dot = this.#dotOf(now);
+        if (dot) now.add(dot);
+      }
+      const t = Math.min(1, (performance.now() - start) / TIME);
+      const swell = out((t - 0.3) / 0.7);
+      const size = t < 1 ? 0.2 + 0.8 * swell : 1;
+      for (const { n, x, y, k, o } of parts) {
+        n.setAttrs({ x: x * size, y: y * size, scaleX: k * size, scaleY: k * size });
+        // A step's number comes last, and a stamp once there's a dot for it to come out of.
+        n.opacity(t >= 1 ? o : n instanceof Konva.Text && parts.length === 2 && parts[0].n !== n ? o * Math.max(0, (t - 0.55) / 0.45) : t < 0.3 && dot ? 0 : o);
+      }
+      if (t < 1) dot?.scale({ x: out(t / 0.4), y: out(t / 0.4) }).opacity(1 - swell);
+      else dot?.destroy();
+      // Its handles wait for it: around the dot, they'd be under the pointer.
+      if (t === 1 || this.ed.st.selectedId === id) this.tr.visible(t === 1);
+      if (t === 1) this.tr.forceUpdate();
+      this.annLayer.batchDraw();
+      this.uiLayer.batchDraw();
+      if (t < 1) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  /** The dot a step or stamp starts as, in its color. None for one that's a picture or an emoji. */
+  #dotOf(g: Konva.Group): Konva.Circle | null {
+    const box = g.getClientRect({ skipTransform: true, skipShadow: true });
+    const fills = (g.find("Shape") as Konva.Shape[]).filter((n) => !(n instanceof Konva.Text) && !(n instanceof Konva.Image)).map((n) => n.fill());
+    const fill = fills.find((f) => typeof f === "string" && (parseColor(f)?.a ?? 0) > 0.5);
+    return fill ? new Konva.Circle({ radius: Math.min(box.width, box.height) * 0.17, fill, listening: false }) : null;
+  }
+
+  /** The magnifier or spotlight being drawn, and how much of it is there. */
+  #new: { node: Konva.Shape; on: boolean; by: number; then: number; frame: number } | null = null;
+  static #COME = 280;
+  static #there = (by: number) => 1 - (1 - by) ** 3;
+
+  /** Brings in what's being drawn while `on`, and takes it back while not: a magnifier's view slides
+   *  out of its source, and a spotlight dims the picture. `node` may be a new one each time. */
+  come(node: Konva.Shape, on: boolean) {
+    const now = performance.now();
+    const b = (this.#new ??= { node, on, by: 0, then: now, frame: 0 });
+    // Nothing was moving while it was all there, or not there at all.
+    if (b.by === 0 || b.by === 1) b.then = now;
+    Object.assign(b, { node, on });
+    const step = () => {
+      b.frame = 0;
+      if (this.#new !== b) return;
+      const t = performance.now();
+      const by = Scene.#still() ? 1 : (t - b.then) / Scene.#COME;
+      b.then = t;
+      b.by = Math.max(0, Math.min(1, b.by + (b.on ? by : -by)));
+      b.node.setAttr("there", Scene.#there(b.by));
+      b.node.getLayer()?.batchDraw();
+      if (b.on ? b.by < 1 : b.by > 0) b.frame = requestAnimationFrame(step);
+    };
+    cancelAnimationFrame(b.frame);
+    step();
+  }
+
+  /** What was being drawn is done. Says how much of it was there. */
+  came(): number {
+    const by = this.#new?.by ?? 1;
+    if (this.#new) cancelAnimationFrame(this.#new.frame);
+    this.#new = null;
+    return by;
+  }
+
+  /** Brings in the rest of a magnifier or spotlight that was just drawn, `by` of which is there. */
+  arrive(id: string, by: number) {
+    if (by >= 1 || Scene.#still()) return;
+    const start = performance.now();
+    const step = () => {
+      const node = this.annLayer.findOne("#" + id) as Konva.Shape | undefined;
+      if (!node) return;
+      const t = Math.min(1, by + (performance.now() - start) / Scene.#COME);
+      node.setAttr("there", t < 1 ? Scene.#there(t) : undefined);
+      this.annLayer.batchDraw();
+      if (t < 1) requestAnimationFrame(step);
+    };
+    step();
+  }
+
+  /** The callout being pulled out of what it points at, and how much of it is there. */
+  #bud: { g: Konva.Group; a: CalloutAnn; at: P; dot: number; on: boolean; by: number; then: number; frame: number } | null = null;
+  static #BUD = 240;
+
+  /** Draws the callout being drawn, `a`, with its middle at `at`: a tail with a dot on its end, that
+   *  swells into the callout once there's room for it, and back. `g` may be a new one each time. */
+  bud(g: Konva.Group, a: CalloutAnn, at: P) {
+    const px = this.ed.st.px;
+    const now = performance.now();
+    const b = (this.#bud ??= { g, a, at, dot: 0, on: false, by: 0, then: now, frame: 0 });
+    const tip = a.tail === "none" ? null : a.tails[0];
+    Object.assign(b, { g, a, at, on: roomy({ ...a, x: at.x - a.w / 2, y: at.y - a.h / 2 }, px), dot: tip ? Math.min(1, Math.hypot(at.x - tip.x, at.y - tip.y) / (20 * px)) : 1 });
+    const step = () => {
+      b.frame = 0;
+      if (this.#bud !== b) return;
+      const t = performance.now();
+      const by = Scene.#still() ? 1 : (t - b.then) / Scene.#BUD;
+      b.then = t;
+      b.by = Math.max(0, Math.min(1, b.by + (b.on ? by : -by)));
+      this.#drawBud(b.g, budding(b.a, b.by, b.at, b.dot));
+      if (b.on ? b.by < 1 : b.by > 0) b.frame = requestAnimationFrame(step);
+    };
+    cancelAnimationFrame(b.frame);
+    // Nothing was moving while it was all there, or not there at all.
+    if (b.by === 0 || b.by === 1) b.then = now;
+    step();
+  }
+
+  /** The callout that was being drawn is done. Says how much of it was there. */
+  budded(): number {
+    const by = this.#bud?.by ?? 0;
+    if (this.#bud) cancelAnimationFrame(this.#bud.frame);
+    this.#bud = null;
+    return by;
+  }
+
+  /** Brings in the rest of a new callout, `by` of which is there. One that was only clicked comes out
+   *  of the spot it points at (`from`). Then calls `done`. */
+  bloom(g: Konva.Group, a: CalloutAnn, by: number, from: P | null, done: () => void) {
+    if (Scene.#still() || by >= 1) return done();
+    const at = { x: a.x + a.w / 2, y: a.y + a.h / 2 };
+    const start = performance.now();
+    const time = Scene.#BUD * (1 - by) + (from ? 60 : 0);
+    const step = () => {
+      if (!g.getLayer()) return done();
+      const t = Math.min(1, (performance.now() - start) / time);
+      const k = from ? 1 - (1 - Math.min(1, t / 0.7)) ** 3 : 1;
+      const o = from ?? at;
+      this.#drawBud(g, t < 1 ? budding(a, by + (1 - by) * (from ? Math.max(0, (t - 0.2) / 0.8) : t), { x: o.x + (at.x - o.x) * k, y: o.y + (at.y - o.y) * k }, from ? Math.min(1, t * 5) : 1) : a);
+      if (t < 1) requestAnimationFrame(step);
+      else done();
+    };
+    step();
+  }
+
+  #drawBud(g: Konva.Group, a: CalloutAnn) {
+    this.#rebuildCallout(g, a);
+    g.position({ x: a.x, y: a.y });
+    g.getLayer()?.batchDraw();
   }
 
   bindNode(node: Konva.Node, a: Ann) {
@@ -812,7 +1176,10 @@ export class Scene {
     node.on("dragstart transformstart", this.openEdges);
     /** Pressed with ⇧ or ⌘ while selected: a click takes it out, a drag doesn't. */
     let again = false;
+    /** Where it was pressed. */
+    let at: P = { x: 0, y: 0 };
     node.on("mousedown", (e) => {
+      at = this.ed.ptr.pointer();
       if (st.tool !== "select") return;
       e.cancelBubble = true;
       again = adds(e.evt) && st.selectedIds.includes(a.id);
@@ -823,9 +1190,11 @@ export class Scene {
       else return;
       this.renderUi();
     });
+    /** Whether a click is for the item: with Move, or picked up with another tool (pointer.ts). */
+    const mine = () => st.tool === "select" || this.ed.ptr.held === a.id;
     // Clicked, not dragged: just this one.
     node.on("click", (e) => {
-      if (st.tool !== "select") return;
+      if (!mine()) return;
       if (again) st.togglePicked(a.id);
       else if (!st.many || adds(e.evt)) return;
       else st.selectedIds = st.reach(a.id);
@@ -833,7 +1202,7 @@ export class Scene {
     });
     // The second click reaches inside a group; on the item itself, it edits its words.
     node.on("dblclick", () => {
-      if (st.tool !== "select") return;
+      if (!mine()) return;
       if (a.group && st.single?.id !== a.id) {
         st.selectedId = a.id;
         this.renderUi();
@@ -845,6 +1214,13 @@ export class Scene {
     let from = { x: 0, y: 0 };
     /** The box around everything being dragged, where it started. */
     let box: Rect = { x: 0, y: 0, w: 0, h: 0 };
+    /** A line's label, when that's what is dragged: where it was from the line's middle, and is now. */
+    let label: { from: P; now: P } | null = null;
+    /** A stack's gap on its own, which is dragged in its own way: where it is now. */
+    let gap: LineAnn | null = null;
+    /** A stack's arrows take the attached ones along, unless ⌘ is down. */
+    let trail: ReturnType<Scene["trailing"]> | null = null;
+    let alone = false;
     node.on("dragstart", () => {
       if (!st.selectedIds.includes(a.id)) st.selectedIds = st.reach(a.id);
       from = node.position();
@@ -853,16 +1229,47 @@ export class Scene {
         return n ? [{ n, x: n.x(), y: n.y() }] : [];
       });
       box = around(st.loose.map((p) => lineBox(p, st.px)));
+      const o = a.type === "line" && !st.many ? this.#onLabel(a, at) : null;
+      label = o && { from: o, now: o };
+      gap = a.type === "line" && a.gap && !st.many && !label ? ($state.snapshot(a) as LineAnn) : null;
+      trail = label || gap ? null : this.trailing(st.loose.map((p) => p.id));
+      alone = false;
       this.tr.nodes([]);
       this.clearUi();
-      this.hold([a.id, ...others.map((o) => o.n.id())]);
+      this.hold([a.id, ...others.map((o) => o.n.id()), ...(trail?.ids ?? [])]);
     });
     node.on("dragmove", (e) => {
+      if (gap) {
+        gap = this.#slid($state.snapshot(a) as LineAnn, at, e.evt);
+        node.position(from);
+        node.setAttr("ann", gap);
+        return;
+      }
+      if (label && a.type === "line") {
+        label.now = this.#pulled(a, label.from, at, e.evt);
+        // The line stays where it is.
+        node.position(from);
+        node.setAttr("ann", { ...$state.snapshot(a), lx: label.now.x, ly: label.now.y });
+        return;
+      }
       const by = this.#snapped({ ...box, x: box.x + node.x() - from.x, y: box.y + node.y() - from.y }, e.evt);
       if (by.dx || by.dy) node.position({ x: node.x() + by.dx, y: node.y() + by.dy });
       for (const o of others) o.n.position({ x: o.x + node.x() - from.x, y: o.y + node.y() - from.y });
+      alone = !!e.evt && cmd(e.evt);
+      trail?.show(alone ? null : new Map(trail.from.map((t) => [t.id, moveAnn(t, node.x() - from.x, node.y() - from.y) as Ends])));
     });
     node.on("dragend", () => {
+      if (gap && a.type === "line") {
+        const { x1, y1 } = gap;
+        gap = null;
+        return s.move([a.id], x1 - a.x1, y1 - a.y1);
+      }
+      if (label) {
+        const { x, y } = label.now;
+        label = null;
+        // Dropped on the line: it finds its own place again.
+        return s.update(a.id, x || y ? { lx: x, ly: y } : { lx: null, ly: null });
+      }
       let dx: number;
       let dy: number;
       if (a.type === "line" || a.type === "pen" || (a.type === "shape" && a.shape === "polygon")) {
@@ -875,7 +1282,7 @@ export class Scene {
         dx = node.x() - a.x;
         dy = node.y() - a.y;
       }
-      s.move(st.many ? st.picked.map((p) => p.id) : [a.id], dx, dy);
+      s.move(st.many ? st.picked.map((p) => p.id) : [a.id], dx, dy, alone);
     });
     // A callout is redrawn at its new size on every step of a resize instead of being
     // scaled, so its tail tips stay where they point and the text reflows, not stretches.

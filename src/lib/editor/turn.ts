@@ -189,6 +189,10 @@ export function turnAnn(op: TurnOp, s: Size, a: Ann, measure: Measure) {
       const [p, q] = [pt(a.x1, a.y1), pt(a.x2, a.y2)];
       if (a.cx != null && a.cy != null) ({ x: a.cx, y: a.cy } = pt(a.cx, a.cy));
       Object.assign(a, { x1: p.x, y1: p.y, x2: q.x, y2: q.y });
+      if (a.lx != null && a.ly != null) {
+        const [o, l] = [pt(0, 0), pt(a.lx, a.ly)];
+        Object.assign(a, { lx: l.x - o.x, ly: l.y - o.y });
+      }
       return;
     }
     case "pen":

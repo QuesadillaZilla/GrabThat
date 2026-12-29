@@ -109,7 +109,7 @@
   <textarea
     bind:this={ed.text.textArea}
     bind:value={st.textEdit.value}
-    class={["text-edit", { center: box.center }]}
+    class={["text-edit", { center: box.center, waits: ed.text.waits }]}
     style:left="{box.left}px"
     style:top="{box.top}px"
     style:font-family={box.font}
@@ -161,6 +161,9 @@
   }
   .text-edit.center {
     transform: translate(-50%, -50%);
+  }
+  .text-edit.waits {
+    opacity: 0;
   }
   .text-edit::placeholder {
     color: currentColor;

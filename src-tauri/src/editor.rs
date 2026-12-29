@@ -598,6 +598,57 @@ fn write_project(path: &Path, cur: &Last, doc: serde_json::Value, pasted: &[(Str
     Ok(())
 }
 
+/// An Excel workbook the page made (`stackSheet.ts`): its files, and the name its picture goes by.
+/// It comes as the length of this as JSON (4 bytes), the JSON, and then the picture.
+#[derive(Deserialize)]
+struct Sheet {
+    id: u64,
+    parts: Vec<(String, String)>,
+    picture: String,
+}
+
+fn read_sheet(body: &[u8]) -> Option<(Sheet, &[u8])> {
+    let (len, rest) = body.split_first_chunk::<4>()?;
+    let (words, png) = rest.split_at_checked(u32::from_le_bytes(*len) as usize)?;
+    Some((serde_json::from_slice(words).ok()?, png))
+}
+
+/// Saves a workbook, named after its capture. Returns the file name, or nothing if the dialog was
+/// cancelled.
+pub fn save_sheet(app: &AppHandle, request: &Request<'_>) -> Result<Option<String>, String> {
+    let InvokeBody::Raw(body) = request.body() else { return Err("expected the workbook as raw bytes".into()) };
+    let (sheet, png) = read_sheet(body).ok_or("the workbook came through broken")?;
+    let mut called = find(app, sheet.id)?.called(app);
+    if called.given.is_empty() {
+        called.taken = chrono::Local::now();
+    }
+    let stem = called.stem(&crate::settings::export(app).name_template, 0, 0);
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Export to Excel")
+        .set_file_name(format!("{stem} tolerance stack.xlsx"))
+        .add_filter("Excel workbook", &["xlsx"])
+        .blocking_save_file();
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    // Added, not swapped in: the name can have dots of its own.
+    let path = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xlsx")) { path } else { PathBuf::from(format!("{}.xlsx", path.display())) };
+    write_sheet(&path, &sheet, png)?;
+    Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
+}
+
+fn write_sheet(path: &Path, sheet: &Sheet, png: &[u8]) -> Result<(), String> {
+    // Zipped before the file is touched, so a failure never leaves half of one.
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, content) in &sheet.parts {
+        zip.start_file(name.as_str(), zip::write::SimpleFileOptions::default()).map_err(err)?;
+        zip.write_all(content.as_bytes()).map_err(err)?;
+    }
+    zip.start_file(sheet.picture.as_str(), zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).map_err(err)?;
+    zip.write_all(png).map_err(err)?;
+    std::fs::write(path, zip.finish().map_err(err)?.into_inner()).map_err(err)
+}
+
 /// Opens a file in the editor, asking for one if not given: a `.grabthat` project with its
 /// edits, or any image, which joins the library so its edits are kept.
 pub fn open_file(app: &AppHandle, path: Option<PathBuf>) -> Result<bool, String> {
@@ -793,6 +844,22 @@ pub fn confirm_link(app: &AppHandle, url: &str) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sheet_has_its_parts() {
+        let path = std::env::temp_dir().join(format!("grabthat-sheet-{}.xlsx", std::process::id()));
+        let words = r#"{"id":7,"parts":[["[Content_Types].xml","<Types/>"],["xl/workbook.xml","<a>−</a>"]],"picture":"xl/media/image1.png"}"#;
+        let body = [&(words.len() as u32).to_le_bytes(), words.as_bytes(), b"png"].concat();
+        let (sheet, png) = read_sheet(&body).unwrap();
+        assert_eq!((sheet.id, png), (7, &b"png"[..]));
+        assert!(read_sheet(&body[..9]).is_none() && read_sheet(&[1]).is_none(), "cut short");
+        write_sheet(&path, &sheet, png).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(zip.name_for_index(0), Some("[Content_Types].xml"));
+        assert_eq!(read_entry(zip.by_name("xl/workbook.xml").unwrap(), 100).unwrap(), "<a>−</a>".as_bytes());
+        assert_eq!(read_entry(zip.by_name("xl/media/image1.png").unwrap(), 100).unwrap(), b"png");
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn projects_keep_pasted_images() {

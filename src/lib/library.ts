@@ -9,15 +9,6 @@ export function dayKey(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** A timeline period, a year ("2026"), a month ("2026-12") or a day ("2026-12-21"), as the
- *  times it covers: from its first moment up to (not including) the next period's. */
-export function periodRange(key: string): [number, number] {
-  const [y, m, d] = key.split("-").map(Number);
-  if (d) return [new Date(y, m - 1, d).getTime(), new Date(y, m - 1, d + 1).getTime()];
-  if (m) return [new Date(y, m - 1, 1).getTime(), new Date(y, m, 1).getTime()];
-  return [new Date(y, 0, 1).getTime(), new Date(y + 1, 0, 1).getTime()];
-}
-
 /** The days of a month ("2026-12") for a calendar whose weeks start on `start` (0 is Sunday), with
  *  a null for each empty place before the first. */
 export function monthGrid(month: string, start = 0): (string | null)[] {

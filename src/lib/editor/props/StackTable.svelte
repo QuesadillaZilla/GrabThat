@@ -1,0 +1,159 @@
+<script lang="ts">
+  // The sizes of a tolerance stack in a table, a row for each arrow. The nominal and tolerance are
+  // the ones on the arrow's label, so either can be typed in either place. The description is only here.
+  import { inOrder, marked } from "../stack";
+  import { cellsOf, sized, toleranced, type Cells } from "../stackGap";
+  import type { LineAnn } from "../doc";
+  import type { Ed } from "../ed.svelte";
+
+  let { ed }: { ed: Ed } = $props();
+  const rows = $derived(inOrder(ed.st.doc.anns));
+
+  /** Typed, but not a size yet: a tolerance before its nominal, or a slip. It goes once the label
+   *  says something else. */
+  type Draft = Cells & { text?: string; wrong?: keyof Cells };
+  let drafts = $state<Record<string, Draft>>({});
+  const cells = (a: LineAnn) => {
+    const d = drafts[a.id];
+    return d && d.text === a.text ? d : { ...cellsOf(a.text), wrong: undefined };
+  };
+
+  function change(a: LineAnn, to: Partial<LineAnn>) {
+    ed.s.commit((d) => Object.assign(d.anns.find((o) => o.id === a.id)!, to));
+  }
+  function size(a: LineAnn, which: keyof Cells, typed: string) {
+    const { nominal, up, down } = cells(a);
+    const now: Cells = which === "nominal" ? { nominal: typed, up, down } : { nominal, ...toleranced({ up, down }, which, typed) };
+    const { words } = cellsOf(a.text);
+    const text = sized(now);
+    const next = marked("", a, a.stack!) + (text ? ` ${text}` : "");
+    // Words there weren't a size: they become the description.
+    if (text !== null && next !== a.text && !(words && !text)) change(a, { text: next, ...(words && !a.note ? { note: words } : {}) });
+    if (text === null || (!now.nominal.trim() && now.up)) drafts[a.id] = { ...now, text: a.text, wrong: text === null ? which : undefined };
+    else delete drafts[a.id];
+  }
+
+  let table = $state<HTMLElement>();
+  /** Return goes down the column, Escape puts back what was there. */
+  function key(e: KeyboardEvent & { currentTarget: HTMLInputElement }, was: string) {
+    e.stopPropagation();
+    const el = e.currentTarget;
+    if (e.key === "Escape") el.value = was;
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    const column = [...table!.querySelectorAll<HTMLInputElement>(`[data-column="${el.dataset.column}"]`)];
+    const next = e.key === "Enter" ? column[column.indexOf(el) + 1] : null;
+    el.blur();
+    next?.focus();
+    next?.select();
+  }
+</script>
+
+{#snippet cell(a: LineAnn, column: string, value: string, hint: string, set: (v: string) => void, wrong = false)}
+  <td>
+    <input data-column={column} {value} placeholder={hint} aria-label="{column} of {marked('', a, a.stack!)}" aria-invalid={wrong || undefined} title={wrong ? `Not a size. Try ${column === "Nominal" ? "12.5" : "0.1"}.` : value} spellcheck="false" autocomplete="off" onchange={(e) => set(e.currentTarget.value)} onkeydown={(e) => key(e, value)} />
+  </td>
+{/snippet}
+
+{#if rows.length}
+  <div class="sizes">
+    <table bind:this={table}>
+      <thead><tr><th aria-label="Arrow"></th><th>Description</th><th>Nominal</th><th aria-label="Plus" title="How much larger it can be. The first one typed goes for both sides.">+</th><th aria-label="Minus" title="How much smaller it can be. The first one typed goes for both sides.">−</th></tr></thead>
+      <tbody>
+        {#each rows as a (a.id)}
+          <tr>
+            <th scope="row"><i style:background={a.color}></i>{marked("", a, a.stack!)}</th>
+            {@render cell(a, "Description", a.note ?? "", "Part", (v) => v.trim() !== (a.note ?? "") && change(a, { note: v.trim() || undefined }))}
+            {@render cell(a, "Nominal", cells(a).nominal, "0", (v) => size(a, "nominal", v), cells(a).wrong === "nominal")}
+            {@render cell(a, "Plus", cells(a).up, "0", (v) => size(a, "up", v), cells(a).wrong === "up")}
+            {@render cell(a, "Minus", cells(a).down, "0", (v) => size(a, "down", v), cells(a).wrong === "down")}
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/if}
+
+<style>
+  .sizes {
+    margin-top: 8px;
+    animation: open 0.22s ease-out;
+  }
+  @keyframes open {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .sizes {
+      animation: none;
+    }
+  }
+  table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 2px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  thead th {
+    padding: 0 0 2px 5px;
+    font-weight: 400;
+    text-align: left;
+    color: var(--text-4);
+  }
+  thead th:first-child {
+    width: 30px;
+  }
+  thead th:nth-child(3) {
+    width: 48px;
+  }
+  thead th:nth-child(n + 4) {
+    width: 42px;
+  }
+  tbody th {
+    padding: 0;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+    color: var(--text-2);
+  }
+  i {
+    display: inline-block;
+    width: 3px;
+    height: 13px;
+    margin-right: 4px;
+    border-radius: 2px;
+    vertical-align: -2px;
+  }
+  td {
+    padding: 0;
+  }
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    height: 24px;
+    padding: 0 5px;
+    border: 0;
+    border-radius: 5px;
+    background: var(--tile);
+    font: inherit;
+    color: var(--text);
+    text-overflow: ellipsis;
+  }
+  input:hover {
+    background: var(--tile-hover);
+  }
+  input::placeholder {
+    color: var(--text-4);
+    opacity: 0.6;
+  }
+  input:focus-visible {
+    outline: 2px solid var(--azure);
+    outline-offset: -1px;
+  }
+  input[aria-invalid] {
+    box-shadow: inset 0 0 0 1px #ff3b30;
+  }
+</style>
