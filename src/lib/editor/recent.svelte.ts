@@ -13,10 +13,33 @@ import type { Ed } from "./ed.svelte";
 
 export type Recent = { id: number; width: number; height: number; app: string; title: string; given: string; taken: string; thumb: string | null; thumb_rev: number };
 
+/** About how many fit in the bar without scrolling. */
+const IN_SIGHT = 8;
+
+/** A preview at the size the bar shows it, on a Retina screen. At its full size (960 × 600) each
+    takes ten times the memory, for as long as the editor is open. */
+async function smaller(src: string): Promise<string> {
+  const from = await createImageBitmap(await (await fetch(src)).blob());
+  const k = Math.min(1, 300 / from.width, 192 / from.height);
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(from.width * k));
+  c.height = Math.max(1, Math.round(from.height * k));
+  const ctx = c.getContext("2d")!;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(from, 0, 0, c.width, c.height);
+  from.close();
+  const blob = await new Promise<Blob | null>((done) => c.toBlob(done));
+  c.width = 0; // gives its memory back
+  if (!blob) throw new Error("no picture");
+  return URL.createObjectURL(blob);
+}
+
 export class RecentList {
   ed: Ed;
   items = $state<Recent[]>([]);
   thumbs = $state<Record<number, string>>({});
+  /** The file each preview was made from. */
+  #from: Record<number, string> = {};
   /** Just added: these slide in, then leave this list. */
   fresh = $state<number[]>([]);
   /** The one just moved to the Trash: it slides out. */
@@ -36,13 +59,17 @@ export class RecentList {
     localStorage.setItem("grabthat.recentShown", this.shown ? "on" : "off");
   };
 
-  /** Picking a different sort reloads the list; call while the editor is being set up. */
+  /** Picking a different sort reloads the list, and previews are made once in sight; call while the editor is being set up. */
   watch() {
     let seen: Sort | null = null;
     $effect(() => {
       const s = this.sort;
       if (seen !== null && s !== seen) untrack(this.refresh);
       seen = s;
+    });
+    $effect(() => {
+      void this.items;
+      if (ws.view === "editor" && this.shown) untrack(() => this.#draw());
     });
   }
 
@@ -56,18 +83,57 @@ export class RecentList {
     }
     this.#read = sort;
     this.items = items;
-    for (const r of this.items) {
-      if (r.thumb) {
-        // Library thumbnail file, served straight from disk (with edits, once saved).
-        this.thumbs[r.id] = `${convertFileSrc(r.thumb)}?v=${r.thumb_rev}`;
-        continue;
-      }
-      if (this.thumbs[r.id]) continue;
-      const buf = await invoke<ArrayBuffer>("editor_recent_thumb", { id: r.id }).catch(() => null);
-      if (!buf) continue; // not made yet; library:changed will bring it
-      this.thumbs[r.id] = rgbaCanvas(buf).toDataURL();
+    // Those that left the bar, but for one that may still be sliding out.
+    const here = new Set([this.trashed, ...items.map((r) => r.id)]);
+    for (const id of Object.keys(this.thumbs).map(Number)) {
+      if (here.has(id)) continue;
+      this.#show(id, null);
+      delete this.#from[id];
     }
   };
+
+  #drawing = false;
+  /** Makes the previews that are missing or old: at once for those in sight, then one at a time,
+      newest first. None while the bar is out of sight. */
+  async #draw() {
+    if (this.#drawing) return;
+    this.#drawing = true;
+    const tried = new Set<string>();
+    while (ws.view === "editor" && this.shown) {
+      const todo = this.items.filter((r) => !tried.has(this.#key(r)) && this.#from[r.id] !== this.#key(r));
+      if (!todo.length) break;
+      const now = todo.slice(0, tried.size ? 1 : IN_SIGHT);
+      now.forEach((r) => tried.add(this.#key(r)));
+      await Promise.all(now.map((r) => this.#make(r)));
+    }
+    this.#drawing = false;
+  }
+
+  async #make(r: Recent) {
+    const key = this.#key(r);
+    let url: string | null;
+    if (r.thumb) {
+      // The Library's preview, with edits, once saved.
+      url = await smaller(key).catch((e) => (console.warn("recent preview not made smaller", e), key));
+    } else {
+      const buf = await invoke<ArrayBuffer>("editor_recent_thumb", { id: r.id }).catch(() => null);
+      url = buf && rgbaCanvas(buf).toDataURL(); // null: not made yet; library:changed will bring it
+    }
+    if (url && this.items.some((x) => x.id === r.id)) {
+      this.#from[r.id] = key;
+      this.#show(r.id, url);
+    } else if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+  }
+
+  /** What a preview is made from; it changes when the preview does. */
+  #key = (r: Recent) => (r.thumb ? `${convertFileSrc(r.thumb)}?v=${r.thumb_rev}` : String(r.id));
+
+  #show(id: number, url: string | null) {
+    const was = this.thumbs[id];
+    if (url) this.thumbs[id] = url;
+    else delete this.thumbs[id];
+    if (was?.startsWith("blob:")) URL.revokeObjectURL(was);
+  }
 
   /** Moves a capture from the recent bar to the Trash. If it's the one open, the next one opens. */
   async trash(r: Recent) {
