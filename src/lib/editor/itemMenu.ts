@@ -1,7 +1,7 @@
 // The menus for right-clicking the picture: on an item, everything you do to it that isn't a
 // setting; elsewhere, pasting.
 import { Menu, PredefinedMenuItem, type IconMenuItemOptions } from "@tauri-apps/api/menu";
-import type { Ann } from "./doc";
+import type { Ann, LineAnn } from "./doc";
 import { kindOf } from "./several";
 import { inStack } from "./stack";
 import { joins } from "./stackJoin";
@@ -25,7 +25,10 @@ const ICONS = {
   level: "M3 12h4M17 12h4M12 8a4 4 0 1 0 .01 0zM12 3v2M12 19v2",
   kind: "M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4M9 12.5l2 2 4-4.5",
   join: "M4 5v6M4 8h15M16 5l3 3-3 3M14 17h7M17.5 13.5v7",
+  earlier: "M4 5v14M20 12H8.5M13 7.5L8.5 12l4.5 4.5",
+  later: "M20 5v14M4 12h11.5M11 7.5l4.5 4.5-4.5 4.5",
   leave: "M4 5v6M4 8h15M16 5l3 3-3 3M14 17h7",
+  dash: "M12 3v3M12 8.5v3M12 14v3M12 19.5v2M4 8h4M16 16h4",
   delete: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 };
 /** A drawing as the menu takes it: a PNG, 36 pixels for its 18 points. Menus can't recolor one, so
@@ -64,20 +67,29 @@ function extras(ed: Ed): IconMenuItemOptions[] {
   return more;
 }
 
+/** A dashed line at a joint of a tolerance stack, which `next` starts at. */
+const dashItem = (ed: Ed, next: LineAnn): IconMenuItemOptions => ({ id: "dash", icon: icon("dash"), text: next.joint === undefined ? "Show Extension Line" : "Hide Extension Line", action: () => ed.stack.dash(next.id) });
+
 /** Arrows into a tolerance stack and out of it, once the tool is found. */
 function stackItems(ed: Ed): IconMenuItemOptions[] {
   const { picked, doc } = ed.st;
   const arrows = picked.filter((a) => a.type === "line" && !a.gap && !a.locked);
   const more: IconMenuItemOptions[] = [];
   if (ed.own.unlocked && arrows.some((a) => !inStack(a))) more.push({ id: "join", icon: icon("join"), text: "Add to Stack", enabled: arrows.some((a) => joins(a, doc.anns)), action: ed.stack.join });
+  const { place, shift } = ed.stack;
+  if (place && place.of > 1) {
+    more.push({ id: "earlier", icon: icon("earlier"), text: "Move Earlier", accelerator: "Alt+Left", enabled: place.at > 0, action: () => shift(-1) });
+    more.push({ id: "later", icon: icon("later"), text: "Move Later", accelerator: "Alt+Right", enabled: place.at < place.of - 1, action: () => shift(1) });
+  }
   if (arrows.some(inStack)) more.push({ id: "leave", icon: icon("leave"), text: "Take Out of Stack", action: ed.stack.leave });
   return more;
 }
 
-export async function itemMenu(ed: Ed, a: Ann) {
+/** `next`: it was opened on the joint of a tolerance stack where that one starts. */
+export async function itemMenu(ed: Ed, a: Ann, next: LineAnn | null = null) {
   const { st, s, areaTool } = ed;
   const locked = st.picked.every((x) => x.locked);
-  const more = [...extras(ed), ...stackItems(ed)];
+  const more = [...(next ? [dashItem(ed, next)] : []), ...extras(ed), ...stackItems(ed)];
   const menu = await Menu.new({
     items: [
       { id: "copy", icon: icon("copy"), text: "Copy", accelerator: "Cmd+C", action: () => areaTool.copy() },
@@ -101,10 +113,10 @@ export async function itemMenu(ed: Ed, a: Ann) {
   await menu.popup();
 }
 
-/** Where there's no item. */
-export async function pictureMenu(ed: Ed) {
+/** Where there's no item, or only a joint of a tolerance stack (`next`). */
+export async function pictureMenu(ed: Ed, next: LineAnn | null = null) {
   const menu = await Menu.new({
-    items: [{ id: "paste", icon: icon("paste"), text: "Paste in Place", accelerator: "Cmd+Shift+V", action: () => ed.areaTool.pasteInPlace() }],
+    items: [...(next ? [dashItem(ed, next)] : []), { id: "paste", icon: icon("paste"), text: "Paste in Place", accelerator: "Cmd+Shift+V", enabled: !!ed.areaTool.clip, action: () => ed.areaTool.pasteInPlace() }],
   });
   await menu.popup();
 }

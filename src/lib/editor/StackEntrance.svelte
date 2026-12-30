@@ -5,7 +5,7 @@
   // A click or a key goes straight to the end.
   import { faint, quickSvg } from "./preview";
   import type { Entrance } from "./stackMode.svelte";
-  import { COLORS, partner } from "./stack";
+  import { PARTY, partner } from "./stack";
   import { TOOLS } from "./tools";
 
   let { look, tile, skips, onland, onend }: Entrance & { onland: () => void; onend: () => void } = $props();
@@ -42,7 +42,7 @@
       burst.style.left = `${r.left + r.width / 2}px`;
       burst.style.top = `${r.top + r.height / 2}px`;
       [...burst.children].forEach((e, i) => {
-        const turn = `rotate(${(i + 0.5) / COLORS.length}turn)`;
+        const turn = `rotate(${(i + 0.5) / PARTY.length}turn)`;
         e.animate(
           [
             { opacity: 0, transform: `${turn} translateX(18px) scaleX(0.4)` },
@@ -123,7 +123,7 @@
       {#each LINES as d, i (i)}<path {d} pathLength="1" stroke={i < 3 ? color : partner(color)} />{/each}
     </svg>
   </div>
-  <div class="burst" bind:this={burst}>{#each COLORS as c (c)}<i style:background={c}></i>{/each}</div>
+  <div class="burst" bind:this={burst}>{#each PARTY as c (c)}<i style:background={c}></i>{/each}</div>
 </div>
 
 <style>

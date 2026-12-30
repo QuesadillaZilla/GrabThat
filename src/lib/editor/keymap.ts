@@ -57,6 +57,7 @@ const RULES: Rule[] = [
   { key: "1", mod: true, run: (ed) => ed.view.actualSize() },
   { key: "]", mod: true, run: (ed) => ed.s.reorder(1) },
   { key: "[", mod: true, run: (ed) => ed.s.reorder(-1) },
+  { key: (e) => e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"), mod: false, shift: false, when: (ed) => !!ed.stack.place, run: (ed, e) => ed.stack.shift(e.key === "ArrowLeft" ? -1 : 1) },
   {
     key: isArrow,
     when: (ed) => !!ed.st.selected,

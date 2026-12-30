@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.4.5). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.4.6). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.4
 
@@ -130,6 +130,17 @@ Press **Grab Text** in the editor and drag over the words. What you've blurred o
   <img src="docs/images/words-light.webp" alt="Animation: two lines of an error message in a picture are selected by dragging over them, then copied as text" width="100%">
 </picture>
 
+### Grab the same spot again
+
+New in 0.4.6. <kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd> captures the last area again, and after Grab Text it reads the text that's there now. An outline flashes to show you where.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/repeat-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/repeat-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/repeat-dark.webp">
+  <img src="docs/images/repeat-light.webp" alt="Animation: text is grabbed from a list, the list is scrolled, and Repeat Last Region reads the new lines from the same spot while an orange outline flashes around it" width="100%">
+</picture>
+
 ### More than 170 stamps
 
 Up from 34: checks, arrows, pointers, badges, emoji and more. Type a word such as "tick" to find one.
@@ -219,6 +230,9 @@ Make the cards larger or smaller, and sort by date, name, picture size or file s
 - **Captures slide into the recent bar** (0.4.3) as they arrive, and out when you delete them.
 - **Your tool stays in your hand** (0.4.4). Move something that's under the pointer, and the tool you picked is ready for the next one.
 - **Arrows end exactly where you point** (0.4.4). The tip lands on the spot, and bars line up flush.
+- **Move and zoom naturally** (0.4.6). Once you're zoomed in, two fingers move the picture any way, and a pinch or <kbd>⌘</kbd>-scroll zooms right where you point.
+- **Steps that keep count** (0.4.6). Each look has its own count, and the pointer shows the next one as it will be.
+- **New on the empty editor** (0.4.6), beside Open, Paste and Library, for a blank picture to draw on.
 - **A secret** (0.4.4), for mechanical engineers. It's all in what you name your look.
 
 <details>
@@ -255,7 +269,7 @@ Make the cards larger or smaller, and sort by date, name, picture size or file s
 | **Scrolling** | Scroll a long page or list, or let GrabThat scroll for you, and get one tall picture |
 | **Timed** | A countdown first, of 3, 5 or 10 seconds, so you can open a menu or set the scene |
 | **Grab Text** | Drag over text in an image, a video or an app, and copy it as real text |
-| **Repeat** | Capture the same area as last time |
+| **Repeat** | Capture the same area as last time, or read its text again after Grab Text |
 
 While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd>D</kbd> for a delay, or <kbd>P</kbd> to include the mouse pointer, which you can move or delete afterwards in the editor.
 
@@ -310,7 +324,7 @@ After a capture, a small card appears in the corner with **Edit**, **Save** and 
 |---|---|
 | **Arrow** and **Line** | Pointing things out, straight or curved, with a choice of heads and line styles |
 | **Text** and **Callout** | Notes, and speech bubbles, clouds, bursts and signposts that point at what you mean |
-| **Step** | Numbered or lettered markers that count up by themselves |
+| **Step** | Numbered or lettered markers that count up by themselves, each look with its own count |
 | **Shape**, **Pen** and **Highlight** | Boxes, circles, freehand marks and highlighter strokes |
 | **Stamp** | Checkmarks, warnings and emoji, plus stamps you make from your own images |
 | **Spotlight** and **Magnify** | Dimming everything else, or enlarging a small detail |
@@ -417,7 +431,7 @@ GrabThat needs a Mac with Apple silicon (M1 or later) and macOS 14.5 or later. O
 1. Download the `.dmg` file from the [latest release](../../releases/latest).
 2. Open it and drag **GrabThat** into **Applications**.
 3. Open GrabThat from Applications. macOS says it can't verify the app: click **Done**.
-4. Go to **System Settings → Privacy & Security**, scroll down to the message about GrabThat, click **Open Anyway** and confirm.
+4. Go to **System Settings → Privacy & Security**, scroll down to the message about GrabThat, click **Open Anyway** and confirm. If the app doesn't seem to open at all, look there too.
 
 > [!NOTE]
 > macOS shows that warning because these early releases aren't registered with Apple. You only need to allow the app once for each version you download. If you'd rather not, you can [build it from the source](#build-it-yourself).

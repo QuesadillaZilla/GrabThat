@@ -1,24 +1,27 @@
 // The Stack tool (stack.ts) at work: whether it has been found, the gap it offers and its settings.
 import { invoke } from "@tauri-apps/api/core";
+import { emit } from "@tauri-apps/api/event";
 import { free } from "./canvasStore";
-import { newId, type Ann } from "./doc";
+import { newId, type Ann, type LineAnn } from "./doc";
 import { colorOf, inOrder, inStack, isSize, SEEN, SHOWN } from "./stack";
 import type { Ed } from "./ed.svelte";
 import { gapOf, HOW, howOf, isGap, sumOf, type How, type Says, type Way } from "./stackGap";
 import { join, joins, leave } from "./stackJoin";
+import { dashAll, jointAt, placeOf } from "./stackOrder";
 import { PICTURE, stackBook } from "./stackSheet";
 import { defaultStyles, type Styles } from "./styles";
 import { still } from "../motion";
 import { TOOLS } from "./tools";
 
-/** What the side menu has for it: the gap offered or not, how it's worked out, and a color for each letter. */
-type Settings = How & { gap: boolean; colors: boolean };
+/** What the side menu has for it: the gap offered or not, how it's worked out, a color for each
+ *  letter, and a dashed line at each joint. */
+type Settings = How & { gap: boolean; colors: boolean; dashes: boolean };
 /** The tool coming into the toolbar (StackEntrance.svelte): the look it's drawn from, that look's
  *  picture in the side panel if it's there, and whether a click or a key skips to the end. */
 export type Entrance = { look: Styles["arrow"]; tile: Element | null; skips: boolean };
 const KEY = "grabthat.toleranceStack.settings";
 function saved(): Settings {
-  const usual = { ...HOW, gap: true, colors: true };
+  const usual = { ...HOW, gap: true, colors: true, dashes: false };
   try {
     const was = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return Object.fromEntries(Object.entries(usual).map(([k, v]) => [k, typeof was?.[k] === typeof v ? was[k] : v])) as Settings;
@@ -166,6 +169,12 @@ export class StackMode {
     if (to !== "none") this.setHow({ says: to, ...(to === "result" && !this.how.math ? { math: true } : {}) });
   }
   flipColors = () => this.#save({ colors: !this.set.colors });
+  /** Dashed lines at the joints that are there and the ones to come. `dash` changes a single one. */
+  flipDashes = () => {
+    const dashes = !this.set.dashes;
+    this.#save({ dashes });
+    if (this.ed.st.doc.anns.some(inStack)) this.ed.s.commit((d) => dashAll(d.anns, dashes));
+  };
 
   /** Puts the picked arrows in the stack, one after another, as they're layered. */
   join = () => {
@@ -174,13 +183,53 @@ export class StackMode {
     const style = { ...stack, width: stack.width * st.px, size: stack.size * st.px };
     const ids = new Set(st.selectedIds);
     s.commit((d) => {
-      for (const a of [...d.anns]) if (ids.has(a.id) && joins(a, d.anns)) join(a, d.anns, style, this.set.colors);
+      for (const a of [...d.anns]) {
+        if (!ids.has(a.id) || !joins(a, d.anns)) continue;
+        join(a, d.anns, style, this.set.colors);
+        if (this.set.dashes) a.joint = null; // holdJoints puts it on the tip before
+      }
     });
   };
   leave = () => {
     const ids = new Set(this.ed.st.selectedIds);
-    this.ed.s.commit((d) => d.anns.forEach((a) => ids.has(a.id) && inStack(a) && !a.locked && leave(a)));
+    this.ed.s.commit((d) => {
+      const out = d.anns.filter((a) => ids.has(a.id) && inStack(a) && !a.locked) as LineAnn[];
+      this.ed.s.closeStack(d, out.map((a) => a.id));
+      out.forEach(leave);
+    });
   };
+
+  /** The place in the order of the arrow that's selected, if it's one that can be moved. */
+  place = $derived.by(() => {
+    const a = this.ed.st.single;
+    return a && inStack(a) && !a.locked ? placeOf(this.ed.st.doc.anns, a.id) : null;
+  });
+  /** Moves it one place earlier (-1) or later (1), if there is one. */
+  shift = (by: -1 | 1) => {
+    const { place } = this;
+    const to = (place?.at ?? 0) + by;
+    if (place && to >= 0 && to < place.of) this.put(this.ed.st.single!.id, to);
+  };
+  /** Puts one at a place in the order (from 0), and they all slide there: it from `off` where it was. */
+  put(id: string, to: number, off = { x: 0, y: 0 }) {
+    const { st, s, scene } = this.ed;
+    const was = new Map(st.doc.anns.filter(inStack).map((a) => [a.id, a.id === id ? { x: a.x1 + off.x, y: a.y1 + off.y } : { x: a.x1, y: a.y1 }]));
+    s.setPlace(id, to);
+    scene.glide(st.doc.anns.filter(inStack).map((a) => ({ id: a.id, x: was.get(a.id)!.x - a.x1, y: was.get(a.id)!.y - a.y1 })));
+  }
+
+  /** The arrow that starts at the joint at `p`, if it's on one between two of them. */
+  jointAt(p: { x: number; y: number }): LineAnn | null {
+    const { st } = this.ed;
+    const j = jointAt(st.doc.anns, p);
+    return j && j.at && j.off * st.zoom <= 14 ? (inOrder(st.doc.anns)[j.at] ?? null) : null;
+  }
+  /** Draws a dashed line at the joint where that arrow starts, or takes it away. */
+  dash = (id: string) =>
+    this.ed.s.commit((d) => {
+      const a = d.anns.find((x) => x.id === id);
+      if (a && inStack(a)) a.joint = a.joint === undefined ? null : undefined;
+    });
 
   /** Shows the tool to someone who found it in 0.4.4: only its button, as they know how it works. */
   welcome() {
@@ -206,6 +255,7 @@ export class StackMode {
     this.#enter({ look, tile, skips: true }, () => own.unlocked && pick(), () => own.unlocked && teach());
     try {
       await own.unlock();
+      emit("styles:changed").catch(() => {}); // for the Library, if it was switched off (dev.ts)
     } catch (e) {
       this.entrance = null;
       this.landed = true;

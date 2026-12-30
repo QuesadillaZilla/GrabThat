@@ -79,23 +79,29 @@ export class Viewport {
   /** The tips were shown or hidden. A fitted picture is fitted again to the new room. */
   showTips(on: boolean) {
     if (this.#tips === on) return;
-    const { st, scene } = this.ed;
-    const fitted = !!scene.stage && !!st.info && Math.abs(st.zoom - this.fitZoom()) < 1e-6;
+    const fitted = this.#fitted();
     this.#tips = on;
-    if (fitted) this.fit();
+    this.#roomChanged(fitted);
   }
   #under = () => (this.#tips ? TIP : EDGE);
 
   async #panel(on: boolean, narrow: boolean) {
-    const { st, scene } = this.ed;
+    const { st } = this.ed;
     if (st.panelOpen === on && this.narrow === narrow && this.scale === menuScale()) return;
-    const fitted = !!scene.stage && !!st.info && Math.abs(st.zoom - this.fitZoom()) < 1e-6;
+    const fitted = this.#fitted();
     st.panelOpen = on;
     this.narrow = narrow;
     this.scale = menuScale();
     await tick();
-    if (fitted) this.fit();
-    else st.viewTick++;
+    this.#roomChanged(fitted);
+  }
+
+  /** It's as big as `fit` makes it. */
+  #fitted = () => !!this.ed.scene.stage && !!this.ed.st.info && Math.abs(this.ed.st.zoom - this.fitZoom()) < 1e-6;
+  /** After the room for it changed: a fitted picture is fitted again, any other is centered or kept to its edges. */
+  #roomChanged(fitted: boolean) {
+    if (fitted) return this.fit();
+    if (this.ed.scene.stage && this.ed.st.info) this.#moveTo(this.bound(this.#stage.position()));
   }
 
   /** Call before a change; what it returns redraws after it. If the page grew or shrank while
@@ -103,7 +109,7 @@ export class Viewport {
   followPage(): () => void {
     const { st } = this.ed;
     const was = $state.snapshot(st.outer);
-    const fitted = !!this.ed.scene.stage && !!st.info && Math.abs(st.zoom - this.fitZoom()) < 1e-6;
+    const fitted = this.#fitted();
     return () => (fitted && !st.bare() && !sameRect(was, st.outer) ? this.fit() : this.ed.scene.render());
   }
 
@@ -231,8 +237,9 @@ export class Viewport {
     if (!st.bare()) this.at = ((this.viewTop() + this.viewH() / 2 - this.#stage.y()) / st.zoom - st.outer.y) / st.outer.h;
   }
 
-  /** Keeps the picture in view: centered on any axis where it fits, and when it's bigger than
-   *  the window (zoomed in), never dragged so far that empty space shows past its edge. */
+  /** Keeps the picture in view: centered between the left edge and the side panel on any axis where it
+   *  fits, and when it's bigger than that (zoomed in), never moved so far that empty space shows past
+   *  its edge. */
   clampPos(pos: { x: number; y: number }, center = false): { x: number; y: number } {
     const o = this.ed.st.viewed();
     const zoom = this.ed.st.zoom;
@@ -266,7 +273,7 @@ export class Viewport {
   afterCrop(): () => void {
     const { st, scene } = this.ed;
     const { x, y, zoom } = this.#before;
-    const fit = !sameRect(st.doc.crop, st.cropStart) || (st.zoom !== zoom && Math.abs(st.zoom - this.fitZoom()) < 1e-6);
+    const fit = !sameRect(st.doc.crop, st.cropStart) || (st.zoom !== zoom && this.#fitted());
     const still = !!this.#stage && !fit && st.zoom === zoom && this.#stage.x() === x && this.#stage.y() === y;
     const place = () => {
       if (!fit) this.#stage.position(this.clampPos(this.#stage.position()));
@@ -290,30 +297,85 @@ export class Viewport {
     };
   }
 
-  /** Zooms about the middle of the window. A picture that fits stays centered; one that's
-   *  bigger keeps whatever part you'd panned to in the middle, within its edges. */
-  zoomBy = (factor: number) => {
+  /** Zooms about a place on the canvas: the middle of the window, or for the trackpad the pointer. That
+   *  place stays where it is as far as `clampPos` lets it, so a picture that fits stays centered. */
+  zoomTo(zoom: number, about = { x: this.viewW() / 2, y: this.viewTop() + this.viewH() / 2 }) {
     const { st } = this.ed;
     const old = st.zoom;
-    st.zoom = Math.min(8, Math.max(0.03, st.zoom * factor));
-    const c = { x: this.viewW() / 2, y: this.viewTop() + this.viewH() / 2 };
+    st.zoom = Math.min(8, Math.max(0.03, zoom));
+    const k = st.zoom / old;
     const pos = this.#stage.position();
     this.#stage.scale({ x: st.zoom, y: st.zoom });
-    this.#stage.position(this.clampPos({ x: c.x - ((c.x - pos.x) / old) * st.zoom, y: c.y - ((c.y - pos.y) / old) * st.zoom }));
+    this.#stage.position(this.clampPos({ x: about.x - (about.x - pos.x) * k, y: about.y - (about.y - pos.y) * k }));
     this.noteAt();
     st.viewTick++;
+  }
+  zoomBy = (factor: number) => {
+    this.zoomTo(this.ed.st.zoom * factor);
     this.ed.scene.render();
   };
-
   actualSize = () => this.zoomBy(1 / this.ed.st.px / this.ed.st.zoom);
 
+  #settling: ReturnType<typeof setTimeout> | undefined;
+  /** A step of a pinch, about the pointer. What's drawn only gets bigger or smaller until it ends:
+   *  drawing it all again at each step would lag behind the fingers. */
+  #pinch(zoom: number, e: { clientX: number; clientY: number }) {
+    if (!this.ed.st.info) return;
+    const r = this.#stage.container().getBoundingClientRect();
+    this.zoomTo(zoom, { x: e.clientX - r.left, y: e.clientY - r.top });
+    this.ed.scene.renderUi();
+    this.#stage.batchDraw();
+    clearTimeout(this.#settling);
+    this.#settling = setTimeout(() => this.#stage && this.ed.scene.render(), 120);
+  }
+
+  /** The trackpad and the mouse wheel, as on a design canvas: two fingers move a zoomed-in picture
+   *  any way, exactly as far as they go, and a pinch or ⌘ zooms about the pointer. ⇧ makes a wheel go sideways. */
+  wheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const { st } = this.ed;
+    if (!st.info || (e.ctrlKey && this.#pinching)) return;
+    const lines = e.deltaMode === 1 ? 16 : 1;
+    const [dx, dy] = [e.deltaX * lines, e.deltaY * lines];
+    // A pinch comes as a wheel with ctrlKey where there are no gesture events. A notch of a mouse
+    // wheel is a big step, so it's held back.
+    if (e.ctrlKey || e.metaKey) this.#pinch(st.zoom * Math.exp(-Math.max(-40, Math.min(40, dy)) * 0.01), e);
+    else if (e.shiftKey && !dx) this.panBy(dy, 0);
+    else this.panBy(dx, dy);
+  };
+
+  /** A pinch as the Mac's web view tells it: how far apart the fingers are, against where they began. */
+  #pinching: number | null = null;
+  watchPinch(el: HTMLElement) {
+    type Gesture = MouseEvent & { scale: number };
+    const start = (e: Event) => {
+      e.preventDefault();
+      this.#pinching = this.ed.st.zoom;
+    };
+    const change = (e: Event) => {
+      e.preventDefault();
+      if (this.#pinching) this.#pinch(this.#pinching * (e as Gesture).scale, e as Gesture);
+    };
+    const end = (e: Event) => {
+      e.preventDefault();
+      this.#pinching = null;
+    };
+    const all = { gesturestart: start, gesturechange: change, gestureend: end };
+    for (const [k, f] of Object.entries(all)) el.addEventListener(k, f, { passive: false });
+    return () => {
+      clearTimeout(this.#settling);
+      for (const [k, f] of Object.entries(all)) el.removeEventListener(k, f);
+    };
+  }
+
   /** Pans by screen pixels, within the picture's edges (does nothing while it fits). */
-  panBy = (dx: number, dy: number) => {
-    this.#stage.position(this.bound({ x: this.#stage.x() - dx, y: this.#stage.y() - dy }));
+  panBy = (dx: number, dy: number) => this.#moveTo(this.bound({ x: this.#stage.x() - dx, y: this.#stage.y() - dy }));
+  #moveTo(p: { x: number; y: number }) {
+    this.#stage.position(p);
     this.noteAt();
     this.ed.st.viewTick++;
     this.#stage.batchDraw();
-  };
+  }
 
   /** Puts a place in the picture (0 to 1 down it) in the middle of the window. */
   travelTo(to: number) {

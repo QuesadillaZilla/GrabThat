@@ -21,6 +21,7 @@
   import TitleStrip from "./TitleStrip.svelte";
   import WindowButtons from "./WindowButtons.svelte";
   import { createEditor } from "./editor/ed.svelte";
+  import { onEvent } from "./events";
   import { onKey, onKeyUp } from "./editor/keymap";
   import { CORNERS_HINT, DROP_HINT, GAP_HINT, HINTS, PAN_HINT, stackHint } from "./editor/tools";
   import OutputMenu from "./editor/OutputMenu.svelte";
@@ -48,6 +49,13 @@
   /** The tool tips under the picture, until they're closed. Settings brings them back. */
   let showHints = $state(editorTips.saved());
   onMount(() => editorTips.watch((on) => (showHints = on)));
+  // Stack was switched on or off from the Dev page of Settings.
+  onMount(() =>
+    onEvent("styles:changed", async () => {
+      await ed.own.reread().catch((e) => console.error("saved styles not read", e));
+      if (st.tool === "stack" && !ed.own.unlocked) ed.pickTool("select");
+    }),
+  );
   $effect(() => {
     const on = showHints;
     untrack(() => view.showTips(on));
@@ -184,21 +192,8 @@
       view.noteAt();
       st.viewTick++;
     });
-    // Scrolling up and down (and pinching) zooms about the middle of the window; scrolling
-    // sideways, or ⇧-scrolling with a mouse wheel, pans left and right when zoomed in, and
-    // ⌥-scrolling pans up and down. A pinch arrives as a wheel with ctrlKey and much bigger
-    // steps per event than a wheel's lines.
-    stage.on("wheel", (e) => {
-      e.evt.preventDefault();
-      const lines = e.evt.deltaMode === 1 ? 16 : 1;
-      const dx = e.evt.deltaX * lines;
-      const dy = e.evt.deltaY * lines;
-      if (e.evt.ctrlKey) return view.zoomBy(Math.exp(-dy * 0.01));
-      if (e.evt.shiftKey) return view.panBy(dx || dy, 0);
-      if (e.evt.altKey) return view.panBy(dx, dy);
-      if (Math.abs(dx) > Math.abs(dy)) return view.panBy(dx, 0);
-      view.zoomBy(Math.exp(-dy * 0.003));
-    });
+    stage.on("wheel", (e) => view.wheel(e.evt));
+    const unPinch = view.watchPinch(stage.container());
     // Space-drag panning (only possible when zoomed in) stays within the picture.
     stage.dragBoundFunc((p) => view.bound(p));
 
@@ -259,6 +254,7 @@
       ro.disconnect();
       barRo.disconnect();
       unCursor();
+      unPinch();
       unDrop.then((f) => f());
       unLoad.then((f) => f());
       unClose.then((f) => f());
@@ -331,9 +327,10 @@
           <div class={["start", { dropping }]}>
             <span class="spot"><Glyph size={72} /></span>
             <h2>Nothing open yet</h2>
-            <p>Grab something from your screen, or open, paste or drop an image. GrabThat projects open with their edits.</p>
+            <p>Grab something from your screen, start a new picture, or open, paste or drop an image. GrabThat projects open with their edits.</p>
             <div>
               <button class="copy" onclick={() => io.openFile()} title={keys("Open  ⌘O")}>Open…</button>
+              <button class="plain" onclick={() => (ws.newPicture = true)} title={keys("New picture  ⌘N")}>New</button>
               <button class="plain" onclick={ed.areaTool.paste} title={keys("Paste  ⌘V")}>Paste</button>
               <button class="plain" onclick={() => (ws.view = "library")}>Library</button>
             </div>

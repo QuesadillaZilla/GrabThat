@@ -1,13 +1,27 @@
 <script lang="ts">
   // About GrabThat: the splash artwork edge to edge, light or dark with the app, with the version
   // and where people look next along its empty bottom edge. It's a window of its own from the app
-  // menu, and a page over Settings with a way back.
+  // menu, and a page over Settings with a way back. The icon is a layer of its own: a click turns it
+  // half way round, and ten bring the Dev menu (dev.ts).
   import { getVersion } from "@tauri-apps/api/app";
   import { invoke } from "@tauri-apps/api/core";
+  import aboutIcon from "$lib/assets/about-icon.png";
+  import { CLICKS, devMenu, findDev } from "$lib/dev";
   import splashDark from "$lib/assets/splash-dark.jpg";
   import splashLight from "$lib/assets/splash-light.jpg";
 
-  let { onback }: { onback?: () => void } = $props();
+  let { onback, onfound }: { onback?: () => void; /** The Dev menu was just found, with the icon there. */ onfound?: (icon: DOMRect) => void } = $props();
+
+  /** Half turns so far. */
+  let turns = $state(0);
+  function spin(e: MouseEvent) {
+    turns++;
+    if (turns !== CLICKS || devMenu()) return;
+    findDev();
+    const icon = e.currentTarget as HTMLElement;
+    // Once it has come to rest.
+    setTimeout(() => (onfound ? onfound(icon.getBoundingClientRect()) : ask("open_settings_page", { page: "dev" })), 480);
+  }
 
   let version = $state("");
   getVersion().then((v) => (version = v), () => {});
@@ -21,6 +35,10 @@
       <source media="(prefers-color-scheme: dark)" srcset={splashDark} />
       <img src={splashLight} alt="GrabThat. Grab that. Mark it up. Find it later." draggable="false" />
     </picture>
+    <button class="icon" aria-label="Spin the icon" onclick={spin}>
+      <i style:transform="translateY(3.5%) rotate({turns * 180}deg)"></i>
+      <img src={aboutIcon} alt="" draggable="false" style:transform="rotate({turns * 180}deg)" />
+    </button>
   </h1>
   {#if onback}
     <!-- svelte-ignore a11y_autofocus -->
@@ -56,8 +74,34 @@
     cursor: default;
   }
   h1 {
+    position: absolute;
+    inset: 0;
     margin: 0;
     pointer-events: none;
+    container-type: size;
+  }
+  /* Where it sits in the artwork. */
+  h1 .icon {
+    position: absolute;
+    left: 14.875%;
+    top: 29.6%;
+    width: 25.5%;
+    height: 40.8%;
+    padding: 0;
+    border-radius: 6cqw;
+    background: none;
+    pointer-events: auto;
+  }
+  /* Its shadow, which turns with it and stays below it. */
+  .icon i {
+    position: absolute;
+    inset: 0;
+    border-radius: 24%;
+    background: light-dark(rgba(120, 50, 10, 0.34), rgba(0, 0, 0, 0.55));
+    filter: blur(0.8cqw);
+  }
+  .icon :is(i, img) {
+    transition: transform 0.45s cubic-bezier(0.3, 1.35, 0.5, 1);
   }
   img {
     position: absolute;
@@ -74,8 +118,6 @@
     object-fit: contain;
   }
   .inside h1 {
-    position: absolute;
-    inset: 0;
     margin: auto;
     width: min(100vw, 160vh);
     height: min(100vh, 62.5vw);

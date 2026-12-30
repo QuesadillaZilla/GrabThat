@@ -58,7 +58,7 @@ export const stackHint = (flat: boolean | null) =>
 export const GAP_HINT = "Draw the next arrow, or click or drag the gap to keep it";
 /** Shown while the dropper is in hand. */
 export const DROP_HINT = "Click to pick a color · ⌥-click copies its code · esc cancels";
-export const PAN_HINT = "Hold Space and drag to move around the picture";
+export const PAN_HINT = "Scroll with two fingers to move around, or hold Space and drag";
 
 export const toolLabel = (t: Tool) => TOOLS.find((x) => x.id === t)?.label ?? (t === "words" ? "Grab Text" : "");
 

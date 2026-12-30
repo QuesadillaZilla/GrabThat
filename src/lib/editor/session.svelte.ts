@@ -14,8 +14,9 @@ import { copies, kindOf, mates, sharedKey, tidyGroups, unitsOf } from "./several
 import { canFollow, fromRows, ROOM } from "./region";
 import type { FollowTool } from "./state.svelte";
 import { LABEL_KEYS, type StyledTool } from "./styles";
-import { attached, inStack, markStack, type Ends } from "./stack";
+import { attached, closeUp, inStack, markStack, type Ends } from "./stack";
 import { holdGap, isGap } from "./stackGap";
+import { holdJoints, setPlace } from "./stackOrder";
 import { LEN, toolOf } from "./tools";
 import { hasAngle, sameTurn, setAngle, turnBy, turnDoc, turnRect, type TurnOp } from "./turn";
 import type { Ed } from "./ed.svelte";
@@ -95,10 +96,11 @@ export class Session {
     return this.#history.pictures;
   }
 
-  /** A tolerance stack's letters, then its gap, which reads them. */
+  /** A tolerance stack's letters, the lines at its joints, then its gap, which reads the letters. */
   #keepStack(): boolean {
     const marked = markStack(this.doc.anns, this.ed.stack.set.colors);
-    return holdGap(this.doc.anns) || marked;
+    const joined = holdJoints(this.doc.anns);
+    return holdGap(this.doc.anns) || joined || marked;
   }
 
   /** One undo step. Afterwards the page is redrawn, or fitted again if `then` says so (for
@@ -232,7 +234,7 @@ export class Session {
   removeAnn(id: string) {
     const { st } = this.ed;
     if (st.selectedId === id) st.selectedId = null;
-    this.commit((d) => (d.anns = d.anns.filter((a) => a.id !== id)));
+    this.#remove([id]);
   }
 
   removeSelected() {
@@ -240,7 +242,23 @@ export class Session {
     const ids = st.picked.map((a) => a.id);
     if (!ids.length) return;
     st.selectedIds = [];
-    this.commit((d) => (d.anns = d.anns.filter((a) => !ids.includes(a.id))));
+    this.#remove(ids);
+  }
+
+  #remove(ids: string[]) {
+    this.commit((d) => {
+      this.closeStack(d, ids);
+      d.anns = d.anns.filter((a) => !ids.includes(a.id));
+    });
+  }
+
+  /** Within a change that takes these out of a tolerance stack: the ones after them close up. */
+  closeStack(d: Doc, ids: string[]) {
+    const moves = closeUp($state.snapshot(d.anns) as Ann[], new Set(ids));
+    for (const a of [...d.anns]) {
+      const by = moves.get(a.id);
+      if (by) patchAnn(d, a.id, moveAnn(a, by.dx, by.dy));
+    }
   }
 
   duplicateSelected() {
@@ -266,6 +284,11 @@ export class Session {
       patchAnn(d, id, patch);
       for (const [other, ends] of rest) patchAnn(d, other, ends);
     });
+  }
+
+  /** Puts an arrow of a tolerance stack at another place in the order (from 0). */
+  setPlace(id: string, to: number) {
+    this.commit((d) => setPlace(d.anns, id, to, this.ed.stack.set.colors));
   }
 
   /** What's locked stays where it is. */

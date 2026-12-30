@@ -1,11 +1,12 @@
 // Which pointer shows over the picture: the tool's own on an empty part, Move over an item that a
 // drag would move, and their own on handles. The drawings are in ../cursors.ts.
 import Konva from "konva";
-import { cursorCss, savedCursors, watchCursors, type CursorName, type CursorStyle } from "../cursors";
+import { cursorCss, savedCursors, watchCursors, type CursorName, type CursorStyle, type StepLook } from "../cursors";
 import type { Ed } from "./ed.svelte";
-import type { LineAnn } from "./doc";
+import { inkOn, type LineAnn } from "./doc";
 import { labelBox, stepLabel } from "./render";
 import { inMask } from "./selection";
+import { nextStep } from "./steps";
 
 /** The way a transformer's handle pulls, in degrees, before the item is turned. */
 const WAY: Record<string, number> = { "middle-left": 0, "middle-right": 0, "top-left": 45, "bottom-right": 45, "top-center": 90, "bottom-center": 90, "top-right": 135, "bottom-left": 135 };
@@ -93,10 +94,10 @@ export class Cursor {
     return cursorCss(this.style, name, { angle, step: name === "step" ? this.#next() : undefined });
   }
 
-  /** What the next step will say. */
-  #next(): string {
-    let n = 0;
-    for (const a of this.ed.st.doc.anns) if (a.type === "step") n = a.restart ? 1 : n + 1;
-    return stepLabel(this.ed.st.styles.step.seq, n + 1);
+  /** The next step, as a click puts it down. */
+  #next(): StepLook {
+    const { st } = this.ed;
+    const { color, textColor, shape, seq, size, opacity } = st.styles.step;
+    return { text: stepLabel(seq, nextStep(st.doc.anns, st.styles.step)), color, ink: textColor ?? inkOn(color), shape, size: size * st.px * st.zoom, opacity };
   }
 }

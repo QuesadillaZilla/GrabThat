@@ -3,7 +3,7 @@
 // in Settings, kept in localStorage and sent to the other windows when it changes. Which pointer
 // shows when is up to editor/cursor.ts.
 import { emit } from "@tauri-apps/api/event";
-import type { Tool } from "./editor/doc";
+import type { StepAnn, Tool } from "./editor/doc";
 import { TOOLS } from "./editor/tools";
 import { onEvent } from "./events";
 
@@ -36,10 +36,9 @@ export const watchCursors = (changed: (style: CursorStyle) => void) => onEvent<C
 // ---- Drawing ------------------------------------------------------------------------------------
 
 /** What's drawn, and the point in it that does the pointing. */
-type Drawn = { art: string; x: number; y: number };
+type Drawn = { art: string; x: number; y: number; /** How big its square is, when that isn't 32. */ box?: number };
 
 const INK = "#1c1c1e";
-const TANGERINE = "#ec5e17";
 const FONT = "-apple-system,system-ui,sans-serif";
 
 const TOOL = Object.fromEntries(TOOLS.map((t) => [t.id, t.icon])) as Record<string, string>;
@@ -52,17 +51,44 @@ const EXTRA: Record<string, string> = {
 };
 /** Turned about the middle, for a resize that isn't down to the right. */
 const turned = (art: string, by: number) => (by ? `<g transform="rotate(${by} 16 16)">${art}</g>` : art);
-const words = (s: string, y: number, size: number, fill: string, weight = 700) =>
-  `<text x="16" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${fill}">${s}</text>`;
 /** A step's letters get smaller as there are more of them. */
 const fit = (s: string, size: number) => size * [1, 1, 0.84, 0.66][Math.min(3, s.length)];
 
+/** The step a click puts down: what it says, its look, and how big it is on the screen. */
+export type StepLook = { text: string; color: string; ink: string; shape: StepAnn["shape"]; size: number; opacity: number };
+const STEP: StepLook = { text: "1", color: "#FF3B30", ink: "#fff", shape: "circle", size: 13, opacity: 1 };
+
+/** Default and Cross: the step itself, as `stepNode` in render.ts draws it and as big, as far as a
+ *  pointer can be. A hairline around it keeps a white one in sight on white. */
+function stepped({ text, color, ink, shape, size, opacity }: StepLook): Drawn {
+  const s = Math.max(9, Math.min(44, Math.round(size * 2) / 2));
+  const r = s * 0.85;
+  const edge = Math.max(1.5, s * 0.09);
+  const room = edge + 1.5;
+  const tall = shape === "pin" ? r * 3 + edge : r * 2;
+  const box = Math.max(32, 2 * Math.ceil(tall / 2 + room));
+  const [x, y] = [box / 2, shape === "pin" ? Math.round((box - tall) / 2 + r) : box / 2];
+  const at = (turn: number) => `${x + r * Math.cos(turn * Math.PI)} ${y + r * Math.sin(turn * Math.PI)}`;
+  const body = (more: string) =>
+    shape === "circle"
+      ? `<circle cx="${x}" cy="${y}" r="${r}" ${more}/>`
+      : shape === "square"
+        ? `<rect x="${x - r}" y="${y - r}" width="${r * 2}" height="${r * 2}" rx="${r * 0.28}" ${more}/>`
+        : `<path d="M${at(0.78)}A${r} ${r} 0 1 1 ${at(0.22)}L${x} ${y + r * 2}z" stroke-linejoin="miter" ${more}/>`;
+  const font = s * (text.length > 2 ? 0.75 : 1);
+  const art =
+    body(`stroke="#000" stroke-opacity=".45" stroke-width="${edge + 1.5}"`) +
+    `<g opacity="${Math.max(0.4, opacity)}">${body(`fill="${color}" stroke="#fff" stroke-width="${edge}"`)}` +
+    `<text x="${x}" y="${y + font * 0.355}" text-anchor="middle" font-family="${FONT}" font-size="${font}" font-weight="700" fill="${ink}">${text}</text></g>`;
+  return { art, x, y, box };
+}
+
 /** Default: the toolbar's own icons at its own size, filled in, beside a small Move pointer whose
- *  tip does the pointing. Steps and stamps go where their middle is, so they have none. */
-function bar(name: CursorName, step: string, angle: number): Drawn {
+ *  tip does the pointing. A stamp goes where its middle is, so it has none. */
+function bar(name: CursorName, angle: number): Drawn {
   const DARK = "#000";
   const EDGE = 3.5;
-  const own = name === "step" || name === "stamp";
+  const own = name === "stamp";
   const tool = name in TOOL;
   const alone = !tool || own || name === "select";
   const k = alone ? 0.92 : name === "pen" ? 0.86 : 0.75;
@@ -78,15 +104,14 @@ function bar(name: CursorName, step: string, angle: number): Drawn {
     art += tip(1.4 + EDGE, true, "#fff") + tip(1.4, true, DARK);
   }
   // White behind the ones with an inside, so what's under them doesn't show through.
-  const inside = ["hand", "select", "callout", "stamp", "blur", "highlighter", "shape", "step", "magnify"].includes(name);
-  const base = name === "step" ? "M12 3.5a8.5 8.5 0 1 0 .01 0z" : name === "magnify" ? "M10.5 4a6.5 6.5 0 1 0 .01 0zM15.5 15.5L20 20" : d;
+  const inside = ["hand", "select", "callout", "stamp", "blur", "highlighter", "shape", "magnify"].includes(name);
+  const base = name === "magnify" ? "M10.5 4a6.5 6.5 0 1 0 .01 0zM15.5 15.5L20 20" : d;
   art += put(base, w + EDGE, filled || inside, "#fff");
   if (name === "item") art += put("M12 3l9 9-9 9-9-9z", 1, true, "#fff");
   if (name === "shape") {
     const round = "M17.5 11a3.5 3.5 0 1 1-.01 0";
     art += put("M3 5h12v10H3z", w, true, DARK) + put(round, w + 1.8, true, "#fff") + put(round, w, true, DARK);
-  } else if (name === "step") art += put(base, w, true, DARK) + words(step, 20.4, fit(step, 12), "#fff");
-  else if (name === "magnify") art += put(base, 2, true, DARK) + put("M8 10.5h5M10.5 8v5", 1.4, false, "#fff");
+  } else if (name === "magnify") art += put(base, 2, true, DARK) + put("M8 10.5h5M10.5 8v5", 1.4, false, "#fff");
   else art += put(d, w, filled, DARK);
   if (name === "turn") art += put("M20 3v5h-5z", 1.4, true, DARK);
   const [x, y] = name === "select" ? [6, 4] : alone ? [16, 16] : [3, 3];
@@ -94,7 +119,7 @@ function bar(name: CursorName, step: string, angle: number): Drawn {
 }
 
 /** Cross: a fine cross with the tool small beside it. */
-function cross(name: CursorName, step: string, angle: number): Drawn {
+function cross(name: CursorName, angle: number): Drawn {
   const two = (d: string, fill = "none", to = "", k = 1) =>
     [["#fff", 4.6, fill === "none" ? "none" : "#fff"], [INK, 1.7, fill]]
       .map(([color, w, f]) => `<path d="${d}"${to && ` transform="${to}"`} stroke="${color}" stroke-width="${+w / k}" fill="${f}"/>`)
@@ -110,8 +135,6 @@ function cross(name: CursorName, step: string, angle: number): Drawn {
       return { art: two("M4 28l2-7L21 6a2.8 2.8 0 0 1 4 0l1 1a2.8 2.8 0 0 1 0 4L11 26zM18.5 8.5l5 5", "#fff") + '<path d="M4 28l1.2-4.2 3 3z" fill="#ff3b30"/>', x: 4, y: 28 };
     case "highlighter":
       return { art: two("M5 27l2.5-7L18 7.5 25.5 14 14.5 25z", "#fff") + `<path d="M5 27l2.5-7 7 5z" fill="#ffd60a" stroke="${INK}" stroke-width="1.7"/>`, x: 5, y: 27 };
-    case "step":
-      return { art: `<circle cx="16" cy="16" r="11" fill="${TANGERINE}" fill-opacity=".9" stroke="#fff" stroke-width="2"/>` + words(step, 20.5, fit(step, 13), "#fff"), x: 16, y: 16 };
     case "stamp":
       return { art: '<path d="M16 4l3.6 7.7 8.4 1-6.2 5.7 1.7 8.3L16 22.5l-7.5 4.2 1.7-8.3L4 12.7l8.4-1z" fill="#ffd60a" fill-opacity=".9" stroke="#fff" stroke-width="2"/>', x: 16, y: 16 };
     case "crop":
@@ -148,7 +171,7 @@ const ALONE: Partial<Record<CursorName, [number, number, string, number, number]
   text: [5, 2, "## ##|  #|  #|  #|  #| ###|  #|  #|  #|  #|## ##", 15, 15],
   pen: [2, 2, "        ##  |       #rr# |      #.#rr#|     #yy.#r#|    #yyyy.# |   #yyyy#   |  #yyyy#    | #yyyy#     | #.yy#      | #..#       |####        |##          ", 5, 27],
   highlighter: [2, 2, "       ##   |      #..#  |     #....# |    #......#|   #......# |   #.....#  |  #y#...#   |  #yy#.#    | #yyyy#     | #yy##      |####        ", 5, 25],
-  step: [2, 2, "   #####   |  #ooooo#  | #ooooooo# |#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#| #ooooooo# |  #ooooo#  |   #####   ", 15, 15],
+  step: [2, 2, "", 15, 15],
   stamp: [1, 2, "      #      |     #y#     |     #y#     |    #yyy#    |#####yyy#####| #yyyyyyyyy# |  #yyyyyyy#  |   #yyyyy#   |   #yyyyy#   |  #yyy#yyy#  |  #y## ##y#  | ##       ## ", 16, 16],
   crop: [2, 2, "  #|  #|##########|  #      #|  #      #|  #      #|  #      #|  #      #|  #      #|  ##########|         #|         #", 9, 9],
   cut: [2, 2, "#         #|##       ##| ##     ## |  ##   ##  |   ## ##   |    ###    |    ###    |   ## ##   | ###   ### |#..#   #..#|#..#   #..#| ##     ## ", 15, 15],
@@ -157,11 +180,18 @@ const ALONE: Partial<Record<CursorName, [number, number, string, number, number]
   turn: [2, 2, "   #####  #|  #     ###| #      ###|#      ####|#          |#          |#         #| #       # |  #     #  |   #####   ", 15, 15],
   hand: [1, 1, "    ## ##     |   #..#..##   |   #..#..#.## |   #..#..#.#.#| ###..#..#.#.#|#..#.........#|#............#| #...........#|  #.........# |  #.........# |   #.......#  |    #.....#   |    #######   ", 15, 15],
 };
+/** A step's shapes, over the same middle. */
+const STEPS: Record<StepAnn["shape"], string> = {
+  circle: "   #####   |  #ooooo#  | #ooooooo# |#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#| #ooooooo# |  #ooooo#  |   #####   ",
+  square: " ######### |#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#| ######### ",
+  pin: "   #####   |  #ooooo#  | #ooooooo# |#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#|#ooooooooo#| #ooooooo# |  #ooooo#  |   #ooo#   |    #o#    |     #     ",
+};
 const LEVEL = "  #       #  | ##       ## |#############| ##       ## |  #       #  ";
 const NUMBERS = ["###|# #|# #|# #|###", " # |## | # | # |###", "###|  #|###|#  |###", "###|  #| ##|  #|###", "# #|# #|###|  #|  #", "###|#  |###|  #|###", "###|#  |###|# #|###", "###|  #|  #| # | # ", "###|# #|###|# #|###", "###|# #|###|  #|###"];
-const PAINT: Record<string, string> = { "#": INK, ".": "#fff", b: "#40a9ff", y: "#ffd60a", r: "#ff6b5e", o: TANGERINE };
+const PAINT: Record<string, string> = { "#": INK, ".": "#fff", b: "#40a9ff", y: "#ffd60a", r: "#ff6b5e" };
 
-function pixel(name: CursorName, step: string, angle: number): Drawn {
+function pixel(name: CursorName, look: StepLook, angle: number): Drawn {
+  const step = look.text;
   const grid = new Map<string, string>();
   const put = (x: number, y: number, rows: string, ink = "#") =>
     rows.split("|").forEach((r, j) => [...r].forEach((c, i) => c !== " " && grid.set(`${x + i},${y + j}`, c === "#" ? ink : c)));
@@ -171,7 +201,8 @@ function pixel(name: CursorName, step: string, angle: number): Drawn {
   const own = ALONE[name];
   if (own) {
     const quarter = (Math.round(angle / 45) + 4) % 4; // 0 level, 1 down to the right, 2 upright, 3 up
-    if (name !== "resize" || quarter === 1) put(own[0], own[1], own[2]);
+    if (name === "step") put(own[0], own[1], STEPS[look.shape]);
+    else if (name !== "resize" || quarter === 1) put(own[0], own[1], own[2]);
     else if (quarter === 3) put(own[0], own[1], across(own[2]));
     else if (quarter) put(5, 1, upright(LEVEL));
     else put(1, 5, LEVEL);
@@ -182,8 +213,9 @@ function pixel(name: CursorName, step: string, angle: number): Drawn {
   }
   let over = "";
   // Letters, and three numbers or more, are too much for the squares.
-  if (name === "step" && /^\d\d?$/.test(step)) [...step].forEach((c, i) => put(step.length > 1 ? 4 + i * 4 : 6, 5, NUMBERS[+c], "."));
-  else if (name === "step") over = `<text x="15" y="19" text-anchor="middle" font-family="Menlo,monospace" font-size="${fit(step, 12)}" font-weight="700" fill="#fff">${step}</text>`;
+  if (name === "step" && /^\d\d?$/.test(step)) [...step].forEach((c, i) => put(step.length > 1 ? 4 + i * 4 : 6, 5, NUMBERS[+c], "n"));
+  else if (name === "step") over = `<text x="15" y="19" text-anchor="middle" font-family="Menlo,monospace" font-size="${fit(step, 12)}" font-weight="700" fill="${look.ink}">${step}</text>`;
+  const paint: Record<string, string> = { ...PAINT, o: look.color, n: look.ink };
   const edge = new Set<string>();
   for (const at of grid.keys()) {
     const [i, j] = at.split(",").map(Number);
@@ -193,7 +225,7 @@ function pixel(name: CursorName, step: string, angle: number): Drawn {
     const [i, j] = at.split(",").map(Number);
     return `<rect x="${i * 2}" y="${j * 2}" width="2" height="2" fill="${c}"/>`;
   };
-  return { art: `<g shape-rendering="crispEdges">${[...edge].map((at) => box(at, "#fff")).join("")}${[...grid].map(([at, c]) => box(at, PAINT[c])).join("")}</g>${over}`, x, y };
+  return { art: `<g shape-rendering="crispEdges">${[...edge].map((at) => box(at, "#fff")).join("")}${[...grid].map(([at, c]) => box(at, paint[c])).join("")}</g>${over}`, x, y };
 }
 
 /** The Mac's own, for what they already have one for. */
@@ -202,18 +234,19 @@ function macs(name: CursorName, angle: number): string {
   return name === "turn" || name === "hand" ? "grab" : "default";
 }
 
-export type CursorLook = { /** What the next step says. */ step?: string; /** Which way a resize goes, in degrees: 0 is level, 45 down to the right. */ angle?: number };
+export type CursorLook = { /** The next step. */ step?: StepLook; /** Which way a resize goes, in degrees: 0 is level, 45 down to the right. */ angle?: number };
 
-function draw(style: Exclude<CursorStyle, "mac">, name: CursorName, { step = "1", angle = 45 }: CursorLook): Drawn {
-  if (style === "cross") return cross(name, step, angle);
+function draw(style: Exclude<CursorStyle, "mac">, name: CursorName, { step = STEP, angle = 45 }: CursorLook): Drawn {
   if (style === "pixel") return pixel(name, step, angle);
-  return bar(name, step, angle);
+  if (name === "step") return stepped(step);
+  return style === "cross" ? cross(name, angle) : bar(name, angle);
 }
 
-/** A picture of a pointer, `size` points across. */
+/** A picture of a pointer, `size` points across, or as much more as it's bigger than others. */
 export function cursorPicture(style: Exclude<CursorStyle, "mac">, name: CursorName, look: CursorLook = {}, size = 32): string {
-  const { art } = draw(style, name, look);
-  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke-linejoin="round">${art}</svg>`)}`;
+  const { art, box = 32 } = draw(style, name, look);
+  const across = (size * box) / 32;
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${across}" height="${across}" viewBox="0 0 ${box} ${box}" fill="none" stroke-linecap="round" stroke-linejoin="round">${art}</svg>`)}`;
 }
 
 const made = new Map<string, string>();
@@ -223,7 +256,7 @@ export function cursorCss(style: CursorStyle, name: CursorName, look: CursorLook
   // Resizing one way is resizing the other; and it's made for every 15 degrees, not each.
   const angle = (((Math.round((look.angle ?? 45) / 15) * 15) % 180) + 180) % 180;
   if (style === "mac") return macs(name, angle);
-  const key = [style, name, name === "resize" ? angle : "", name === "step" ? look.step : ""].join();
+  const key = [style, name, name === "resize" ? angle : "", name === "step" ? JSON.stringify(look.step) : ""].join();
   let css = made.get(key);
   if (!css) {
     const { x, y } = draw(style, name, { ...look, angle });

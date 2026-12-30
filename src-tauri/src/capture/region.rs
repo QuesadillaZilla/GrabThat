@@ -353,8 +353,8 @@ pub fn finish_region(app: &AppHandle, x: f64, y: f64, w: f64, h: f64, mode: Opti
     let d = frozen.display;
     let scale = frozen.image.width() as f64 / d.w;
     let rect = (d.x + x, d.y + y, w, h);
-    if mode != Mode::Text && mode != Mode::Scroll {
-        *app.state::<CaptureState>().last_region.lock().unwrap() = Some((d.id, rect.0, rect.1, w, h));
+    if mode != Mode::Scroll {
+        *app.state::<CaptureState>().last_region.lock().unwrap() = Some(((d.id, rect.0, rect.1, w, h), mode == Mode::Text));
     }
     // This runs on the main thread (it's a command): cropping, the clipboard, resizing and the
     // library would freeze every window for a moment. The overlay is already gone.
@@ -395,35 +395,41 @@ fn finish_crop(
         let done = countdown(app, &d, secs.clamp(1, MAX_DELAY), Timed::Region, rect);
         end_fold(app); // in case it stopped before the countdown took over
         let done = done?;
-        return if done { capture_rect(app, d.id, rect, Instant::now(), &from.app) } else { Ok(()) };
+        return if done { capture_rect(app, d.id, rect, Instant::now(), &from.app, false, false) } else { Ok(()) };
     }
     deliver(app, cropped, started, "region", d, rect, from, pointer)
 }
 
 /// Repeat Last Region (⌃⇧R, PRD IC-8): captures the same rectangle again at once, without
-/// the overlay.
+/// the overlay. After Grab Text it reads the text there again.
 pub fn repeat_last_region(app: &AppHandle) -> Result<(), String> {
     let started = Instant::now();
     ensure_permission()?;
-    let (id, x, y, w, h) = app
+    let ((id, x, y, w, h), text) = app
         .state::<CaptureState>()
         .last_region
         .lock()
         .unwrap()
         .ok_or("No region to repeat yet. Capture a region first.")?;
     make_way(app);
+    #[cfg(target_os = "macos")]
+    crate::macos::end_flash(app); // the last one's, so it isn't in the picture
     let (app_name, _) = front_app();
-    capture_rect(app, id, (x, y, w, h), started, &app_name)
+    capture_rect(app, id, (x, y, w, h), started, &app_name, text, true)
 }
 
 /// Grabs a display now and delivers the given rectangle (global points) of it. `front` is the
-/// app to name if no window fills it.
+/// app to name if no window fills it. With `text` it's read, not kept as a picture. `flash`
+/// shows where it was, once it's taken.
+#[allow(clippy::too_many_arguments)]
 fn capture_rect(
     app: &AppHandle,
     display_id: u32,
     (x, y, w, h): (f64, f64, f64, f64),
     started: Instant,
     front: &str,
+    text: bool,
+    flash: bool,
 ) -> Result<(), String> {
     let monitors = Monitor::all().map_err(err)?;
     let (display, monitor) = monitors
@@ -432,9 +438,18 @@ fn capture_rect(
         .ok_or("That display is no longer connected.")?;
     let pointer = Pointer::wanted(app);
     let image = grab(&display, &monitor)?;
+    #[cfg(target_os = "macos")]
+    if flash {
+        crate::macos::flash(app, (x, y, w, h), (display.x, display.y, display.w, display.h));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = flash;
     let from = Source::in_rect(&windows_on(&display), &display, (x, y, w, h), front);
     let (px, py, pw, ph) = crop_px(&image, display.w, (x - display.x, y - display.y, w, h));
     let cropped = image::imageops::crop_imm(&image, px, py, pw, ph).to_image();
+    if text {
+        return grab_text(app, cropped, started, display, from);
+    }
     let pointer = pointer.and_then(|p| p.on((x, y, w, h), image.width() as f64 / display.w, (0.0, 0.0)));
     deliver(app, cropped, started, "region", display, (x, y, w, h), from, pointer)
 }
@@ -505,7 +520,7 @@ pub fn finish_screen(app: &AppHandle, delay: Option<u32>) -> Result<(), String> 
         std::thread::spawn(move || {
             let rect = (d.x, d.y, d.w, d.h);
             let result = countdown(&app, &d, secs.clamp(1, MAX_DELAY), Timed::Screen, rect)
-                .and_then(|done| if done { capture_rect(&app, d.id, rect, Instant::now(), &frozen.app_name) } else { Ok(()) });
+                .and_then(|done| if done { capture_rect(&app, d.id, rect, Instant::now(), &frozen.app_name, false, false) } else { Ok(()) });
             if let Err(e) = result {
                 report_failed(&app, e, again(Mode::Screen, delay));
             }

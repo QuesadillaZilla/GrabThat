@@ -3,8 +3,9 @@
 // like others that follows the arrows. Its label says how it's worked out, or what it comes to.
 
 import type { Ann, LineAnn } from "./doc";
-import { inOrder, level, MARK, signOf } from "./stack";
+import { GAP, inOrder, level, MARK, signOf } from "./stack";
 import { stepLabel } from "./render";
+import { tailLen, tight } from "./tight";
 
 type P = { x: number; y: number };
 
@@ -144,8 +145,11 @@ function place(anns: Ann[]): Place | null {
   const from = { x: first.x1, y: first.y1 };
   const to = { x: last.x2, y: last.y2 };
   const [a, b] = flat ? [from.x, to.x] : [from.y, to.y];
-  const near = last.width * 2;
-  if (along.length < 2 || Math.abs(b - a) <= near) return null;
+  if (along.length < 2 || Math.abs(b - a) <= last.width * 0.5) return null;
+  // Too tight for its arrows, they come from outside and need room there.
+  const { width, headSize } = anns.find(isGap) ?? bigger(last);
+  const out = tight({ x1: a, y1: 0, x2: b, y2: 0, cx: null, cy: null, width, headSize, startSize: headSize, start: "arrow", end: "arrow", gap: true });
+  const near = out ? -tailLen("arrow", width, headSize) : last.width * 2;
   // In line with the last arrow's tip, or further from the first until nothing's in its way.
   const across = (p: P) => (flat ? p.y : p.x);
   const step = Math.max(last.width * 4, (last.size ?? 0) * 2);
@@ -158,6 +162,8 @@ function place(anns: Ann[]): Place | null {
       return Math.min(u, v) < hi && Math.max(u, v) > lo && Math.min(p, q) < at + step * 0.75 && Math.max(p, q) > at - step * 0.75;
     });
   let at = across(to);
+  // Those can go between the two rows, if there's room.
+  for (let i = 1; out && blocked(at) && i * step < Math.abs(across(to) - across(from)); i++) if (!blocked(across(to) - way * i * step)) at = across(to) - way * i * step;
   for (let i = 0; i < 40 && blocked(at); i++) at += way * step;
   // Up is + but y counts down.
   const ahead = flat ? b > a : b < a;
@@ -180,6 +186,9 @@ export const howOf = (gap: Partial<How>): How => ({ math: gap.math ?? HOW.math, 
 export const isGap = (a: Ann): a is LineAnn => a.type === "line" && !!a.gap;
 const ends = ({ from, to, flat }: Place, at: number) => (flat ? { x1: from.x, y1: at, x2: to.x, y2: at } : { x1: at, y1: from.y, x2: at, y2: to.y });
 
+/** How much bigger it's drawn than the arrows. */
+const bigger = (a: LineAnn) => ({ width: a.width * 1.5, headSize: (a.headSize ?? 1) * 0.85 });
+
 /** The gap to offer: null if there's none, or it's there already. */
 export function gapOf(anns: Ann[], id: string, how: How = HOW): LineAnn | null {
   if (anns.some(isGap)) return null;
@@ -188,7 +197,7 @@ export function gapOf(anns: Ann[], id: string, how: How = HOW): LineAnn | null {
   const like = inOrder(anns).at(-1)!;
   return {
     ...like, id, ...ends(p, p.at), cx: null, cy: null, lx: null, ly: null,
-    stack: undefined, color: "#8E8E93", fill: null, textColor: null, start: "arrow", end: "arrow", startSize: like.headSize, dash: "solid", taper: false,
+    stack: undefined, joint: undefined, ...GAP, ...bigger(like), size: (like.size ?? 15) * 1.2, fill: null, textColor: null, start: "arrow", end: "arrow", startSize: bigger(like).headSize, dash: "solid", taper: false,
     label: !like.label || like.label === "none" ? "rounded" : like.label, text: gapText(p.terms, how),
     gap: { from: p.from, to: p.to, flat: p.flat, at: p.at, off: 0, ...how },
   } as LineAnn;

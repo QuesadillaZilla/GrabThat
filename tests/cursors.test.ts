@@ -32,10 +32,18 @@ test("every style has a pointer for every tool and for what's under it", () => {
     }
 });
 
-test("a step shows what the next one will say", () => {
-  for (const style of ["default", "cross"]) assert.match(art(style, "step", { step: "12" }), />12<\/text>/);
-  assert.notEqual(cursorCss("pixel", "step", { step: "3" }), cursorCss("pixel", "step", { step: "4" }));
-  assert.match(art("pixel", "step", { step: "AB" }), />AB<\/text>/);
+const step = (more) => ({ step: { text: "1", color: "#0A84FF", ink: "#FFFFFF", shape: "circle", size: 18, opacity: 1, ...more } });
+
+test("a step's pointer is the step a click puts down", () => {
+  for (const style of ["default", "cross", "pixel"]) {
+    assert.match(art(style, "step", step({ text: "AB" })), />AB<\/text>/);
+    assert.match(art(style, "step", step({})), /#0A84FF/, "its color");
+    const all = [{}, { text: "2" }, { shape: "square" }, { shape: "pin" }, { color: "#30D158" }, { ink: "#000000" }].map((m) => cursorCss(style, "step", step(m)));
+    assert.equal(new Set(all).size, all.length, style);
+  }
+  const r = (size) => Number(art("default", "step", step({ size })).match(/ r="([\d.]+)"/)[1]);
+  assert.deepEqual([r(18), r(36)], [18 * 0.85, 36 * 0.85], "as big as it will be");
+  assert.ok(r(500) * 2 < 100 && r(1) > 5, "within what a pointer can be");
 });
 
 test("a resize shows which way it goes", () => {

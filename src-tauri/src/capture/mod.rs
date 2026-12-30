@@ -168,8 +168,8 @@ pub struct CaptureState {
     /// are read back from their files) and any that exist only here. See `trim`.
     pub recent: Mutex<Vec<Last>>,
     pub capture_seq: Mutex<u64>,
-    /// The last region selected, for "Repeat Last Region" (PRD IC-8).
-    pub last_region: Mutex<Option<LastRegion>>,
+    /// The last region selected, for "Repeat Last Region" (PRD IC-8), and whether it was for its text.
+    pub last_region: Mutex<Option<(LastRegion, bool)>>,
     /// Bumped to start or cancel a timed capture; a countdown stops when it changes.
     pub timer_gen: Mutex<u64>,
     /// The timed capture that's counting down (its `timer_gen`), or 0.

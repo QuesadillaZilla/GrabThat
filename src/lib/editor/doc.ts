@@ -85,6 +85,10 @@ export type LineAnn = Look & Partial<LineLabel> & {
   ly?: number | null;
   /** Which of a tolerance stack's arrows it is, from 1 (stack.ts). */
   stack?: number;
+  /** With a dashed line to its start from the tip before it, which is here. Null while it's the first. */
+  joint?: { x: number; y: number } | null;
+  /** The color of a thin edge all around it, as a stack's gap has. */
+  edge?: string;
   /** What it measures, for the stack's table. It isn't on the picture. */
   note?: string;
   /** It's that stack's gap (stackGap.ts): what it goes from and to, whether it's level, where across

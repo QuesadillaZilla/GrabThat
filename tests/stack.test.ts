@@ -15,7 +15,7 @@ registerHooks({
   },
 });
 const { colorName, freeName, styleName } = await import("../src/lib/editor/styleNames.ts");
-const { attached, colorOf, COLORS, isStackLook, joined, levels, marked, markStack, partner, signed, signOf, square, stacked } = await import("../src/lib/editor/stack.ts");
+const { attached, closeUp, colorOf, COLORS, GAP, isStackLook, joined, levels, marked, markStack, partner, signed, signOf, square, stacked } = await import("../src/lib/editor/stack.ts");
 
 const { defaultStyles, QUICK } = await import("../src/lib/editor/styles.ts");
 
@@ -46,7 +46,7 @@ test("each is the next letter in another color", () => {
   const all = draw(up, down, left, right);
   assert.deepEqual(all.map((a) => a.text), ["+A", "−B", "−C", "+D"]);
   assert.equal(new Set(all.map((a) => a.color)).size, 4);
-  assert.equal(all[0].color, "#FFD60A", "every stack starts with it");
+  assert.equal(all[0].color, "#7C8AA0", "every stack starts with it");
 });
 
 test("letters go past Z, and the colors go round without two the same in a row", () => {
@@ -163,6 +163,8 @@ test("with sizes it's the result, tolerances added up", () => {
 test("it runs from the first start to the last tip, level with the last", () => {
   const g = gapOf(box(), "g", MATH);
   assert.deepEqual([g.x1, g.y1, g.x2, g.y2, g.text, g.stack], [40, 200, 110, 200, "Gap = A − B − C", undefined]);
+  assert.deepEqual([g.color, g.edge], [GAP.color, GAP.edge], "it stands out");
+  assert.ok(!COLORS.includes(GAP.color) && g.width > box().at(-1).width);
   assert.equal(gapOf(box().slice(0, 1), "g"), null);
   const closed = draw(right, left);
   assert.equal(gapOf(closed.map((a) => ({ ...a, width: 5 })), "g"), null, "nothing's left");
@@ -361,6 +363,7 @@ test("attached arrows follow a move", () => {
   assert.equal(attached(turn, new Map(turn.map((a) => [a.id, a]))).size, 0, "all of them moved");
 });
 
+const { beside, dashAll, holdJoints, jointAt, placeAt, placeOf, setPlace } = await import("../src/lib/editor/stackOrder.ts");
 const { join, joins, leave } = await import("../src/lib/editor/stackJoin.ts");
 const look = defaultStyles().stack;
 
@@ -403,4 +406,124 @@ test("the second arrow of the entrance never looks like the first", () => {
   assert.equal(partner("#30d158"), colorOf(1));
   assert.equal(partner("#34C759"), colorOf(1));
   assert.equal(partner("#0A84FF"), colorOf(2));
+});
+
+test("with one gone, the ones after it close up", () => {
+  const at = (all, ...gone) => [...closeUp(all, new Set(gone.map((i) => all[i].id)))].map(([id, m]) => [all.findIndex((a) => a.id === id), m.dx, m.dy]);
+  const four = () => draw({ x1: 40, y1: 30, x2: 340, y2: 30 }, { x1: 340, y1: 200, x2: 210, y2: 200 }, { x1: 210, y1: 200, x2: 110, y2: 200 }, { x1: 110, y1: 200, x2: 80, y2: 200 });
+  assert.deepEqual(at(four(), 1), [[2, 130, 0], [3, 130, 0]], "C starts under A's tip, and D goes along");
+  assert.deepEqual(at(four(), 1, 2), [[3, 230, 0]]);
+  assert.deepEqual(at(four(), 0), [], "without the first, the rest are chained already");
+  assert.deepEqual(at(four(), 3), []);
+  const apart = four();
+  apart[2].x1 = 190;
+  assert.deepEqual(at(apart, 1), [], "one that was moved away stays");
+  const locked = four();
+  locked[2].locked = true;
+  assert.deepEqual(at(locked, 1), []);
+  const upright = draw({ x1: 0, y1: 100, x2: 0, y2: 0 }, { x1: 20, y1: 0, x2: 20, y2: 40 }, { x1: 20, y1: 40, x2: 20, y2: 70 });
+  assert.deepEqual(at(upright, 1), [[2, 0, -40]]);
+});
+
+test("one put at another place lines the others up around it", () => {
+  const four = () => draw({ x1: 40, y1: 30, x2: 340, y2: 30 }, { x1: 340, y1: 200, x2: 210, y2: 200 }, { x1: 210, y1: 200, x2: 110, y2: 200 }, { x1: 110, y1: 200, x2: 80, y2: 200 });
+  const put = (all, i, to) => {
+    const ids = all.map((a) => a.id);
+    setPlace(all, ids[i], to);
+    markStack(all);
+    return ids.map((id) => all.find((a) => a.id === id)).map((a) => [a.text, a.x1, a.x2]);
+  };
+  const a = ["+A", 40, 340];
+  assert.deepEqual(put(four(), 2, 1), [a, ["−C", 240, 110], ["−B", 340, 240], ["−D", 110, 80]], "C goes between A and B");
+  assert.deepEqual(put(four(), 1, 3), [a, ["−D", 210, 80], ["−B", 340, 240], ["−C", 240, 210]]);
+  assert.deepEqual(put(four(), 2, 0), [["+B", 40, 340], ["−C", 340, 210], ["−A", 140, 40], ["−D", 210, 180]], "the longer of the two firsts stays");
+  const back = four();
+  const was = JSON.stringify(back);
+  for (const [i, to] of [[2, 0], [2, 2], [0, 1], [0, 0], [3, 0], [3, 3]]) put(back, i, to);
+  assert.equal(JSON.stringify(back), was, "and back again");
+  const locked = four();
+  locked[2].locked = true;
+  assert.deepEqual(put(locked, 3, 2)[2], ["−D", 210, 110], "a locked one stays");
+  const colored = four();
+  put(colored, 2, 1);
+  assert.deepEqual(colored.map((x) => x.color), [1, 3, 2, 4].map(colorOf), "colors go by place");
+  const upright = draw({ x1: 0, y1: 100, x2: 0, y2: 0 }, { x1: 20, y1: 0, x2: 20, y2: 40 }, { x1: 20, y1: 40, x2: 20, y2: 70 });
+  setPlace(upright, upright[2].id, 1);
+  assert.deepEqual(upright.map((x) => [x.y1, x.y2]), [[100, 0], [30, 70], [0, 30]]);
+});
+
+test("dropped at a joint, it goes there", () => {
+  const all = draw({ x1: 40, y1: 30, x2: 340, y2: 30 }, { x1: 340, y1: 200, x2: 210, y2: 200 }, { x1: 210, y1: 200, x2: 110, y2: 200 }, { x1: 110, y1: 200, x2: 80, y2: 200 });
+  const at = (i, x, y) => placeAt(i, jointAt(all, { x, y }));
+  assert.equal(jointAt(all, { x: 345, y: 100 }).off, 5, "anywhere between a tip and the next start");
+  assert.equal(at(2, 330, 120), 1, "C between A and B");
+  assert.deepEqual([at(2, 200, 205), at(2, 120, 190)], [2, 2], "at its own ends it stays");
+  assert.deepEqual([at(2, 70, 200), at(2, 30, 40), at(0, 345, 100)], [3, 0, 0]);
+  assert.deepEqual([115, 25, 230].map((y) => beside(all, { x: 0, y })), [0, 5, 30]);
+  assert.equal(jointAt([], { x: 0, y: 0 }), null);
+  assert.deepEqual(placeOf(all, all[3].id), { at: 3, of: 4 });
+  assert.equal(placeOf(all, "none"), null);
+});
+
+test("dashed lines at every joint, with one hidden", () => {
+  const all = draw({ x1: 40, y1: 30, x2: 340, y2: 30 }, { x1: 340, y1: 200, x2: 210, y2: 200 }, { x1: 210, y1: 200, x2: 110, y2: 200 });
+  all.push(arrow("other", up));
+  const on = () => (holdJoints(all), all.map((a) => a.joint));
+  dashAll(all, true);
+  assert.deepEqual(on(), [null, { x: 340, y: 30 }, { x: 210, y: 200 }, undefined], "not on what isn't in the stack");
+  all[1].joint = undefined;
+  assert.deepEqual(on(), [null, undefined, { x: 210, y: 200 }, undefined], "the hidden one stays hidden");
+  dashAll(all, false);
+  assert.deepEqual(on(), [undefined, undefined, undefined, undefined]);
+});
+
+test("a joint's dashed line keeps to the tip before it", () => {
+  const all = draw({ x1: 40, y1: 30, x2: 340, y2: 30 }, { x1: 340, y1: 200, x2: 210, y2: 200 }, { x1: 210, y1: 200, x2: 110, y2: 200 });
+  all[1].joint = null;
+  assert.equal(holdJoints(all), true);
+  assert.deepEqual(all[1].joint, { x: 340, y: 30 });
+  assert.equal(holdJoints(all), false, "nothing to change");
+  setPlace(all, all[1].id, 0);
+  holdJoints(all);
+  assert.equal(all[1].joint, null, "none before the first, but it's kept");
+  assert.equal(all[2].joint, undefined);
+  delete all[1].stack;
+  holdJoints(all);
+  assert.equal(all[1].joint, undefined, "gone once it's out of the stack");
+});
+
+const { tight } = await import("../src/lib/editor/tight.ts");
+
+test("too short for its ends, only a stack's arrow or gap comes from outside", () => {
+  const line = { x1: 100, y1: 50, x2: 108, y2: 50, cx: null, cy: null, width: 5, size: 15, headSize: 1, start: "arrow", end: "arrow" };
+  assert.equal(tight(line), null, "a normal arrow stays as it is");
+  const g = tight({ ...line, gap: {} });
+  assert.deepEqual(g.ends.map((e) => [e.at.x, e.at.y]), [[100, 50], [108, 50]]);
+  assert.ok(g.ends[0].tail.x < 100 && g.ends[1].tail.x > 108, "pointing in");
+  const s = tight({ ...line, stack: 1 });
+  assert.ok(s.lifted && s.ends[0].at.y < 50, "beside the ones in line with it");
+  assert.equal(tight({ ...line, x2: 200, gap: {} }), null, "back inside with room");
+  assert.equal(tight({ ...line, stack: 1, side: 0 }), null, "not while it's drawn");
+});
+
+test("a short vector still points the way it goes", () => {
+  const ends = { cx: null, cy: null, width: 5, size: 15, headSize: 1, start: "bar", end: "arrow", stack: 1 };
+  // Its arrowhead points from the end of its line to where it is.
+  const way = (v) => {
+    const [from, to] = tight({ ...ends, ...v }).ends;
+    assert.deepEqual([from.kind, to.kind, to.tail], ["arrow", "bar", null]);
+    return [Math.sign(from.at.x - from.tail.x), Math.sign(from.at.y - from.tail.y)];
+  };
+  assert.deepEqual(way({ x1: 108, y1: 50, x2: 100, y2: 50 }), [-1, 0], "− goes left");
+  assert.deepEqual(way({ x1: 100, y1: 50, x2: 108, y2: 50 }), [1, 0], "+ goes right");
+  assert.deepEqual(way({ x1: 50, y1: 100, x2: 50, y2: 108 }), [0, 1], "− goes down");
+  assert.deepEqual(way({ x1: 50, y1: 108, x2: 50, y2: 100 }), [0, -1], "+ goes up");
+});
+
+test("a very small gap is still offered", () => {
+  const all = box();
+  Object.assign(all[2], { x2: 46 });
+  const g = gapOf(all, "g", MATH);
+  assert.deepEqual([g.x1, g.x2], [40, 46]);
+  assert.ok(tight(g));
 });

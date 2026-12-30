@@ -10,6 +10,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { shortcutText, watchShortcuts } from "$lib/shortcuts.svelte";
   import { dragOut } from "./dragOut";
+  import { stackState } from "./dev";
   import { onEvent } from "./events";
   import { pillScroll } from "./pillScroll";
   import { cardRow, dayAt, dayKey, dayLabel, fileSize, givenName, groupByDay, nameOf, ordered, snippetParts, type Sort } from "./library";
@@ -351,13 +352,16 @@
       up,
     };
     try {
-      const [list, f] = await Promise.all([
+      const [list, f, stack] = await Promise.all([
         invoke<Item[]>("library_list", { query }),
         invoke<Facets>("library_facets"),
+        stackState().catch(() => null),
       ]);
       if (mine !== seq) return; // a newer search finished first
       items = ordered(list, sort, up);
-      facets = f;
+      // Switched off on the Dev page, nothing tells of the tool here either.
+      facets = stack === false ? { ...f, stacks: 0 } : f;
+      if (stack === false && scope.kind === "type" && scope.type === "stack") scope = { kind: "all" };
       selected = selected.filter((id) => list.some((i) => i.id === id));
       if (looking !== null && !list.some((i) => i.id === looking)) looking = null;
     } catch (e) {
@@ -1024,6 +1028,7 @@
     });
     watchShortcuts();
     const unCapture = onEvent("capture:done", () => refreshSoon(100));
+    const unStyles = onEvent("styles:changed", () => refreshSoon(0));
     window.addEventListener("keydown", onKey);
     const onFocus = () => refreshSoon(0);
     window.addEventListener("focus", onFocus);
@@ -1045,6 +1050,7 @@
       unDrop.then((f) => f());
       unChanged();
       unCapture();
+      unStyles();
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("focus", onFocus);
     };

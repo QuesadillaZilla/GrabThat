@@ -77,6 +77,36 @@ export function attached(anns: Ann[], moved: Map<string, Ends>): Map<string, End
   return new Map(all.flatMap((a, i) => (went[i] && !moved.has(a.id) ? [[a.id, now[i]] as const] : [])));
 }
 
+/** How far the arrows after the ones in `gone` go to close up the chain: each starts in line with the
+ *  tip that's before it now. They go along the stack's way only, with their length. One that wasn't
+ *  attached, or is locked, stays, and so do the ones after it. */
+export function closeUp(anns: Ann[], gone: ReadonlySet<string>): Map<string, { dx: number; dy: number }> {
+  const all = inOrder(anns);
+  const flat = levels(anns);
+  const start = (a: Ends) => (flat ? a.x1 : a.y1);
+  const tip = (a: Ends) => (flat ? a.x2 : a.y2);
+  const out = new Map<string, { dx: number; dy: number }>();
+  let by = 0;
+  /** The tip of the last one that's left, and whether each since then was attached to the next. */
+  let last: number | null = null;
+  let chained = true;
+  let missing = false;
+  for (const [i, a] of all.entries()) {
+    if (i && Math.abs(tip(all[i - 1]) - start(a)) > CLOSE) chained = false;
+    if (gone.has(a.id)) {
+      missing = true;
+      continue;
+    }
+    if (last === null || !chained || a.locked) by = 0;
+    else if (missing) by = last - start(a);
+    if (by) out.set(a.id, flat ? { dx: by, dy: 0 } : { dx: 0, dy: by });
+    last = tip(a) + by;
+    chained = true;
+    missing = false;
+  }
+  return out;
+}
+
 /** Up and right count as +, down and left as −. */
 export function signOf({ x1, y1, x2, y2 }: Ends): "+" | "−" {
   const [dx, dy] = [x2 - x1, y2 - y1];
@@ -95,9 +125,14 @@ export function marked(text: string | undefined, ends: Ends, n: number): string 
 /** The label with its sign as the arrow points now, while it's being turned. */
 export const signed = (text: string | undefined, ends: Ends) => (text && MARK.test(text) ? signOf(ends) + text.slice(1) : (text ?? ""));
 
-/** The colors in order, the same for every stack: around the color wheel from yellow. The first is
- *  the tool's too (styles.ts): none of the arrow's own looks has it. */
-export const COLORS = ["#FFD60A", "#30D158", "#30B0C7", "#0A84FF", "#BF5AF2", "#FF6FD8", "#FF3B30", "#FF9F0A"];
+/** The gap's color and its edge, which shows it on a white picture. It's what a stack is for, so no
+ *  arrow comes near its yellow. */
+export const GAP = { color: "#FFD60A", edge: "#1C1C1E" };
+/** The colors in order, the same for every stack: a dull one, then around the color wheel from
+ *  green. The first is the tool's too (styles.ts): none of the arrow's own looks has it. */
+export const COLORS = ["#7C8AA0", "#30D158", "#30B0C7", "#0A84FF", "#BF5AF2", "#FF6FD8", "#FF3B30", "#A2734C"];
+/** What's thrown when the tool is found. */
+export const PARTY = [GAP.color, ...COLORS.slice(1)];
 
 /** The color that goes with the `n`th letter (from 1). */
 export const colorOf = (n: number) => COLORS[(n - 1) % COLORS.length];

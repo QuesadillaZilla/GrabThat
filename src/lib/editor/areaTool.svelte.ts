@@ -10,6 +10,7 @@ import { around, placeMove } from "./lineup";
 import { loadPictures } from "./pictures";
 import { pieceSource } from "./redact";
 import { boxOf, buildNode, extent, stepLabel, textSize } from "./render";
+import { stepCounts } from "./steps";
 import { maskedPiece, patchCanvas, traceMask } from "./selection";
 import { copies } from "./several";
 import { eachStep, stepsBack, stepsTo, turnAnn, turnArea, turnRect, turnSize } from "./turn";
@@ -245,8 +246,9 @@ export class AreaTool {
         sheet.height = Math.max(...parts.map((p) => p.y + p.h)) - y0;
       }
       const ctx = sheet.getContext("2d")!;
+      const counts = stepCounts(all);
       for (const { a, i, x, y, w, h } of parts) {
-        const label = a.type === "step" ? stepLabel(a.seq, all.slice(0, i + 1).reduce((n, b) => (b.type !== "step" ? n : b.restart ? 1 : n + 1), 0)) : "";
+        const label = a.type === "step" ? stepLabel(a.seq, counts.get(a.id)!) : "";
         const node = buildNode(a, label, scene.ctxFor(all, i, scene.rctx(false)));
         ctx.drawImage(node.toCanvas({ x, y, width: w, height: h, pixelRatio: 1 }), x - x0, y - y0);
         node.destroy();

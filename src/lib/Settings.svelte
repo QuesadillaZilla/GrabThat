@@ -7,10 +7,14 @@
   import { savedAppearance, savedGlass, setAppearance, setGlass, type Appearance } from "$lib/appearance";
   import { CURSOR_STYLES, cursorPicture, savedCursors, setCursors, type CursorName } from "$lib/cursors";
   import About from "$lib/About.svelte";
+  import { devMenu, devShown, hideDev, setStack, stackState } from "$lib/dev";
+  import DevEntrance from "$lib/DevEntrance.svelte";
+  import DevFound from "$lib/DevFound.svelte";
+  import { DEV_ICON } from "$lib/devIcon";
   import MenuSizeRow from "$lib/MenuSizeRow.svelte";
   import { macStill, savedMotion, setMotion, still } from "$lib/motion";
   import { getVersion } from "@tauri-apps/api/app";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { onEvent } from "$lib/events";
   import { pngUrl } from "$lib/blobUrl";
@@ -27,7 +31,7 @@
   type Format = "png" | "jpeg" | "webp" | "pdf";
   type Export = { format: Format; jpegQuality: number; folder: string | null; nameTemplate: string; oneX: boolean };
   type AfterCapture = "card" | "editor" | "copy";
-  type Pane = "general" | "appearance" | "shortcuts" | "export";
+  type Pane = "general" | "appearance" | "shortcuts" | "export" | "dev";
 
   /** The capture screen's own keys, which can't be changed (Overlay.svelte). */
   const SCREEN_KEYS: [what: string, keys: string[]][] = [
@@ -40,6 +44,9 @@
     ["Start over, then close", ["esc"]],
   ];
 
+  /** Whether the hidden Dev page was found. */
+  let dev = $state(devMenu());
+  const DEV: { id: Pane; label: string } = { id: "dev", label: "Dev" };
   const PANES: { id: Pane; label: string }[] = [
     { id: "general", label: "General" },
     { id: "appearance", label: "Appearance" },
@@ -78,7 +85,11 @@
   const DEFAULT_NAME = "{app} {date} at {time}";
 
   // The page asked for by whatever opened the window (lib.rs show_settings_on).
-  const pageNamed = (id?: string) => PANES.find((p) => p.id === id)?.id;
+  const panes = $derived(dev ? [...PANES, DEV] : PANES);
+  const pageNamed = (id?: string) => {
+    dev = devMenu(); // it may have just been found, in the About window
+    return panes.find((p) => p.id === id)?.id;
+  };
   /** About GrabThat, over the settings. */
   let about = $state(false);
   let aboutBtn = $state<HTMLButtonElement>();
@@ -241,7 +252,52 @@
     opening = !still();
   }
 
-  /** In the dev app only: the first run again, to look at it. */
+  // ---- Dev ----
+
+  /** Where the icon was when the page was found, if that was in this window. */
+  let foundAt = $state.raw<DOMRect | null>(null);
+  /** Its row in the sidebar, which it comes into. */
+  let devRow = $state<HTMLElement>();
+  /** It's being shown off: coming in, then the word on it. */
+  let reveal = $state<"in" | "said" | null>(null);
+  let devLanded = $state(true);
+  function foundDev(icon: DOMRect) {
+    foundAt = icon;
+    about = false;
+    dev = devMenu();
+  }
+  function playFound() {
+    devShown();
+    dev = "yes";
+    stopRecording();
+    about = false;
+    pane = "dev";
+    devLanded = still();
+    reveal = still() ? "said" : "in";
+  }
+  // Not over the welcome: there's no sidebar yet.
+  $effect(() => {
+    if (dev === "new" && ready && !welcome) untrack(playFound);
+  });
+
+  /** The Stack tool is there, or not, or was never found. */
+  let stack = $state<boolean | null>(null);
+  $effect(() => {
+    if (pane === "dev") stackState().then((on) => (stack = on), (e) => (errors.stack = String(e)));
+  });
+  async function toggleStack(input: HTMLInputElement) {
+    const on = input.checked;
+    if (await attempt("stack", () => setStack(on))) stack = on;
+    input.checked = !!stack;
+  }
+
+  function putAway() {
+    hideDev();
+    dev = null;
+    pane = "general";
+  }
+
+  /** The first run again, to look at it. */
   function replayOpening() {
     localStorage.removeItem("grabthat.opened");
     permitted = false;
@@ -470,6 +526,7 @@
     {:else if name === "appearance"}<circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" />
     {:else if name === "shortcuts"}<rect x="2.5" y="6" width="19" height="12.5" rx="2.5" /><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14.5h8" />
     {:else if name === "export"}<path d="M12 15V4M7.5 8L12 3.5 16.5 8" /><path d="M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5" />
+    {:else if name === "dev"}{#each DEV_ICON as d (d)}<path {d} />{/each}
     {:else if name === "region"}<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2" /><path d="M12 9v6M9 12h6" />
     {:else if name === "window"}<rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="M3 9h18M6 6.8h.01M8.6 6.8h.01" />
     {:else if name === "full"}<rect x="3" y="4" width="18" height="12.5" rx="2" /><path d="M9 20.5h6M12 16.5v4" />
@@ -614,15 +671,12 @@
   <div class="settings" inert={about}>
     <nav aria-label="Settings">
       <div class="lights" data-tauri-drag-region></div>
-      {#each PANES as p (p.id)}
-        <button class={["nav", { on: pane === p.id }]} aria-current={pane === p.id ? "page" : undefined} onclick={() => { stopRecording(); pane = p.id; }}>
+      {#each panes as p (p.id)}
+        <button class={["nav", { on: pane === p.id, coming: p.id === "dev" && !devLanded }]} {@attach p.id === "dev" && ((el) => void (devRow = el))} aria-current={pane === p.id ? "page" : undefined} onclick={() => { stopRecording(); pane = p.id; }}>
           {@render icon(p.id)}<span>{p.label}</span>
           {#if p.id === "shortcuts" && shortcuts.rows.some((r) => r.failed)}<i class="alert" title="A shortcut isn't working"></i>{/if}
         </button>
       {/each}
-      {#if import.meta.env.DEV}
-        <button class="link" onclick={replayOpening}>Play opening (dev)</button>
-      {/if}
       <button class="nav about" bind:this={aboutBtn} onclick={() => { stopRecording(); about = true; }}>
         <img src={appIcon} alt="" width="30" height="30" draggable="false" />
         <span><strong>About GrabThat</strong>{version ? `Version ${version}` : ""}</span>
@@ -631,7 +685,7 @@
     </nav>
 
     <main>
-      <header data-tauri-drag-region><h1 data-tauri-drag-region>{PANES.find((p) => p.id === pane)?.label}</h1></header>
+      <header data-tauri-drag-region><h1 data-tauri-drag-region>{panes.find((p) => p.id === pane)?.label}</h1></header>
       <div class="scroll">
         {#if pane === "general"}
           {#if !permitted}
@@ -847,6 +901,54 @@
               {/each}
             </div>
           </section>
+        {:else if pane === "dev"}
+          <p class="lead">Odds and ends for looking under the hood. Nothing here touches your captures.</p>
+          <section aria-labelledby="play-h">
+            <h2 id="play-h">Play again</h2>
+            <div class="group">
+              <div class="row">
+                <div class="label"><span>Opening</span><p class="note">The first welcome, as on a new Mac. Not now brings you back.</p></div>
+                <button class="pill" onclick={replayOpening}>Play</button>
+              </div>
+              <div class="row">
+                <div class="label"><span>Finding this page</span><p class="note">Without the ten clicks.</p></div>
+                <button class="pill" onclick={() => { foundAt = null; playFound(); }}>Play</button>
+              </div>
+            </div>
+          </section>
+          <section aria-labelledby="hidden-h">
+            <h2 id="hidden-h">Hidden things</h2>
+            <div class="group">
+              {#if stack !== null}
+                <label class="row">
+                  <div class="label">
+                    <span>Tolerance Stack tool</span>
+                    <p class="note">Off, it's hidden until you find it again, surprise and all. Its saved looks are kept.</p>
+                    {@render problem("stack")}
+                  </div>
+                  <input class="switch" type="checkbox" role="switch" checked={stack} onchange={(e) => toggleStack(e.currentTarget)} />
+                </label>
+              {/if}
+              <div class="row">
+                <div class="label"><span>This page</span><p class="note">Ten clicks on the icon in About bring it back.</p></div>
+                <button class="pill" onclick={putAway}>Hide</button>
+              </div>
+            </div>
+          </section>
+          <section aria-labelledby="folders-h">
+            <h2 id="folders-h">Folders</h2>
+            <div class="group">
+              <div class="row">
+                <div class="label"><span>Log</span><p class="note">What GrabThat wrote down as it ran.</p></div>
+                <button class="pill" onclick={() => attempt("folders", () => invoke("open_app_folder", { log: true }))}>Show in Finder</button>
+              </div>
+              <div class="row">
+                <div class="label"><span>Settings and looks</span><p class="note">The files your choices are kept in.</p></div>
+                <button class="pill" onclick={() => attempt("folders", () => invoke("open_app_folder", { log: false }))}>Show in Finder</button>
+              </div>
+            </div>
+            {@render problem("folders")}
+          </section>
         {:else if exp}
           <p class="lead">How captures leave GrabThat when you save, export or drag them out. Your Library always keeps the full-size original.</p>
           <section aria-labelledby="format-h">
@@ -919,7 +1021,12 @@
     </main>
   </div>
   {#if about}
-    <div class="over" transition:slide><About onback={leaveAbout} /></div>
+    <div class="over" transition:slide><About onback={leaveAbout} onfound={foundDev} /></div>
+  {/if}
+  {#if reveal === "in" && devRow}
+    <DevEntrance from={foundAt} to={devRow} onland={() => (devLanded = true)} onend={() => (reveal = "said")} />
+  {:else if reveal === "said"}
+    <DevFound onclose={() => (reveal = null)} />
   {/if}
 {/if}
 
@@ -998,6 +1105,9 @@
   .nav.on {
     background: rgba(30, 140, 255, 0.22);
     color: var(--text);
+  }
+  .nav.coming {
+    visibility: hidden;
   }
   .alert {
     width: 7px;

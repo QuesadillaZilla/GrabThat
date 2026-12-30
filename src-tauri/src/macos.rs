@@ -167,6 +167,95 @@ pub fn take_down_still() {
     });
 }
 
+thread_local! {
+    /// The outline that shows what Repeat Last Region took (see `flash`), made once.
+    static FLASH: std::cell::OnceCell<Retained<NSWindow>> = const { std::cell::OnceCell::new() };
+}
+/// Which flash is up, or 0.
+static FLASHES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Outlines an area for a moment: what was just captured there without the capture screen. `on` is
+/// its display; both in points from the top left. Clicks go through it.
+pub fn flash(app: &tauri::AppHandle, (x, y, w, h): (f64, f64, f64, f64), on: (f64, f64, f64, f64)) {
+    use std::sync::atomic::Ordering::Relaxed;
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    const LINE: f64 = 3.0;
+    let mine = COUNT.fetch_add(1, Relaxed) + 1;
+    FLASHES.store(mine, Relaxed);
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let Some(high) = objc2_app_kit::NSScreen::screens(mtm).firstObject().map(|s| s.frame().size.height) else { return };
+        // Around the area, but on its display.
+        let (x0, y0) = ((x - LINE).max(on.0), (y - LINE).max(on.1));
+        let (x1, y1) = ((x + w + LINE).min(on.0 + on.2), (y + h + LINE).min(on.1 + on.3));
+        let frame = NSRect::new(NSPoint::new(x0, high - y1), NSSize::new(x1 - x0, y1 - y0));
+        FLASH.with(|flash| {
+            let window = flash.get_or_init(|| {
+                // SAFETY: on the main thread, and it's never released by closing.
+                let window = unsafe {
+                    let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+                        mtm.alloc(),
+                        frame,
+                        objc2_app_kit::NSWindowStyleMask::Borderless,
+                        objc2_app_kit::NSBackingStoreType::Buffered,
+                        false,
+                    );
+                    window.setReleasedWhenClosed(false);
+                    window
+                };
+                make_overlay_window(&*window as *const NSWindow as *mut _);
+                window.setOpaque(false);
+                window.setBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor()));
+                window.setIgnoresMouseEvents(true);
+                if let Some(view) = window.contentView() {
+                    view.setWantsLayer(true);
+                    if let Some(layer) = view.layer() {
+                        // Tangerine, as everything about capturing is.
+                        let tangerine = |a| objc2_core_graphics::CGColor::new_srgb(236.0 / 255.0, 94.0 / 255.0, 23.0 / 255.0, a);
+                        layer.setBorderWidth(LINE);
+                        layer.setBorderColor(Some(&tangerine(1.0)));
+                        layer.setBackgroundColor(Some(&tangerine(0.14)));
+                        layer.setCornerRadius(4.0);
+                    }
+                }
+                window
+            });
+            window.setFrame_display(frame, true);
+            window.setAlphaValue(1.0);
+            window.orderFrontRegardless();
+        });
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            let _ = app.run_on_main_thread(move || {
+                if FLASHES.load(Relaxed) == mine {
+                    FLASH.with(|f| {
+                        let Some(window) = f.get() else { return };
+                        NSAnimationContext::runAnimationGroup(&block2::RcBlock::new(move |c: std::ptr::NonNull<NSAnimationContext>| {
+                            // SAFETY: AppKit passes the context that's in effect while this runs.
+                            unsafe { c.as_ref() }.setDuration(0.25);
+                            window.animator().setAlphaValue(0.0);
+                        }));
+                    });
+                }
+            });
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if FLASHES.compare_exchange(mine, 0, Relaxed, Relaxed).is_ok() {
+                let _ = app.run_on_main_thread(|| FLASH.with(|f| f.get().map(|w| w.orderOut(None)).unwrap_or_default()));
+            }
+        });
+    });
+}
+
+/// Takes the outline away now, if it's up, and waits until it has left the screen. Not from the main thread.
+pub fn end_flash(app: &tauri::AppHandle) {
+    if FLASHES.swap(0, std::sync::atomic::Ordering::Relaxed) == 0 {
+        return;
+    }
+    let _ = app.run_on_main_thread(|| FLASH.with(|f| f.get().map(|w| w.orderOut(None)).unwrap_or_default()));
+    std::thread::sleep(std::time::Duration::from_millis(60));
+}
+
 /// Stops the overlay being resized or moved by the user mid-capture (it was possible to drag
 /// a corner and shrink the frozen screen). The resize flag alone isn't enough, so its minimum
 /// and maximum size are pinned to its current size as well; those only limit the user, not

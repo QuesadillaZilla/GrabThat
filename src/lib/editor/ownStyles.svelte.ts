@@ -9,11 +9,17 @@ export class OwnStyles {
   #ready: Promise<void>;
 
   constructor() {
-    this.#ready = invoke("quick_styles_get").then((d) => {
-      this.items = readSaved(d);
-      this.waiting = !!this.#old && !localStorage.getItem(SHOWN);
-    });
+    this.#ready = this.#read();
     this.#ready.catch((e) => console.error("saved styles not read", e));
+  }
+  async #read() {
+    this.items = readSaved(await invoke("quick_styles_get"));
+    this.waiting = !!this.#old && !localStorage.getItem(SHOWN);
+  }
+  /** The file was changed from Settings (dev.ts). */
+  async reread() {
+    await this.#ready;
+    await this.#read();
   }
 
   /** The arrow look that had the mode in 0.4.4, before Stack was a tool. It's kept in the file, as
@@ -37,7 +43,10 @@ export class OwnStyles {
   async add(t: StyledTool, look: Look): Promise<Own | null> {
     await this.#ready; // never save over styles that couldn't be read
     if (this.of(t).some((o) => sameLook(o.look, look))) return null;
-    const own = { name: freeName(styleName(t, look), this.of(t).map((o) => o.name)), look };
+    // Never the name that finds Stack, which would hide it as 0.4.4's look (`#old`).
+    const named = styleName(t, look);
+    const name = t === "arrow" && isStackLook({ name: named }) ? styleName(t, { ...look, label: "none" }) : named;
+    const own = { name: freeName(name, this.of(t).map((o) => o.name)), look };
     await this.#set(t, [...this.of(t), own]);
     return own;
   }

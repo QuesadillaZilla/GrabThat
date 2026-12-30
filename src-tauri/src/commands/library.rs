@@ -265,6 +265,14 @@ pub fn reveal_library_folder(app: AppHandle) -> Result<(), String> {
     app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(err)
 }
 
+/// From the Dev page of Settings: the log's folder, or the one the settings are kept in.
+#[tauri::command]
+pub fn open_app_folder(app: AppHandle, log: bool) -> Result<(), String> {
+    let dir = if log { app.path().app_log_dir() } else { app.path().app_config_dir() }.map_err(err)?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(err)
+}
+
 #[tauri::command]
 pub async fn library_edit(app: AppHandle, id: i64) -> Result<(), String> {
     editor::open_library(&app, id)

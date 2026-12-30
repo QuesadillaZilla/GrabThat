@@ -153,6 +153,7 @@ pub fn run() {
             commands::settings::login_get,
             commands::settings::login_set,
             commands::library::reveal_library_folder,
+            commands::library::open_app_folder,
             #[cfg(target_os = "macos")]
             commands::editor::font_families,
             #[cfg(target_os = "macos")]

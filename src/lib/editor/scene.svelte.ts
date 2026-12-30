@@ -18,7 +18,11 @@ import { beneath, magnified } from "./redact";
 import { budding, roomy } from "./callout";
 import { caught } from "./labelSpot";
 import { attached, inStack, levels, signed, square, type Ends } from "./stack";
-import { holdGap, isGap } from "./stackGap";
+import { still } from "../motion";
+import { stepCounts } from "./steps";
+import { tight } from "./tight";
+import { gapOf, holdGap, howOf, isGap } from "./stackGap";
+import { beside, holdJoints, jointAt, placeAt, placeOf as placeIn } from "./stackOrder";
 import { boxOf, buildNode, labelAside, labelBox, labelOffset, labelReach, lineBox, lineCenter, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
 import { applyPatches, traceMask } from "./selection";
 import { redactBox } from "./redactScan.svelte";
@@ -363,8 +367,8 @@ export class Scene {
   /** The labels of the steps, by id. */
   #labels(): Map<string, string> {
     const out = new Map<string, string>();
-    let n = 0;
-    for (const a of this.anns()) if (a.type === "step") out.set(a.id, stepLabel(a.seq, (n = a.restart ? 1 : n + 1)));
+    const counts = stepCounts(this.anns());
+    for (const a of this.anns()) if (a.type === "step") out.set(a.id, stepLabel(a.seq, counts.get(a.id)!));
     return out;
   }
 
@@ -372,13 +376,9 @@ export class Scene {
     const { st } = this.ed;
     const all = this.anns();
     const editing = st.textEdit?.id;
-    let n = 0;
+    const counts = stepCounts(st.doc.anns);
     for (const [i, a] of st.doc.anns.entries()) {
-      let label = "";
-      if (a.type === "step") {
-        n = a.restart ? 1 : n + 1;
-        label = stepLabel(a.seq, n);
-      }
+      const label = a.type === "step" ? stepLabel(a.seq, counts.get(a.id)!) : "";
       const node = buildNode(a, label, this.ctxFor(all, i, r));
       if (editing === a.id) {
         if (a.type === "callout") (node as Konva.Group).findOne("Text")?.visible(false);
@@ -486,7 +486,7 @@ export class Scene {
     const from = all.filter((a) => inStack(a) && ids.includes(a.id));
     if (!from.length) return { ids: [] as string[], from, show: (_: Map<string, Ends> | null) => {} };
     const far = new Map(from.map((a) => [a.id, moveAnn(a, 1e4, 1e4) as Ends]));
-    const rest = [...attached(all, far).keys(), ...all.filter((a) => isGap(a)).map((a) => a.id)].filter((id) => !ids.includes(id));
+    const rest = [...attached(all, far).keys(), ...all.filter((a) => !!a.gap || a.joint !== undefined).map((a) => a.id)].filter((id) => !ids.includes(id));
     const show = (moved: Map<string, Ends> | null) => {
       const now = structuredClone(all);
       if (moved) {
@@ -495,12 +495,93 @@ export class Scene {
           Object.assign(a, ends.get(a.id));
           if (inStack(a)) a.text = signed(a.text, a);
         }
+        holdJoints(now);
         holdGap(now);
       }
-      for (const a of now) if (rest.includes(a.id)) this.annLayer.findOne("#" + a.id)?.setAttr("ann", a);
+      for (const a of now) {
+        const node = this.annLayer.findOne("#" + a.id);
+        if (rest.includes(a.id)) node?.setAttr("ann", a);
+        // One that's dragged is moved as it's drawn, and the tip before it isn't.
+        else if (node && a.joint) node.setAttr("ann", { ...node.getAttr("ann"), joint: { x: a.joint.x - node.x(), y: a.joint.y - node.y() } });
+      }
       this.annLayer.batchDraw();
+      // The one that's only offered so far goes along too.
+      const offer = this.uiLayer.findOne(".offer");
+      const gap = offer && gapOf(now, "", howOf(this.ed.stack.set));
+      offer?.visible(!!gap);
+      if (gap) offer!.setAttr("ann", { ...gap, dash: "dash", shadow: false });
+      this.uiLayer.batchDraw();
     };
     return { ids: rest, from, show };
+  }
+
+  /** For dragging an arrow of a tolerance stack to another place in the order. Given the pointer, it
+   *  marks the joint where the arrow will go and says the place; null well away from the chain, or
+   *  without a pointer. */
+  slotting(id: string) {
+    const all = ($state.snapshot(this.ed.st.doc.anns) as Ann[]).filter(inStack);
+    const own = placeIn(all, id)!.at;
+    const flat = levels(all);
+    let shown = -1;
+    const to = (p: P | null): number | null => {
+      const { zoom } = this.ed.st;
+      const j = p && beside(all, p) * zoom <= 120 ? jointAt(all, p) : null;
+      const at = j && placeAt(own, j);
+      const mark = j && at !== own ? j.at : -1;
+      if (mark !== shown) {
+        shown = mark;
+        this.uiLayer.find(".joint").forEach((n) => n.destroy());
+        if (mark >= 0) {
+          const { tip, start } = j!;
+          const past = 20 / zoom;
+          const [a, b] = flat ? [Math.min(tip.y, start.y), Math.max(tip.y, start.y)] : [Math.min(tip.x, start.x), Math.max(tip.x, start.x)];
+          const points = flat ? [start.x, a - past, start.x, b + past] : [a - past, start.y, b + past, start.y];
+          const look = { name: "ui joint", stroke: "#1E8CFF", strokeWidth: 3 / zoom, listening: false };
+          this.uiLayer.add(new Konva.Line({ ...look, points, lineCap: "round" }), new Konva.Circle({ ...look, ...start, radius: 5 / zoom, fill: "#FFFFFF" }));
+        }
+        this.uiLayer.batchDraw();
+      }
+      return at;
+    };
+    return { own, to };
+  }
+
+  /** Lines on their way to where they are now: how far off each was, and since when. */
+  #gliding = new Map<string, P & { since: number }>();
+  #glideFrame = 0;
+  static #GLIDE = 180;
+  static #left = (since: number) => (1 - Math.min(1, (performance.now() - since) / Scene.#GLIDE)) ** 3;
+
+  /** Slides lines to where they are from that far off, on top of what's left of a slide before. */
+  glide(from: (P & { id: string })[]) {
+    if (still()) {
+      for (const { id } of from) this.annLayer.findOne("#" + id)?.position({ x: 0, y: 0 });
+      return void this.annLayer.batchDraw();
+    }
+    for (const { id, x, y } of from) {
+      const g = this.#gliding.get(id);
+      const left = g ? Scene.#left(g.since) : 0;
+      const off = { x: x + (g?.x ?? 0) * left, y: y + (g?.y ?? 0) * left };
+      if (off.x || off.y) this.#gliding.set(id, { ...off, since: performance.now() });
+    }
+    cancelAnimationFrame(this.#glideFrame);
+    this.#glideStep();
+  }
+  #glideStep = () => {
+    for (const [id, g] of this.#gliding) {
+      const left = Scene.#left(g.since);
+      // It may be a new node since the last time.
+      this.annLayer.findOne("#" + id)?.position({ x: g.x * left, y: g.y * left });
+      if (!left) this.#gliding.delete(id);
+    }
+    this.annLayer.batchDraw();
+    this.#glideFrame = this.#gliding.size ? requestAnimationFrame(this.#glideStep) : 0;
+  };
+  /** Puts them there at once: one is about to be dragged. */
+  landAll() {
+    cancelAnimationFrame(this.#glideFrame);
+    for (const id of this.#gliding.keys()) this.annLayer.findOne("#" + id)?.position({ x: 0, y: 0 });
+    this.#gliding.clear();
   }
 
   /** A round handle to drag. One that `snaps` lines up with other items, and with
@@ -692,13 +773,14 @@ export class Scene {
       if (a.type === "line" && a.gap) uiLayer.add(this.#ring(lineBox(a, px), 1));
       else if (a.type === "line" && node) {
         const live = { ...$state.snapshot(a) } as LineAnn;
-        const mid = lineCenter(live);
+        const heart = () => (tight(live) ? lineMid(live) : lineCenter(live));
+        const mid = heart();
         const half = lineMid(live);
         const zoomed = 34 / zoom;
         /** Where the turning handle goes: off the line's middle, on its upper side. */
-        const beside = () => {
+        const besideIt = () => {
           const [dx, dy] = [live.x2 - live.x1, live.y2 - live.y1];
-          const m = lineCenter(live);
+          const m = heart();
           const off = labelReach(live);
           const l = Math.hypot(dx, dy);
           let [u, v] = l ? [((dx < 0 ? -1 : 1) * dy) / l, ((dx < 0 ? 1 : -1) * dx) / l] : [0, -1];
@@ -708,7 +790,7 @@ export class Scene {
           // The yellow one is on the middle, or on the edge of a label there, at the other side.
           return { from: { x: m.x + u * off, y: m.y + v * off }, x: m.x + u * (off + zoomed), y: m.y + v * (off + zoomed), curve: { x: m.x - u * off, y: m.y - v * off } };
         };
-        const at = beside();
+        const at = besideIt();
         const stalk = new Konva.Line({ name: "ui", points: [at.from.x, at.from.y, at.x, at.y], stroke: "#1E8CFF", strokeWidth: 1 / zoom, listening: false });
         uiLayer.add(stalk);
         const ends: Konva.Circle[] = [];
@@ -733,11 +815,12 @@ export class Scene {
           stalk.points([mid.x + (hx - mid.x) * k, mid.y + (hy - mid.y) * k, hx, hy]);
           ends[0].position({ x: x1, y: y1 });
           ends[1].position({ x: x2, y: y2 });
-          curve.position(beside().curve);
+          curve.position(besideIt().curve);
           redraw(live);
-        }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy, ...(a.lx != null ? { lx: live.lx, ly: live.ly } : {}) }), { does: "turn" });
+          trail.show(new Map([[a.id, live]]));
+        }, () => s.update(a.id, { x1: live.x1, y1: live.y1, x2: live.x2, y2: live.y2, cx: live.cx, cy: live.cy, ...(a.lx != null ? { lx: live.lx, ly: live.ly } : {}) }), { does: "turn", along: trail.ids });
         const follow = () => {
-          const q = beside();
+          const q = besideIt();
           turnBy.position(q);
           stalk.points([q.from.x, q.from.y, q.x, q.y]);
         };
@@ -772,7 +855,7 @@ export class Scene {
             }
             if (end === 1) Object.assign(live, { x1: p.x, y1: p.y });
             else Object.assign(live, { x2: p.x, y2: p.y });
-            curve.position(beside().curve);
+            curve.position(besideIt().curve);
             follow();
             redraw(live);
             trail.show(new Map([[a.id, live]]));
@@ -855,7 +938,7 @@ export class Scene {
   #offer(gap: LineAnn): Konva.Shape {
     const n = buildNode({ ...gap, dash: "dash", shadow: false }, "", this.ctxFor([...this.anns(), gap], this.anns().length, this.rctx(false))) as Konva.Shape;
     const faint = 0.7;
-    n.setAttrs({ id: "", name: "ui", opacity: faint, draggable: true });
+    n.setAttrs({ id: "", name: "ui offer", opacity: faint, draggable: true });
     n.hitFunc((ctx, shape) => {
       const a = shape.getAttr("ann") as LineAnn;
       const [end, half] = [14 / this.ed.st.zoom, 8 / this.ed.st.zoom];
@@ -955,6 +1038,12 @@ export class Scene {
    *  fits, then it comes in on the line; `settle` does the rest. `node` may be a new one each time. */
   slide(node: Konva.Shape, drawn: boolean) {
     const TIME = drawn ? Scene.#POP : Scene.#SLIDE;
+    // Its arrows went outside: the label is with them at once.
+    if (!drawn && tight(node.getAttr("ann"))) {
+      if (this.#label) cancelAnimationFrame(this.#label.frame);
+      this.#label = null;
+      return;
+    }
     const aside = labelAside(node.getAttr("ann"));
     const on = drawn ? !aside : aside;
     const now = performance.now();
@@ -1178,15 +1267,21 @@ export class Scene {
     let again = false;
     /** Where it was pressed. */
     let at: P = { x: 0, y: 0 };
+    /** Pressed with ⌘ to go with the ones selected before. */
+    let added = false;
     node.on("mousedown", (e) => {
+      this.landAll();
+      added = false;
       at = this.ed.ptr.pointer();
       if (st.tool !== "select") return;
       e.cancelBubble = true;
       again = adds(e.evt) && st.selectedIds.includes(a.id);
       if (again) return;
       // ⇧ or ⌘ adds to the selection. One of several stays with the others, to drag them all.
-      if (adds(e.evt)) st.togglePicked(a.id);
-      else if (!st.selectedIds.includes(a.id)) st.selectedIds = st.reach(a.id);
+      if (adds(e.evt)) {
+        added = !e.evt.shiftKey && !a.group;
+        st.togglePicked(a.id);
+      } else if (!st.selectedIds.includes(a.id)) st.selectedIds = st.reach(a.id);
       else return;
       this.renderUi();
     });
@@ -1221,7 +1316,12 @@ export class Scene {
     /** A stack's arrows take the attached ones along, unless ⌘ is down. */
     let trail: ReturnType<Scene["trailing"]> | null = null;
     let alone = false;
+    /** With ⌘ it goes to another place in the stack: the one it would get now. */
+    let slot: ReturnType<Scene["slotting"]> | null = null;
+    let place: number | null = null;
     node.on("dragstart", () => {
+      // ⌘ on a stack's arrow is for moving that one, once it's dragged.
+      if (added && inStack(a)) st.selectedIds = [a.id];
       if (!st.selectedIds.includes(a.id)) st.selectedIds = st.reach(a.id);
       from = node.position();
       others = st.loose.flatMap((p) => {
@@ -1234,6 +1334,8 @@ export class Scene {
       gap = a.type === "line" && a.gap && !st.many && !label ? ($state.snapshot(a) as LineAnn) : null;
       trail = label || gap ? null : this.trailing(st.loose.map((p) => p.id));
       alone = false;
+      place = null;
+      slot = trail && inStack(a) && !st.many ? this.slotting(a.id) : null;
       this.tr.nodes([]);
       this.clearUi();
       this.hold([a.id, ...others.map((o) => o.n.id()), ...(trail?.ids ?? [])]);
@@ -1256,6 +1358,7 @@ export class Scene {
       if (by.dx || by.dy) node.position({ x: node.x() + by.dx, y: node.y() + by.dy });
       for (const o of others) o.n.position({ x: o.x + node.x() - from.x, y: o.y + node.y() - from.y });
       alone = !!e.evt && cmd(e.evt);
+      place = slot?.to(alone ? this.ed.ptr.pointer() : null) ?? null;
       trail?.show(alone ? null : new Map(trail.from.map((t) => [t.id, moveAnn(t, node.x() - from.x, node.y() - from.y) as Ends])));
     });
     node.on("dragend", () => {
@@ -1281,6 +1384,14 @@ export class Scene {
       } else {
         dx = node.x() - a.x;
         dy = node.y() - a.y;
+      }
+      if (place !== null && place !== slot!.own) return this.ed.stack.put(a.id, place, { x: dx, y: dy });
+      if (place !== null) {
+        // Not at another joint: back to where it was.
+        node.position(from);
+        this.glide([{ id: a.id, x: dx, y: dy }]);
+        trail?.show(null);
+        return this.renderUi();
       }
       s.move(st.many ? st.picked.map((p) => p.id) : [a.id], dx, dy, alone);
     });

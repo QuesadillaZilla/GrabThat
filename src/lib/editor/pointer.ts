@@ -8,7 +8,8 @@ import { snapAlong, snapCorner, snapMove, snapPoint, type Guide, type Line } fro
 import { fromCorners, ROOM, trace } from "./region";
 import { roomy } from "./callout";
 import { boxOf, buildNode, lineBox } from "./render";
-import { joined, levels, square, stacked } from "./stack";
+import { inStack, joined, levels, square, stacked } from "./stack";
+import { isGap } from "./stackGap";
 import { freeSelection, inMask, snapRect } from "./selection";
 import { itemMenu, pictureMenu } from "./itemMenu";
 import { adds, cmd, os } from "../platform";
@@ -60,7 +61,9 @@ export class Pointer {
     const next = kind === "stack";
     if (next) p = square({ x: x0, y: y0 }, p, levels(st.doc.anns));
     const a = draft(kind, x0, y0, p, shift && !next, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect, strips });
-    return next && a?.type === "line" ? stacked(a, st.doc.anns, stack.set.colors) : a;
+    if (!next || a?.type !== "line") return a;
+    const arrow = stacked(a, st.doc.anns, stack.set.colors);
+    return stack.set.dashes ? { ...arrow, joint: stack.last } : arrow;
   }
 
   // ---- Lining up while drawing (./lineup.ts) ---------------------------------------------------
@@ -206,14 +209,15 @@ export class Pointer {
     const hit = (under && this.annAt(under, p, true)) ?? (onHandle ? (st.selectedIds[0] ?? null) : null);
     const id = this.#lockedAt(p, hit) ?? hit;
     const a = st.doc.anns.find((x) => x.id === id);
+    const next = !a || inStack(a) || isGap(a) ? this.ed.stack.jointAt(p) : null;
     if (!id || !a) {
-      if (this.ed.areaTool.clip) pictureMenu(this.ed).catch((err) => console.error("the picture menu failed", err));
+      if (next || this.ed.areaTool.clip) pictureMenu(this.ed, next).catch((err) => console.error("the picture menu failed", err));
       return;
     }
     this.#pickUp();
     if (!st.selectedIds.includes(id)) st.selectedIds = st.reach(id);
     scene.renderUi();
-    itemMenu(this.ed, a).catch((err) => console.error("the item menu failed", err));
+    itemMenu(this.ed, a, next).catch((err) => console.error("the item menu failed", err));
   };
 
   /** The Select tool's marquee in progress: a box (an ellipse in one) or a lasso. */
@@ -450,7 +454,7 @@ export class Pointer {
       drawing.node = n;
     } else if (a) {
       const all = [...scene.anns(), a];
-      const n = buildNode(a, "", scene.ctxFor(all, all.length - 1, scene.rctx(false)));
+      const n = buildNode(a.type === "line" && a.stack ? ({ ...a, side: 0 } as Ann) : a, "", scene.ctxFor(all, all.length - 1, scene.rctx(false)));
       n.listening(false);
       if (a.type === "highlight" || a.type === "spotlight" || (a.type === "pen" && a.highlight)) {
         // Multiply needs the image beneath it on the same canvas, and a spotlight the others.

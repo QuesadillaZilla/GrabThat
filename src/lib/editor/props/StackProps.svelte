@@ -10,6 +10,7 @@
   import { colorOf } from "./colors";
   import { colorPics, GAPS, MATHS } from "./stackPics";
   import StackTable from "./StackTable.svelte";
+  import SwitchLine from "./SwitchLine.svelte";
 
   let { ed, part }: { ed: Ed; part?: string } = $props();
   const stack = $derived(ed.stack);
@@ -30,6 +31,7 @@
 </script>
 
 {#snippet color()}<ColorLine item={colorOf(ed, "color", "Color")} />{/snippet}
+{#snippet dashes()}<SwitchLine label="Extension lines" title="A line where each arrow meets the next. Right-click there to hide or show just one." on={stack.set.dashes} onflip={stack.flipDashes} />{/snippet}
 {#snippet sizes()}
   <StackTable {ed} />
   {#if sum?.min}
@@ -56,6 +58,7 @@
     <Bar {ed} label="End size" key="headSize" min={0.5} max={2.5} step={0.1} unit="×" />
   </div>
   <Bar {ed} label="Label size" key="size" min={8} max={72} step={1} unit="pt" />
+  {@render dashes()}
 {:else if part === "gap"}
   <Segments named label="Gap" value={stack.gapSays} options={GAPS} cols={4} onpick={setGap} />
 {:else if part === "math"}
@@ -73,6 +76,7 @@
     <PictureMenu tile label="Colors" value={stack.set.colors ? "order" : "one"} options={colors} onpick={setColors} />
   </div>
   {#if !stack.set.colors}{@render color()}{/if}
+  {@render dashes()}
   {#if math}{@render sizes()}{/if}
   {@render foot()}
 {/if}

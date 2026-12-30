@@ -3,7 +3,7 @@
   // again from How It Works in its settings.
   import { still as noMotion } from "$lib/motion";
   import Confetti from "./Confetti.svelte";
-  import { COLORS, colorOf, STACK_NAME } from "./stack";
+  import { colorOf, GAP as LOOK, PARTY, STACK_NAME } from "./stack";
 
   /** `found`: it was just found. `onstart` puts it in hand. */
   let { found = false, onclose, onstart }: { found?: boolean; onclose: () => void; onstart: () => void } = $props();
@@ -15,7 +15,7 @@
   const END = 7.5;
   /** The arrows: from, to, how high, label, and when it's drawn. */
   const ARROWS = [
-    { from: 41, to: 339, y: 30, text: "+A", ink: "#1d1d1f", at: 0.6, till: 1.5 },
+    { from: 41, to: 339, y: 30, text: "+A", ink: "#fff", at: 0.6, till: 1.5 },
     { from: 339, to: 215, y: 84, text: "−B", ink: "#1d1d1f", at: 2.1, till: 2.8 },
     { from: 213, to: 111, y: 84, text: "−C", ink: "#fff", at: 3.3, till: 3.9 },
   ].map((a, i) => ({ ...a, color: colorOf(i + 1), way: Math.sign(a.to - a.from) }));
@@ -75,9 +75,10 @@
       <rect class="part" x="111" y="62" width="102" height="49" rx="2" />
       <path class="edge" d="M41 56V20M339 56V20" />
       <g opacity={all}>
-        <g class="gap" opacity={offered}>
+        <g class="gap" opacity={offered} style:--gap={LOOK.color} style:--edge={LOOK.edge}>
+          <path class="under" d="M{GAP.from + 3} {GAP.y}H{GAP.to - 3}" stroke-dasharray={kept ? undefined : "4 4"} />
           <path d="M{GAP.from + 3} {GAP.y}H{GAP.to - 3}" stroke-dasharray={kept ? undefined : "4 4"} />
-          <path class="tip" d="M{GAP.from} {GAP.y}l8 -4.5v9zM{GAP.to} {GAP.y}l-8 -4.5v9z" />
+          <path class="tip" d="M{GAP.from} {GAP.y}l9 -5.5v11zM{GAP.to} {GAP.y}l-9 -5.5v11z" />
           <rect x="60" y={GAP.y - 10} width="32" height="20" rx="5" />
           <text x="76" y={GAP.y + 4}>Gap</text>
         </g>
@@ -104,8 +105,9 @@
 
     <ol>
       <li><b>Start at one side of the gap</b> and drag along each size in turn, until you reach the other side. The first arrow sets the way, across or up and down, and each one lines up with the last one's tip. Right and up are +, left and down are −.</li>
-      <li><b>Letters and colors go in order.</b> Move an arrow and the ones attached to it follow, or hold ⌘ to move it alone. Turn one around and its sign flips. Delete one and the rest move up.</li>
+      <li><b>Letters and colors go in order.</b> Move an arrow and the ones attached to it follow. Hold ⌘ to drop it on another joint. Turn one around and its sign flips. Delete one and the rest close up.</li>
       <li><b>The gap draws itself.</b> Click it to keep it, or drag it out of the way.</li>
+      <li><b>Show where they meet.</b> Turn on Extension lines in the side menu. Right-click where two arrows meet to hide or show just that one.</li>
       <li><b>Work out the gap.</b> Under Math in the side menu, choose Worst, RSS or RSS². Then fill in the table there, or type each size on its label, like <span class="eg">+A 12.5 ±0.1</span>.</li>
     </ol>
 
@@ -115,7 +117,7 @@
       <button class="btn go" autofocus onclick={onstart}>Start a Stack</button>
     </div>
   </div>
-  {#if found}<Confetti colors={COLORS} />{/if}
+  {#if found}<Confetti colors={PARTY} />{/if}
 </dialog>
 
 <style>
@@ -187,19 +189,22 @@
     text-anchor: middle;
   }
   .gap path {
-    stroke: #8e8e93;
-    stroke-width: 2.5;
+    stroke: var(--gap);
+    stroke-width: 3.5;
   }
-  .gap .tip {
-    fill: #8e8e93;
-    stroke: none;
+  .gap .under {
+    stroke: var(--edge);
+    stroke-width: 5.5;
   }
+  .gap .tip,
   .gap rect {
-    fill: #8e8e93;
+    fill: var(--gap);
+    stroke: var(--edge);
+    stroke-width: 1;
   }
   .gap text {
     font-size: 12px;
-    fill: #fff;
+    fill: var(--edge);
   }
   .sum {
     fill: light-dark(#3a3a3e, #d5d5da);
