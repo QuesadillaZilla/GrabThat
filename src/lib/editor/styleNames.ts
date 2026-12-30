@@ -65,6 +65,8 @@ export function styleName(t: StyledTool, look: Look): string {
       return "Stamp";
     case "area":
       return "Selection";
+    case "fill":
+      return say(color, "fill");
   }
 }
 

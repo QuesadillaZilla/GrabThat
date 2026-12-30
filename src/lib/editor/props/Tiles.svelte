@@ -17,9 +17,11 @@
   import type { Ed } from "../ed.svelte";
 
   type Pic = { label: string; value: string; options: Choice[]; mixed?: boolean; pick: (id: string) => void };
-  let { ed, items = [], pics = [], shadow = false, middle }: { ed: Ed; items?: ColorOf[]; pics?: Pic[]; shadow?: boolean; /** Between the colors and the rest. */ middle?: Snippet } = $props();
+  /** One to turn on, that opens nothing. */
+  type Plain = { label: string; title: string; value: string; on: boolean; press: () => void };
+  let { ed, items = [], plain = [], pics = [], shadow = false, middle }: { ed: Ed; items?: ColorOf[]; plain?: Plain[]; pics?: Pic[]; shadow?: boolean; /** Between the colors and the rest. */ middle?: Snippet } = $props();
   const colors = getContext<Colors>("colors");
-  const many = $derived(items.length + pics.length + (shadow ? 1 : 0));
+  const many = $derived(items.length + plain.length + pics.length + (shadow ? 1 : 0));
 
   const open = $derived(items.find((i) => i.id === colors.target?.id));
   /** The shadow's other settings are open. */
@@ -30,7 +32,10 @@
     last = btn;
     more = false;
     if (open?.id === i.id) colors.close();
-    else colors.open(i);
+    else {
+      i.opened?.();
+      colors.open(i);
+    }
   }
   function flipShadow() {
     more = !more;
@@ -50,6 +55,12 @@
     <button class={["tile", { open: open?.id === i.id }]} aria-label={said(i)} title={said(i)} aria-expanded={open?.id === i.id} onclick={(e) => flip(i, e.currentTarget)}>
       <span class="box"><Swatch value={i.value} mixed={i.mixes} auto={i.auto} open={open?.id === i.id} /></span>
       <span class="name">{i.label}</span>
+    </button>
+  {/each}
+  {#each plain as p (p.label)}
+    <button class={["tile", { on: p.on }]} aria-label={p.label} aria-pressed={p.on} title={p.title} onclick={() => (colors.close(), p.press())}>
+      <span class="box"><Swatch value={p.value} open={false} /></span>
+      <span class="name">{p.label}</span>
     </button>
   {/each}
   {@render middle?.()}

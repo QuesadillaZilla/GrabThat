@@ -13,6 +13,7 @@ import { isGap } from "./stackGap";
 import { freeSelection, inMask, snapRect } from "./selection";
 import { itemMenu, pictureMenu } from "./itemMenu";
 import { adds, cmd, os } from "../platform";
+import type { Sel } from "./state.svelte";
 import type { Ed } from "./ed.svelte";
 
 type P = { x: number; y: number };
@@ -20,7 +21,7 @@ type KEvent = Konva.KonvaEventObject<MouseEvent>;
 
 export class Pointer {
   ed: Ed;
-  drawing: { kind: Tool; x0: number; y0: number; node: Konva.Node | null; points?: number[]; strips?: (p: P, q: P) => Rect[] | null; /** What it can snap to. */ lines?: Line[]; /** Where a stack's next arrow was pressed, and the tip it lines up with. */ join?: { at: P; tip: P } } | null = null;
+  drawing: { kind: Tool; x0: number; y0: number; node: Konva.Node | null; points?: number[]; strips?: (p: P, q: P) => Rect[] | null; /** ⇧ was down to add to the selection, not for a square. */ adds?: boolean; /** What it can snap to. */ lines?: Line[]; /** Where a stack's next arrow was pressed, and the tip it lines up with. */ join?: { at: P; tip: P } } | null = null;
   /** The item last clicked with another tool than Move in hand. */
   held: string | null = null;
   /** Where that was, on screen, until it's let go or dragged. */
@@ -211,7 +212,8 @@ export class Pointer {
     const a = st.doc.anns.find((x) => x.id === id);
     const next = !a || inStack(a) || isGap(a) ? this.ed.stack.jointAt(p) : null;
     if (!id || !a) {
-      if (next || this.ed.areaTool.clip) pictureMenu(this.ed, next).catch((err) => console.error("the picture menu failed", err));
+      const flat = this.ed.flat.under(p);
+      if (next || flat || st.doc.anns.length || this.ed.areaTool.clip) pictureMenu(this.ed, next, flat).catch((err) => console.error("the picture menu failed", err));
       return;
     }
     this.#pickUp();
@@ -233,6 +235,12 @@ export class Pointer {
     const { st } = this.ed;
     st.area = null;
     st.panelTab = "tool";
+  }
+
+  /** Puts what was just drawn around together with what's selected. */
+  #join(sel: Sel | null) {
+    if (sel) this.ed.paint.join(sel);
+    else this.ed.scene.renderUi();
   }
 
   onDown = (e: KEvent) => {
@@ -260,6 +268,10 @@ export class Pointer {
         if (!st.selectedIds.includes(hit)) st.selectedIds = st.reach(hit);
         this.#grip = { x: e.evt.clientX, y: e.evt.clientY };
       }
+      if (tool === "fill") {
+        this.ed.paint.hide();
+        st.flash("That's an item. Right-click it and pick Flatten to fill it", 3500);
+      }
       scene.renderUi();
       return;
     }
@@ -277,13 +289,22 @@ export class Pointer {
       return;
     }
     st.selectedId = null;
+    if (tool === "fill") return this.ed.paint.fill(p, e.evt);
     if (tool === "area") {
-      if (area && inMask(area, area.mask, p.x, p.y)) areaTool.startLift(p);
-      else {
-        st.area = null;
+      if (st.polyPts) return this.addPolyPoint(p, e.evt);
+      const { shape } = st.styles.area;
+      const mode = this.ed.paint.how(e.evt);
+      if (mode === "new" && area && inMask(area, area.mask, p.x, p.y)) areaTool.startLift(p);
+      else if (shape === "wand") this.ed.paint.wand(p, mode);
+      else if (shape === "polygon") {
+        if (mode === "new") st.area = null;
+        scene.renderUi();
+        this.addPolyPoint(p, e.evt);
+      } else {
+        if (mode === "new") st.area = null;
         scene.renderUi();
         const n = this.#marquee({ x: p.x, y: p.y, w: 0, h: 0 }, st.styles.area.shape === "ellipse" ? "ellipse" : undefined);
-        this.drawing = { kind: "area", x0: p.x, y0: p.y, node: n, points: [p.x, p.y] };
+        this.drawing = { kind: "area", x0: p.x, y0: p.y, node: n, points: [p.x, p.y], adds: e.evt.shiftKey && mode === "add" };
       }
       return;
     }
@@ -396,6 +417,13 @@ export class Pointer {
     const drawing = this.drawing;
     if (st.tool === "cut" && !drawing && st.info) return st.spaceHeld ? undefined : this.ed.cutTool.move(this.pointer());
     if (!drawing) {
+      if (st.info && st.tool === "fill" && !st.spaceHeld) {
+        const q = this.pointer();
+        const over = e.target.getLayer() === uiLayer || this.annAt(e.target, q) || q.x < 0 || q.y < 0 || q.x >= st.imgW || q.y >= st.imgH;
+        if (over || Konva.isDragging() || e.evt.altKey) this.ed.paint.hide();
+        else this.ed.paint.look(q, e.evt.shiftKey);
+        return;
+      }
       // Where a click would line something up. What's drawn with a drag shows that as it goes.
       if (st.info && !st.spaceHeld && !st.textEdit && (st.tool === "step" || st.tool === "stamp") && !Konva.isDragging() && !Konva.isTransforming()) {
         const q = this.pointer();
@@ -425,7 +453,7 @@ export class Pointer {
         const box = bounds(pts);
         const b = { ...box, w: box.w || 1, h: box.h || 1 };
         drawing.node = this.#marquee(b, pts.map((v, i) => (i % 2 ? (v - b.y) / b.h : (v - b.x) / b.w)));
-      } else drawing.node = this.#marquee(dragRect(x0, y0, p.x, p.y, e.evt.shiftKey), st.styles.area.shape === "ellipse" ? "ellipse" : undefined);
+      } else drawing.node = this.#marquee(dragRect(x0, y0, p.x, p.y, e.evt.shiftKey && !drawing.adds), st.styles.area.shape === "ellipse" ? "ellipse" : undefined);
       uiLayer.batchDraw();
       return;
     }
@@ -502,13 +530,9 @@ export class Pointer {
       return;
     }
     if (kind === "area") {
-      if (st.styles.area.shape === "free") st.area = freeSelection(points ?? [], st.imgW, st.imgH);
-      else {
-        const r = snapRect(dragRect(x0, y0, p.x, p.y, e.evt.shiftKey), st.imgW, st.imgH);
-        st.area = r.w >= 2 && r.h >= 2 ? (st.styles.area.shape === "ellipse" ? { ...r, mask: "ellipse" } : r) : null;
-      }
-      scene.renderUi();
-      return;
+      if (st.styles.area.shape === "free") return this.#join(freeSelection(points ?? [], st.imgW, st.imgH));
+      const r = snapRect(dragRect(x0, y0, p.x, p.y, e.evt.shiftKey && !drawing.adds), st.imgW, st.imgH);
+      return this.#join(r.w >= 2 && r.h >= 2 ? (st.styles.area.shape === "ellipse" ? { ...r, mask: "ellipse" } : r) : null);
     }
     if (st.follows && !drawing.strips && !this.ed.words.done && !this.ed.words.error) {
       // Let go before the words were read: it waits for them.
@@ -588,11 +612,12 @@ export class Pointer {
         name: "poly",
         points: [...pts, p.x, p.y],
         closed: pts.length >= 4,
-        ...(st.tool === "shape" ? { stroke: s.color, strokeWidth: s.width * st.px, fill: s.fill ?? undefined } : { stroke: "#1E8CFF", strokeWidth: 1.5 / zoom, dash: [5 / zoom, 4 / zoom], fill: "rgba(30,140,255,0.14)" }),
+        ...(st.tool === "shape" ? { stroke: s.color, strokeWidth: s.width * st.px, fill: s.fill ?? undefined } : { stroke: "#1E8CFF", strokeWidth: 1.5 / zoom, dash: [5 / zoom, 5 / zoom], fill: "rgba(30,140,255,0.14)" }),
         lineJoin: "round",
         listening: false,
       }),
     );
+    if (st.tool === "area") scene.march(uiLayer.findOne<Konva.Line>(".poly")!);
     uiLayer.add(new Konva.Circle({ name: "poly", x: pts[0], y: pts[1], radius: 5 / zoom, fill: "#FFFFFF", stroke: "#1E8CFF", strokeWidth: 2 / zoom, listening: false }));
     uiLayer.batchDraw();
   }
@@ -604,6 +629,7 @@ export class Pointer {
     scene.guides([]);
     scene.uiLayer.find(".poly").forEach((n) => n.destroy());
     if (!pts || pts.length < 6) return scene.renderUi();
+    if (st.tool === "area") return this.#join(freeSelection(pts, st.imgW, st.imgH));
     if (st.tool !== "shape") {
       const paper = st.paper;
       const area = fromCorners(pts.map((v, i) => (i % 2 ? Math.min(Math.max(v, paper.y), paper.y + paper.h) : Math.min(Math.max(v, paper.x), paper.x + paper.w))));

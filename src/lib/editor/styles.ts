@@ -55,7 +55,21 @@ export type HighlightDraw = "pen" | "line" | "shape";
 export type HighlighterStyle = { color: string; width: number; draw: HighlightDraw; shape: HighlightShape };
 export type BlurStyle = { shape: AreaShape; mode: "pixelate" | "blur" | "solid" | "noise"; color: string; intensity: number };
 export type SpotlightStyle = { shape: AreaShape; dim: string; dimOpacity: number; blur: number };
-export type AreaStyle = { shape: "rect" | "ellipse" | "free"; fill: "auto" | "clear" | "color"; color: string; opacity: number; shadow: Shadow };
+export type AreaStyle = {
+  shape: "rect" | "ellipse" | "free" | "polygon" | "wand";
+  /** What the next selection does to the one there. */
+  mode: "new" | "add" | "cut";
+  /** The wand: how close a color has to be, from 0 to 100, and whether it's looked for everywhere. */
+  tol: number;
+  where: "one" | "all";
+  /** The hole that's left. */
+  fill: "auto" | "clear" | "color";
+  color: string;
+  opacity: number;
+  shadow: Shadow;
+};
+/** With no color it makes things see-through. */
+export type FillStyle = { color: string | null; where: "one" | "all"; tol: number; opacity: number };
 export type MagnifyStyle = { zoom: number; shape: "circle" | "square"; color: string; width: number; connect: boolean; shadow: Shadow };
 
 export type Styles = {
@@ -73,6 +87,7 @@ export type Styles = {
   spotlight: SpotlightStyle;
   magnify: MagnifyStyle;
   area: AreaStyle;
+  fill: FillStyle;
 };
 
 export type StyledTool = keyof Styles;
@@ -131,7 +146,8 @@ export const defaultStyles = (): Styles => ({
   blur: { shape: "rect", mode: "noise", color: "#1C1C1E", intensity: 5 },
   spotlight: { shape: "rounded", dim: "#000000", dimOpacity: 0.6, blur: 0 },
   magnify: { zoom: 2, shape: "circle", color: "#FFFFFF", width: 4, connect: true, shadow: true },
-  area: { shape: "rect", fill: "clear", color: "#FFFFFF", opacity: 1, shadow: false },
+  fill: { color: "#30D158", where: "one", tol: 4, opacity: 1 },
+  area: { shape: "rect", mode: "new", tol: 8, where: "one", fill: "clear", color: "#FFFFFF", opacity: 1, shadow: false },
 });
 
 const R = "#FF3B30";
@@ -234,6 +250,7 @@ export const QUICK: { [K in StyledTool]: Quick<Styles[K]>[] } = {
     { name: "Square", style: { shape: "square", color: K, zoom: 2, connect: false } },
   ],
   area: [],
+  fill: [],
 };
 
 /** The label's settings on a line. */

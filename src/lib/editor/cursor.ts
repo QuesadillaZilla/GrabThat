@@ -36,7 +36,10 @@ export class Cursor {
     this.#here = true;
     this.update();
   };
-  left = () => (this.#here = false);
+  left = () => {
+    this.#here = false;
+    this.ed.paint.hide();
+  };
 
   /** What's under the pointer may have changed: looked at once, before the next frame. */
   update = () => {
@@ -91,6 +94,7 @@ export class Cursor {
 
   #draw(name: CursorName | "stack", angle?: number): string {
     if (name === "stack") name = "arrow";
+    if (name === "area" && this.ed.st.styles.area.shape === "wand") name = "wand";
     return cursorCss(this.style, name, { angle, step: name === "step" ? this.#next() : undefined });
   }
 
@@ -98,6 +102,6 @@ export class Cursor {
   #next(): StepLook {
     const { st } = this.ed;
     const { color, textColor, shape, seq, size, opacity } = st.styles.step;
-    return { text: stepLabel(seq, nextStep(st.doc.anns, st.styles.step)), color, ink: textColor ?? inkOn(color), shape, size: size * st.px * st.zoom, opacity };
+    return { text: stepLabel(seq, nextStep(st.doc.anns, st.styles.step, st.doc.patches)), color, ink: textColor ?? inkOn(color), shape, size: size * st.px * st.zoom, opacity };
   }
 }

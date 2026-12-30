@@ -23,7 +23,7 @@
   import { createEditor } from "./editor/ed.svelte";
   import { onEvent } from "./events";
   import { onKey, onKeyUp } from "./editor/keymap";
-  import { CORNERS_HINT, DROP_HINT, GAP_HINT, HINTS, PAN_HINT, stackHint } from "./editor/tools";
+  import { AREA_HINTS, CORNERS_HINT, DROP_HINT, GAP_HINT, HINTS, PAN_HINT, stackHint } from "./editor/tools";
   import OutputMenu from "./editor/OutputMenu.svelte";
   import RecentTray from "./editor/RecentTray.svelte";
   import TagButton from "./editor/TagButton.svelte";
@@ -72,7 +72,7 @@
   $effect(() => {
     if (!past) panned = false;
   });
-  const hint = $derived(ed.colors.dropping ? DROP_HINT : past && !panned ? PAN_HINT : st.tool !== "shape" && st.corners ? CORNERS_HINT : ed.stack.drawing ? (ed.stack.gap ? GAP_HINT : stackHint(levels(st.doc.anns))) : HINTS[st.tool]);
+  const hint = $derived(ed.colors.dropping ? DROP_HINT : past && !panned ? PAN_HINT : st.tool !== "shape" && st.corners && (st.tool !== "area" || st.polyPts) ? CORNERS_HINT : ed.stack.drawing ? (ed.stack.gap ? GAP_HINT : stackHint(levels(st.doc.anns))) : st.tool === "area" ? AREA_HINTS[st.styles.area.shape] : HINTS[st.tool]);
 
   $effect(() => {
     ws.hasElement = !!st.selected;

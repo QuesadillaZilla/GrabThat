@@ -116,6 +116,7 @@ export function quickSvg(tool: StyledTool, s: Styles[StyledTool]): string {
   const svg = (body: Raw) => m`<svg viewBox="${TRIM[tool] ?? "0 0 60 40"}" aria-hidden="true">${body}</svg>`.html;
   switch (tool) {
     case "area":
+    case "fill":
       return "";
     case "arrow":
     case "stack":

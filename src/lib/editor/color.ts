@@ -42,7 +42,7 @@ export const sameForm = (c: string | null): string | null => {
 export const solid = (c: string) => c.slice(0, 7);
 /** What can't have see-through colors: a cover must hide what's under it, a callout's parts lie
  *  over each other, as may a stamp's, and a spotlight has its Darkness. */
-export const neverClear = (tool: string | null) => tool === "blur" || tool === "callout" || tool === "spotlight" || tool === "area" || tool === "stamp";
+export const neverClear = (tool: string | null) => tool === "blur" || tool === "callout" || tool === "spotlight" || tool === "area" || tool === "fill" || tool === "stamp";
 
 export function toHsva({ r, g, b, a }: Rgba): Hsva {
   const max = Math.max(r, g, b);

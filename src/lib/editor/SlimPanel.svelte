@@ -18,7 +18,7 @@
   import Popout from "./panel/Popout.svelte";
   import Swatch from "./panel/Swatch.svelte";
   import { faint, quickSvg } from "./preview";
-  import { AREA_FILLS, AREA_SHAPES, BLURS, HL_SHAPES, MARKS, SPOTS } from "./props/choices";
+  import { AREA_FILLS, AREA_SHAPES, BLURS, HL_SHAPES, MARKS, SPOTS, WHERE } from "./props/choices";
   import { shadowNow } from "./props/shadows";
   import { colorPics, GAPS, MATHS } from "./props/stackPics";
   import StampFace from "./props/StampFace.svelte";
@@ -111,11 +111,13 @@
           { id: "size", name: "Size", title: "Size and opacity", face: { text: String(Math.round(v.size as number)) } },
         ];
       }
+      case "fill":
+        return [one("Color"), { id: "where", name: "Matching", title: "Matching colors", face: pic(WHERE, v.where) }];
       case "area": {
         const shadow: Item = { id: "shadow", name: "Shadow", face: { svg: shadowSvg(dir) } };
         if (st.selected) return [{ id: "shape", name: st.selected.type === "picture" ? "Picture" : "Piece", face: { icon: "image" } }, shadow];
         const { shape, fill } = st.styles.area;
-        return [{ id: "shape", name: "Shape", face: pic(AREA_SHAPES, shape) }, { id: "hole", name: "Hole", face: pic(AREA_FILLS, fill) }, shadow];
+        return [{ id: "shape", name: "Shape", title: "Select with", face: pic(AREA_SHAPES, shape) }, { id: "hole", name: "Hole", face: pic(AREA_FILLS, fill) }, shadow];
       }
     }
   }

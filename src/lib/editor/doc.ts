@@ -26,6 +26,7 @@ export type Tool =
   | "crop"
   | "cut"
   | "area"
+  | "fill"
   /** Selecting the words in the picture. Not in the top bar: its button is in the bottom one. */
   | "words";
 
@@ -187,6 +188,8 @@ export type StepAnn = Look & {
   size: number;
   textColor: string | null;
   shape: StepShape;
+  /** The number it keeps, since some before it were flattened. */
+  is?: number;
   seq: StepSeq;
   /** Start counting again from 1 at this step. */
   restart: boolean;
@@ -286,8 +289,31 @@ export type Mask = "ellipse" | number[];
 /** What fills a hole left by moving or deleting part of the image: "auto" matches the
  *  surroundings, "clear" leaves it see-through, anything else is a colour. */
 export type Fill = "auto" | "clear" | string;
-/** A filled hole in the image (after cuts, under annotations). */
-export type Patch = { x: number; y: number; w: number; h: number; fill: Fill; mask?: Mask };
+/** A filled hole in the image, or a painted part of it, under annotations. They go on in order. */
+export type Patch = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** "clear" for a painted part, which is what versions before 0.5 show of one. */
+  fill: Fill;
+  mask?: Mask;
+  /** How many of the cuts were there when it was made. It goes on before the later ones, so it's
+   *  in the coordinates those first ones leave. Without it: all of them. */
+  at?: number;
+  /** A painted part (painted.ts): the id of its pixels. */
+  painted?: string;
+  /** How the picture was turned since, and squeezed or stretched by changing an earlier cut. */
+  turn?: Turn;
+  bend?: { x?: number[]; y?: number[] };
+  /** Painted on the picture's own colors, so changing those changes it too. */
+  plain?: boolean;
+  /** What was flattened into it, to take out again, and what each was behind (or null). */
+  items?: Ann[];
+  before?: (string | null)[];
+  /** The space added for what went past the picture's edge: left, top, right and bottom. */
+  room?: number[];
+};
 
 /** Any item. Those with the same `group` are picked and moved as one, and clicks go through a
  *  `locked` one to what's behind. */
@@ -409,7 +435,7 @@ export function upgradeDoc(d: Partial<Doc>): Doc {
     if (a.type === "text" || a.type === "callout") return { ...a, strike: a.strike ?? false, spacing: a.spacing ?? (a.type === "text" ? 1.2 : 1.25), ...(a.type === "callout" ? { space: a.space ?? a.size * 0.6, points: a.points ?? "r" } : {}) } as Ann;
     return a;
   });
-  return { turn: d.turn ?? emptyDoc().turn, anns, crop: d.crop ?? null, cuts: d.cuts ?? [], patches: d.patches ?? [], canvas: { ...defaultCanvas(), ...(d.canvas ?? {}) }, adjust: { ...noAdjust(), ...(d.adjust ?? {}) }, cropped: d.cropped ?? (d.crop ? anns.map((a) => a.id) : []) };
+  return { turn: d.turn ?? emptyDoc().turn, anns, crop: d.crop ?? null, cuts: d.cuts ?? [], patches: (d.patches ?? []).map((p) => ({ ...p, at: p.at ?? (d.cuts ?? []).length })), canvas: { ...defaultCanvas(), ...(d.canvas ?? {}) }, adjust: { ...noAdjust(), ...(d.adjust ?? {}) }, cropped: d.cropped ?? (d.crop ? anns.map((a) => a.id) : []) };
 }
 
 let seq = 0;
@@ -553,7 +579,7 @@ export class History {
   }
   /** The pasted images any step uses, which must be loaded before it can be drawn again. */
   get pictures(): string[] {
-    const ids = [...this.past, ...this.future].flatMap((s) => [...s.matchAll(/"(?:picture":"|value":"own:)([^"]+)"/g)].map((m) => m[1]));
+    const ids = [...this.past, ...this.future].flatMap((s) => [...s.matchAll(/"(?:picture":"|painted":"|value":"own:)([^"]+)"/g)].map((m) => m[1]));
     return [...new Set(ids)];
   }
   /** Bytes the snapshots take. */

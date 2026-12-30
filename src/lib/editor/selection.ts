@@ -1,7 +1,17 @@
 // Select tool (PRD ED-20): filling the hole left when part of the image is moved or deleted.
 
-import { CanvasStore } from "./canvasStore";
+import { CanvasStore, free } from "./canvasStore";
+import type { Step } from "./adjust";
+import { cutImage, type Cut } from "./cutout";
+import { laid, put, recolored } from "./painted";
+import { painted } from "./pictures";
 import { bounds, type Mask, type Patch, type Rect } from "./doc";
+
+/** A selection made of pixels, as the magic wand, and adding and subtracting, make it. Never kept in a document:
+ *  what it leaves there is a painted part or a picture. */
+export type Spots = { /** 1 for each pixel of its box, `w` by `h`, that's in it. */ on: Uint8Array; w: number; h: number; /** Its edge follows the picture's own, so what's half in it is too. */ soft: boolean; /** Its outlines, in pixels of the box. */ loops: number[][] };
+export type Shape = Mask | Spots;
+export const isSpots = (m: Shape | undefined): m is Spots => typeof m === "object" && !Array.isArray(m);
 
 type RGBA = [number, number, number, number];
 
@@ -94,11 +104,18 @@ export function autoFill(img: ImageData, r: Rect): ImageData {
 }
 
 /** Traces a mask's outline over the box x/y/w/h (a rectangle when there's no mask). */
-export function traceMask(ctx: CanvasRenderingContext2D | Path2D, mask: Mask | undefined, x: number, y: number, w: number, h: number) {
+export function traceMask(ctx: CanvasRenderingContext2D | Path2D, mask: Shape | undefined, x: number, y: number, w: number, h: number) {
   if (!mask) ctx.rect(x, y, w, h);
   else if (mask === "ellipse") {
     ctx.moveTo(x + w, y + h / 2);
     ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else if (isSpots(mask)) {
+    const [kx, ky] = [w / mask.w, h / mask.h];
+    for (const l of mask.loops) {
+      ctx.moveTo(x + l[0] * kx, y + l[1] * ky);
+      for (let i = 2; i < l.length; i += 2) ctx.lineTo(x + l[i] * kx, y + l[i + 1] * ky);
+      ctx.closePath();
+    }
   } else {
     for (let i = 0; i + 1 < mask.length; i += 2) {
       const px = x + mask[i] * w;
@@ -111,10 +128,11 @@ export function traceMask(ctx: CanvasRenderingContext2D | Path2D, mask: Mask | u
 }
 
 /** Whether point x/y (in the same space as `r`) is inside the selection's shape. */
-export function inMask(r: Rect, mask: Mask | undefined, x: number, y: number): boolean {
+export function inMask(r: Rect, mask: Shape | undefined, x: number, y: number): boolean {
   if (x < r.x || y < r.y || x > r.x + r.w || y > r.y + r.h) return false;
   if (!mask) return true;
   if (mask === "ellipse") return ((x - r.x) / r.w - 0.5) ** 2 + ((y - r.y) / r.h - 0.5) ** 2 <= 0.25;
+  if (isSpots(mask)) return !!mask.on[Math.min(mask.h - 1, Math.floor(y - r.y)) * mask.w + Math.min(mask.w - 1, Math.floor(x - r.x))];
   const u = (x - r.x) / r.w;
   const v = (y - r.y) / r.h;
   let inside = false;
@@ -158,14 +176,53 @@ function holeCanvas(img: HTMLCanvasElement | ImageData, p: Patch, r: Rect): HTML
   return c;
 }
 
+/** Puts a painted part on, with the picture's color changes if it was painted before them. */
+function applyPainted(ctx: CanvasRenderingContext2D, p: Patch, steps: Step[]) {
+  const part = painted(p.painted!);
+  const [x, y] = [Math.round(p.x), Math.round(p.y)];
+  if (!part) {
+    // Its pixels are lost. If they hid something, it stays hidden.
+    if (p.items?.some((a) => a.type === "blur")) {
+      ctx.fillStyle = "#8E8E93";
+      ctx.fillRect(x, y, Math.ceil(p.w), Math.ceil(p.h));
+    }
+    return;
+  }
+  const on = laid(p, p.plain ? recolored(part, steps) : part);
+  const r = snapRect({ x, y, w: on.w, h: on.h }, ctx.canvas.width, ctx.canvas.height);
+  if (!r.w || !r.h) return;
+  const img = ctx.getImageData(r.x, r.y, r.w, r.h);
+  put(new Uint32Array(img.data.buffer), r.w, r.h, x - r.x, y - r.y, on);
+  ctx.putImageData(img, r.x, r.y);
+}
+
+/** The image with its cuts, and every patch put on before the cuts that came after it. */
+export function buildUp(src: HTMLCanvasElement, cuts: Cut[], patches: Patch[], steps: Step[]): HTMLCanvasElement {
+  let cur = src;
+  for (let n = 0; n <= cuts.length; n++) {
+    const now = patches.filter((p) => Math.min(p.at ?? cuts.length, cuts.length) === n);
+    for (const make of [now.length && ((c: HTMLCanvasElement) => applyPatches(c, now, steps)), n < cuts.length && ((c: HTMLCanvasElement) => cutImage(c, [cuts[n]]))]) {
+      if (!make) continue;
+      const next = make(cur);
+      if (cur !== src) free(cur);
+      cur = next;
+    }
+  }
+  return cur;
+}
+
 /** The image with every patch filled, in order (a later patch sees earlier fills). */
-export function applyPatches(src: HTMLCanvasElement, patches: Patch[]): HTMLCanvasElement {
+export function applyPatches(src: HTMLCanvasElement, patches: Patch[], steps: Step[] = []): HTMLCanvasElement {
   const c = document.createElement("canvas");
   c.width = src.width;
   c.height = src.height;
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(src, 0, 0);
   for (const p of patches) {
+    if (p.painted) {
+      applyPainted(ctx, p, steps);
+      continue;
+    }
     const r = snapRect(p, c.width, c.height);
     if (r.w < 1 || r.h < 1) continue;
     if (p.fill === "clear") {

@@ -4,7 +4,7 @@
 // up to be selected, moved and resized.
 
 import Konva from "konva";
-import { angle, moveAnn, snapAngle, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type PenAnn, type Rect, type Turn } from "./doc";
+import { angle, moveAnn, snapAngle, type Ann, type CalloutAnn, type Doc, type LineAnn, type MagnifyAnn, type Patch, type PenAnn, type Rect, type Turn } from "./doc";
 import { free, newTurn, tidy } from "./canvasStore";
 import { parseColor } from "./color";
 import { cutImage, placeOf, type Cut } from "./cutout";
@@ -24,10 +24,12 @@ import { tight } from "./tight";
 import { gapOf, holdGap, howOf, isGap } from "./stackGap";
 import { beside, holdJoints, jointAt, placeAt, placeOf as placeIn } from "./stackOrder";
 import { boxOf, buildNode, labelAside, labelBox, labelOffset, labelReach, lineBox, lineCenter, roomOf, ctrlThrough, lineMid, stepLabel, textPad, type RenderCtx } from "./render";
-import { applyPatches, traceMask } from "./selection";
+import { applyPatches, buildUp, isSpots, traceMask, type Spots } from "./selection";
 import { redactBox } from "./redactScan.svelte";
 import { eachStep, hasAngle, sameTurn, spin, stepsBack, stepsTo, turnImage, turnPoint, turnRect, turnSides } from "./turn";
 import type { Does } from "./cursor";
+import { CLEAR } from "./painted";
+import { painted } from "./pictures";
 import { typedLabel } from "./text.svelte";
 import { adds, cmd } from "../platform";
 import { stepsFor } from "./adjust";
@@ -48,6 +50,10 @@ const PAGE_GUIDE = "#FF2D92";
 
 const NO_CLIP = { clipX: undefined, clipY: undefined, clipWidth: undefined, clipHeight: undefined };
 
+/** The dashes around a selection: how long each is, and how far they move in a second, on screen. */
+const ANT = 5;
+const ANTS_SPEED = 18;
+
 export class Scene {
   ed: Ed;
   stage!: Konva.Stage;
@@ -59,6 +65,8 @@ export class Scene {
   /** How `origCanvas` is turned now. Turning loses nothing, so only one copy is kept. */
   origTurn: Turn = { q: 0, flip: false };
   baseCanvas: HTMLCanvasElement | null = null;
+  /** How many nodes the picture itself is, under the items. */
+  under = 1;
   /** The image after cuts, before Select-tool patches: what lifted pieces show. */
   cutCanvas: HTMLCanvasElement | null = null;
   baseKey = "";
@@ -259,7 +267,7 @@ export class Scene {
     // Holes the Select tool left see-through show the checkerboard, on screen only. So does a
     // see-through page, unless a background shows through it.
     const clear = !exporting && (cropping || !st.backdrop) && (fades || this.#seeThrough());
-    if (clear || (!exporting && doc.patches.some((p) => p.fill === "clear"))) img.add(new Konva.Rect({ x: 0, y: 0, width: imgW, height: imgH, ...this.#checkFill() }));
+    if (clear || (!exporting && doc.patches.some((p) => (p.painted ? painted(p.painted)?.color.includes(CLEAR) : p.fill === "clear")))) img.add(new Konva.Rect({ x: 0, y: 0, width: imgW, height: imgH, ...this.#checkFill() }));
     // And so does see-through space that was added.
     if (!exporting && (cropping || !st.backdrop))
       doc.cuts.forEach((k, i) => {
@@ -340,9 +348,21 @@ export class Scene {
       this.cutCanvas = doc.cuts.length ? cutImage(seen, $state.snapshot(doc.cuts) as Cut[]) : seen;
       if (seen !== orig && seen !== this.cutCanvas) free(seen);
     }
+    // One more part on what's there already, as after each Fill: only that is put on.
+    const patches = $state.snapshot(doc.patches) as Patch[];
+    const last = patches.at(-1);
+    const more = !!last && this.baseCanvas && this.baseKey === cutKey + JSON.stringify(patches.slice(0, -1)) && (last.at ?? doc.cuts.length) >= doc.cuts.length;
+    const under = more ? this.baseCanvas! : null;
     this.baseKey = key;
     if (this.baseCanvas) this.#old.push(this.baseCanvas);
-    this.baseCanvas = doc.patches.length ? applyPatches(this.cutCanvas, $state.snapshot(doc.patches)) : this.cutCanvas;
+    if (!last) this.baseCanvas = this.cutCanvas;
+    else if (under) this.baseCanvas = applyPatches(under, [last], steps);
+    else if (patches.every((p) => (p.at ?? doc.cuts.length) >= doc.cuts.length)) this.baseCanvas = applyPatches(this.cutCanvas, patches, steps);
+    else {
+      const seen = steps.length || crisp ? adjusted(orig, steps, crisp, st.px) : orig;
+      this.baseCanvas = buildUp(seen, $state.snapshot(doc.cuts) as Cut[], patches, steps);
+      if (seen !== orig) free(seen);
+    }
     st.imgW = this.baseCanvas.width;
     st.imgH = this.baseCanvas.height;
   }
@@ -367,17 +387,18 @@ export class Scene {
   /** The labels of the steps, by id. */
   #labels(): Map<string, string> {
     const out = new Map<string, string>();
-    const counts = stepCounts(this.anns());
+    const counts = stepCounts(this.anns(), this.ed.st.doc.patches);
     for (const a of this.anns()) if (a.type === "step") out.set(a.id, stepLabel(a.seq, counts.get(a.id)!));
     return out;
   }
 
-  #annNodes(r: RenderCtx, each: (node: Konva.Group | Konva.Shape, a: Ann) => void) {
+  #annNodes(r: RenderCtx, each: (node: Konva.Group | Konva.Shape, a: Ann) => void, only?: Set<string>) {
     const { st } = this.ed;
     const all = this.anns();
     const editing = st.textEdit?.id;
-    const counts = stepCounts(st.doc.anns);
+    const counts = stepCounts(st.doc.anns, st.doc.patches);
     for (const [i, a] of st.doc.anns.entries()) {
+      if (only && !only.has(a.id)) continue;
       const label = a.type === "step" ? stepLabel(a.seq, counts.get(a.id)!) : "";
       const node = buildNode(a, label, this.ctxFor(all, i, r));
       if (editing === a.id) {
@@ -402,6 +423,7 @@ export class Scene {
     annLayer.setAttrs(cropping ? NO_CLIP : { clipX: o.x, clipY: o.y, clipWidth: o.w, clipHeight: o.h });
     if (cropping || st.doc.canvas.edge !== "fade" || !st.doc.canvas.tornSides) this.#dropFade();
     annLayer.add(...(this.baseNodes({ exporting: false, cropping }) as (Konva.Group | Konva.Shape)[]));
+    this.under = annLayer.children.length;
     this.#annNodes(this.rctx(), (node, a) => {
       this.bindNode(node, a);
       annLayer.add(node);
@@ -717,10 +739,10 @@ export class Scene {
       uiLayer.add(new Konva.Rect({ ...dim, x: 0, y: c.y + c.h, width: W, height: H - c.y - c.h }));
       uiLayer.add(new Konva.Rect({ ...dim, x: 0, y: c.y, width: c.x, height: c.h }));
       uiLayer.add(new Konva.Rect({ ...dim, x: c.x + c.w, y: c.y, width: W - c.x - c.w, height: c.h }));
-      uiLayer.add(this.antsNode(c, "ui"));
+      uiLayer.add(this.antsNode(c, "ui", true));
     }
 
-    if (st.tool === "area" && st.area) uiLayer.add(this.antsNode(st.area, "ui"));
+    if ((st.tool === "area" || st.tool === "fill") && st.area) uiLayer.add(this.antsNode(st.area, "ui"));
 
     // Smart redact matches waiting for review: red when ticked, dashed gray when not.
     if (st.redact.items && st.tool === "blur") {
@@ -1475,13 +1497,62 @@ export class Scene {
     });
   }
 
-  /** Marching ants: black under white dashes, so the marquee shows on light and dark images. */
-  antsNode(r: Sel, name: string): Konva.Group {
+  // ---- Marching ants ---------------------------------------------------------------------------
+
+  /** How far the dashes of a selection have moved, in screen pixels: kept here so they carry on
+   *  when the outline is drawn anew, as it is all through a drag. */
+  #marched = 0;
+  #marching: Konva.Shape[] = [];
+  #march = 0;
+  #marchedAt = 0;
+
+  /** Moves this outline's dashes along it for as long as it's on the picture and the window is in
+   *  front. */
+  march(n: Konva.Shape) {
+    n.dashOffset(-this.#marched / this.ed.st.zoom);
+    if (still()) return;
+    this.#marching = [...this.#marching.filter((o) => o.getLayer()), n];
+    this.#march ||= requestAnimationFrame(this.#step);
+  }
+  #step = (now: number) => {
+    this.#marching = this.#marching.filter((o) => o.getLayer());
+    const go = this.#marching.length && !still() && document.hasFocus();
+    this.#march = go ? requestAnimationFrame(this.#step) : 0;
+    if (!go) {
+      this.#marchedAt = 0;
+      if (this.#marching.length) window.addEventListener("focus", this.#goOn, { once: true });
+      return;
+    }
+    // 30 times a second is smooth at this pace. One with a great many corners goes in fewer steps.
+    const many = this.#marching.some((o) => o.getAttr("corners") > 20000);
+    const since = now - this.#marchedAt;
+    if (this.#marchedAt && since < (many ? 95 : 30)) return;
+    if (this.#marchedAt) this.#marched = (this.#marched + (Math.min(100, since) / 1000) * ANTS_SPEED) % (2 * ANT);
+    this.#marchedAt = now;
+    for (const o of this.#marching) o.dashOffset(-this.#marched / this.ed.st.zoom);
+    this.uiLayer.batchDraw();
+  };
+  #goOn = () => {
+    this.#march ||= requestAnimationFrame(this.#step);
+  };
+
+  /** A selection's outline: black under white dashes, so it shows on light and dark images. The
+   *  dashes move along it, but not around what a crop keeps (`rest`). */
+  antsNode(r: Sel, name: string, rest = false): Konva.Group {
     const zoom = this.ed.st.zoom;
     const g = new Konva.Group({ x: r.x, y: r.y, listening: false, name });
+    const spots = isSpots(r.mask) ? this.#edges(r.mask) : null;
     const outline = (stroke: string, dash?: number[]) =>
       new Konva.Shape({
         sceneFunc: (ctx, shape) => {
+          if (spots) {
+            // At once: there can be a great many corners.
+            const c = ctx._context;
+            Object.assign(c, { strokeStyle: stroke, lineWidth: 1.25 / zoom, lineJoin: "round" });
+            c.setLineDash(dash ?? []);
+            c.lineDashOffset = shape.dashOffset();
+            return c.stroke(spots);
+          }
           ctx.beginPath();
           traceMask(ctx as unknown as CanvasRenderingContext2D, r.mask, 0, 0, r.w, r.h);
           ctx.strokeShape(shape);
@@ -1492,8 +1563,27 @@ export class Scene {
         lineJoin: "round",
         listening: false,
       });
-    g.add(outline("#000000"), outline("#FFFFFF", [5 / zoom, 5 / zoom]));
+    const ants = outline("#FFFFFF", [ANT / zoom, ANT / zoom]);
+    g.add(outline("#000000"), ants);
+    if (isSpots(r.mask)) ants.setAttr("corners", r.mask.loops.reduce((n, l) => n + l.length / 2, 0));
+    if (!rest) this.march(ants);
     return g;
+  }
+
+  /** The outlines of a selection made of pixels, without specks too small to see here when there
+   *  are many. */
+  #edges({ loops }: Spots): Path2D {
+    const path = new Path2D();
+    const least = loops.length > 200 ? 5 / this.ed.st.zoom : 0;
+    for (const l of loops) {
+      let [x0, x1, y0, y1] = [l[0], l[0], l[1], l[1]];
+      for (let i = 2; i < l.length; i += 2) [x0, x1, y0, y1] = [Math.min(x0, l[i]), Math.max(x1, l[i]), Math.min(y0, l[i + 1]), Math.max(y1, l[i + 1])];
+      if (Math.max(x1 - x0, y1 - y0) < least) continue;
+      path.moveTo(l[0], l[1]);
+      for (let i = 2; i < l.length; i += 2) path.lineTo(l[i], l[i + 1]);
+      path.closePath();
+    }
+    return path;
   }
 
   // ---- The finished image ----------------------------------------------------------------------
@@ -1516,6 +1606,26 @@ export class Scene {
       layer.add(...(this.baseNodes({ exporting: true, cropping: false }) as (Konva.Group | Konva.Shape)[]));
       this.#annNodes(this.rctx(false), (node) => layer.add(node));
       return layer.toCanvas({ x: o.x, y: o.y * flat, width: (w + 0.5) / kx, height: (h + 0.5) / kx, pixelRatio: kx }); // the half: a canvas drops fractions
+    } finally {
+      stage.destroy();
+    }
+  }
+
+  /** The image alone, pixel for pixel, with these items on it: what flattening them makes. */
+  onImage(ids: Set<string>): ImageData {
+    this.syncBase(false);
+    const base = this.baseCanvas!;
+    const { width, height } = base;
+    const stage = new Konva.Stage({ container: document.createElement("div"), width: 1, height: 1 });
+    try {
+      const layer = new Konva.Layer({ listening: false });
+      stage.add(layer);
+      layer.add(new Konva.Image({ image: base, x: 0, y: 0, width, height }));
+      if (ids.size) this.#annNodes(this.rctx(false), (node) => layer.add(node), ids);
+      const c = layer.toCanvas({ x: 0, y: 0, width, height, pixelRatio: 1 });
+      const img = c.getContext("2d")!.getImageData(0, 0, width, height);
+      free(c);
+      return img;
     } finally {
       stage.destroy();
     }

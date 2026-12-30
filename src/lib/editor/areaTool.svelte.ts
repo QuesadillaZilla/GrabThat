@@ -4,14 +4,15 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import Konva from "konva";
-import { insertAnn, moveAnn, newId, redactionsOn, type Ann, type Fill, type PieceAnn, type PictureAnn, type Rect, type Turn } from "./doc";
+import { insertAnn, moveAnn, newId, redactionsOn, type Ann, type Fill, type Mask, type Patch, type PieceAnn, type PictureAnn, type Rect, type Turn } from "./doc";
 import { free } from "./canvasStore";
 import { around, placeMove } from "./lineup";
 import { loadPictures } from "./pictures";
 import { pieceSource } from "./redact";
 import { boxOf, buildNode, extent, stepLabel, textSize } from "./render";
 import { stepCounts } from "./steps";
-import { maskedPiece, patchCanvas, traceMask } from "./selection";
+import { painting, partCanvas } from "./paint";
+import { isSpots, maskedPiece, patchCanvas, traceMask } from "./selection";
 import { copies } from "./several";
 import { eachStep, stepsBack, stepsTo, turnAnn, turnArea, turnRect, turnSize } from "./turn";
 import type { Sel } from "./state.svelte";
@@ -62,8 +63,13 @@ export class AreaTool {
     scene.clearUi();
     const fill = this.fill();
     // A see-through hole shows the checkerboard, as it will once the piece is lifted.
+    const { paint } = this.ed;
+    const spots = !!r.mask && isSpots(r.mask);
+    const made = spots && fill !== "clear" ? paint.hole(r, fill) : null;
     const hole =
-      fill === "clear"
+      made
+        ? new Konva.Image({ image: partCanvas(made), x: made.box.x, y: made.box.y, listening: false, name: "ui" })
+        : fill === "clear" || spots
         ? new Konva.Shape({
             x: r.x,
             y: r.y,
@@ -78,11 +84,11 @@ export class AreaTool {
             listening: false,
             name: "ui",
           })
-        : new Konva.Image({ image: patchCanvas(baseCanvas, { ...r, fill }), x: r.x, y: r.y, width: r.w, height: r.h, listening: false, name: "ui" });
+        : new Konva.Image({ image: patchCanvas(baseCanvas, { ...(r as Rect & { mask?: Mask }), fill }), x: r.x, y: r.y, width: r.w, height: r.h, listening: false, name: "ui" });
     // As it will be once lifted: redactions on the area stay on it.
-    const from = pieceSource(cutCanvas, this.liftedPiece(r, r.x, r.y), st.px);
+    const plain = paint.apart(r) ? null : { from: pieceSource(cutCanvas, this.#pieceOf(r, r.x, r.y), st.px), mask: r.mask as Mask | undefined };
     const piece = new Konva.Image({
-      ...(r.mask ? { image: maskedPiece(from, r, r.mask) } : { image: from, crop: { x: r.x, y: r.y, width: r.w, height: r.h } }),
+      ...(!plain ? { image: paint.lifted(r) } : plain.mask ? { image: maskedPiece(plain.from, r, plain.mask) } : { image: plain.from, crop: { x: r.x, y: r.y, width: r.w, height: r.h } }),
       x: r.x,
       y: r.y,
       width: r.w,
@@ -108,30 +114,46 @@ export class AreaTool {
   endLift() {
     const l = this.lift!;
     this.lift = null;
-    if (!l.moved) return this.ed.scene.renderUi();
+    // Only a click: with the wand that's another color.
+    if (!l.moved) return this.ed.st.styles.area.shape === "wand" ? this.ed.paint.wand({ x: l.x0, y: l.y0 }, "new") : this.ed.scene.renderUi();
     const at = l.piece.position();
-    this.liftArea(l.r, at.x, at.y);
+    // On whole pixels, so it stays sharp.
+    this.liftArea(l.r, Math.round(at.x), Math.round(at.y));
   }
 
   /** The piece made from the area `r`, placed at x/y, with any redactions that are on it. */
-  liftedPiece(r: Sel, x: number, y: number): PieceAnn {
+  #pieceOf(r: Sel, x: number, y: number): PieceAnn {
     const { st, scene } = this.ed;
     const s = st.styles.area;
     const src = { x: r.x, y: r.y, w: r.w, h: r.h };
     const redact = redactionsOn(scene.anns(), src);
     const piece: PieceAnn = { id: newId(), type: "piece", x, y, w: r.w, h: r.h, src, opacity: s.opacity, shadow: s.shadow, redact };
-    if (r.mask) piece.mask = r.mask;
+    if (r.mask) piece.mask = r.mask as Mask;
     return piece;
   }
 
+  /** The same, or a picture where a piece of the capture itself won't do. */
+  liftedPiece(r: Sel, x: number, y: number): PieceAnn | PictureAnn {
+    return this.ed.paint.apart(r) ? this.ed.paint.picture(r, x, y) : this.#pieceOf(r, x, y);
+  }
+
+  /** What's left where `r` was. */
+  #hole(r: Sel): Patch | null {
+    const { st, paint } = this.ed;
+    if (!r.mask || !isSpots(r.mask)) return { ...r, mask: r.mask, fill: this.fill(), at: st.doc.cuts.length };
+    const made = paint.hole(r, this.fill());
+    return made && painting(this.ed, st.doc, made);
+  }
+
   /** Puts a new piece in, selected, with the Move tool. */
-  #placePiece(piece: PieceAnn, hole?: Sel) {
+  #placePiece(piece: PieceAnn | PictureAnn, from?: Sel) {
     const { st, s } = this.ed;
+    const hole = from && this.#hole(from);
     st.area = null;
     this.ed.pickTool("select");
     st.selectedId = piece.id;
     s.commit((d) => {
-      if (hole) d.patches.push({ ...hole, fill: this.fill() });
+      if (hole) d.patches.push(hole);
       d.anns.push(piece);
     });
   }
@@ -152,7 +174,9 @@ export class AreaTool {
     const r = st.area;
     if (!r) return;
     st.area = null;
-    s.commit((d) => d.patches.push({ ...r, fill: this.fill() }));
+    const hole = this.#hole(r);
+    if (hole) s.commit((d) => void d.patches.push(hole));
+    else this.ed.scene.renderUi();
   };
 
   cropToArea = () => {
@@ -160,7 +184,7 @@ export class AreaTool {
     const r = st.area;
     if (!r) return;
     st.area = null;
-    s.commit((d) => st.setCrop(d, r), "fit");
+    s.commit((d) => st.setCrop(d, { x: r.x, y: r.y, w: r.w, h: r.h }), "fit");
   };
 
   selectAll() {
@@ -246,7 +270,7 @@ export class AreaTool {
         sheet.height = Math.max(...parts.map((p) => p.y + p.h)) - y0;
       }
       const ctx = sheet.getContext("2d")!;
-      const counts = stepCounts(all);
+      const counts = stepCounts(all, st.doc.patches);
       for (const { a, i, x, y, w, h } of parts) {
         const label = a.type === "step" ? stepLabel(a.seq, counts.get(a.id)!) : "";
         const node = buildNode(a, label, scene.ctxFor(all, i, scene.rctx(false)));
@@ -270,11 +294,13 @@ export class AreaTool {
     const ops = [...stepsBack(c.turn), ...stepsTo(to)];
     c.turn = to;
     if (!ops.length) return;
+    // One made of pixels pastes as the picture on the clipboard.
+    if (c.area?.mask && isSpots(c.area.mask)) c.area = undefined;
     let size = { w: st.imgW, h: st.imgH };
     for (const op of ops) size = turnSize(op, size); // as it was then: turning is its own way back in size
     c.anns = c.anns && (JSON.parse(JSON.stringify(c.anns)) as Ann[]);
     eachStep(ops, size, (op, s) => {
-      if (c.area) c.area = turnArea(op, s, c.area);
+      if (c.area) c.area = turnArea(op, s, c.area as Rect & { mask?: Mask });
       if (c.spot) c.spot = turnRect(op, s, c.spot);
       c.frame = turnRect(op, s, c.frame);
       for (const a of c.anns ?? []) turnAnn(op, s, a, textSize);

@@ -14,7 +14,7 @@ Capture anything on your screen, mark it up in seconds, and find it again by any
 ![Platform: macOS 14.5+](https://img.shields.io/badge/platform-macOS%2014.5%2B-1D1D1F)
 ![Built with Tauri, Rust and Svelte](https://img.shields.io/badge/built%20with-Tauri%20%C2%B7%20Rust%20%C2%B7%20Svelte-1E8CFF)
 
-[New in 0.4](#new-in-04) · [Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
+[New in 0.5](#new-in-05) · [Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 </div>
 
@@ -38,11 +38,42 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.4.6). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.5.0). It runs on macOS today, and you can [download an early release](#install).
+
+## New in 0.5
+
+Now you can change the picture itself, not only draw on it.
+
+### Fill anything with a color
+
+Pick **Fill** and point at something: you see the result before you click. Fill one spot, or every matching color at once. The words on a button stay readable. You can also make a plain background see-through.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/fill-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/fill-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/fill-dark.webp">
+  <img src="docs/images/fill-light.webp" alt="Animation: a lamp turns red with one click, then three blue buttons turn green together and keep their words" width="100%">
+</picture>
+
+### Select with a magic wand
+
+Click a color to select it, add more with <kbd>⇧</kbd>, then move it, copy it, delete it or crop to it. There's a polygon too, and <kbd>⇧</kbd><kbd>⌘</kbd><kbd>I</kbd> selects everything else instead.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/wand-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/wand-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/wand-dark.webp">
+  <img src="docs/images/wand-light.webp" alt="Animation: the Magic Wand selects a lamp in two clicks, and the lamp is lifted off its background" width="100%">
+</picture>
+
+### More in 0.5
+
+- **Flatten, and change your mind later.** Make anything you've drawn part of the picture, so Fill and Select can reach it. **Unflatten** brings it back, even after you've quit, as long as nothing was painted over it.
+- **Take your library with you.** Export all of it as one file, with edits you can still change, names and tags, and import it on another Mac. Nothing is doubled, and no picture loses quality.
 
 ## New in 0.4
 
-The biggest update to the editor yet. These are the highlights, and [the rest is below](#more-in-04).
+The biggest update to the editor so far. These are the highlights, and [the rest is below](#more-in-04).
 
 ### Side menus, made simpler
 
@@ -331,7 +362,8 @@ After a capture, a small card appears in the corner with **Edit**, **Save** and 
 | **Blur** | Scrambling, blurring or covering private details |
 | **Turn** and **Flip** | Setting a sideways picture upright, mirroring it, or putting any item at an angle |
 | **Crop** and **Cut** | Trimming the edges, removing a strip from the middle, or adding space there |
-| **Select** | Lifting part of the image to move, copy or delete it |
+| **Select** | Lifting part of the image to move, copy or delete it, by shape or with a magic wand |
+| **Fill** | Changing the color of an area, or making it see-through |
 
 **Looks** are ready-made styles for each tool, and you can save your own. Captures also reopen with their annotations still editable, so you can fix a typo next week.
 
@@ -379,6 +411,7 @@ Press <kbd>space</kbd> to see a capture large, with where it came from, its text
 - **Copy** the finished image, **drag** it into another app, or use the Mac's **Share** menu.
 - **Print** one capture or several.
 - **Export** as PNG, JPEG, WebP or PDF, at full or standard resolution, with file names that follow your own pattern.
+- **Move your whole library** to another Mac, or keep a copy of it, as one file. The file has no password, so keep it somewhere safe.
 - **Save a project** (`.grabthat`) to keep everything editable or move it to another Mac.
 - **No watermarks.** Nothing is ever added to your images.
 
@@ -419,6 +452,7 @@ After you drag, your selection stays put: pull its edges or corners to resize it
 | <kbd>T</kbd> | Text | <kbd>C</kbd> | Crop |
 | <kbd>K</kbd> | Callout | <kbd>X</kbd> | Cut |
 | <kbd>N</kbd> | Step | <kbd>E</kbd> | Stamp |
+| <kbd>U</kbd> | Fill | | |
 
 <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>R</kbd> finds private details to hide. <kbd>I</kbd> picks a color from the picture.
 
@@ -458,7 +492,7 @@ Screenshots often show private things, so GrabThat keeps them on your Mac.
 - **No account, no cloud, no tracking.** The app has no upload feature and collects no usage data.
 - **One small question to GitHub** (from 0.1.3). When it opens and once a day, GrabThat asks GitHub for the latest version number, so it can tell you about updates. Your captures and how you use the app are never sent. Switch it off in **Settings → General → Look for updates**.
 - **Text is read on your Mac**, using Apple's own text recognition.
-- **Where a capture came from stays in your Library** (from 0.2.0). Window titles, and web addresses if you turn those on, are never added to exported pictures or project files.
+- **Where a capture came from stays in your Library** (from 0.2.0). Window titles, and web addresses if you turn those on, are never added to exported pictures or project files. Only a library you export whole has them.
 - **Your captures are ordinary files** in `Pictures/GrabThat`. You can move, back up or delete them like any others.
 - **The code is open**, so you can check all of this for yourself.
 

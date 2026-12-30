@@ -270,7 +270,9 @@ pub fn reveal_library_folder(app: AppHandle) -> Result<(), String> {
 pub fn open_app_folder(app: AppHandle, log: bool) -> Result<(), String> {
     let dir = if log { app.path().app_log_dir() } else { app.path().app_config_dir() }.map_err(err)?;
     std::fs::create_dir_all(&dir).map_err(err)?;
-    app.opener().open_path(dir.to_string_lossy(), None::<&str>).map_err(err)
+    // Their names end in ".app", so macOS would try to start them: shows a file inside instead.
+    let file = dir.join(if log { "GrabThat.log" } else { "settings.json" });
+    app.opener().reveal_item_in_dir(if file.exists() { file } else { dir }).map_err(err)
 }
 
 #[tauri::command]

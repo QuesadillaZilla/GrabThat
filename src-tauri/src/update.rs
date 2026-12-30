@@ -59,7 +59,8 @@ pub fn status(app: &AppHandle) -> Status {
     let s = app.state::<SettingsState>().get();
     let release = app.state::<UpdateState>().found.lock().unwrap().clone();
     Status {
-        current: app.package_info().version.to_string(),
+        // "0.5.0.dev" in the dev app, so it can't be mistaken for the installed one.
+        current: format!("{}{}", app.package_info().version, if cfg!(debug_assertions) { ".dev" } else { "" }),
         skipped: release.as_ref().is_some_and(|r| s.skipped_version.as_deref() == Some(&r.version)),
         release,
         on: !s.update_check_off,

@@ -3,7 +3,7 @@ import { neverClear } from "../color";
 import type { Target } from "../colors.svelte";
 import type { Ed } from "../ed.svelte";
 
-export type ColorOf = Target & { mixes?: (string | null)[] };
+export type ColorOf = Target & { mixes?: (string | null)[]; /** Its tile was opened. */ opened?: () => void };
 
 /** One property that's a color. With `allowNone` it can be none, or for an `auto` one, whatever fits. */
 export const colorOf = (ed: Ed, key: string, label: string, { allowNone = false, auto = false } = {}): ColorOf => ({

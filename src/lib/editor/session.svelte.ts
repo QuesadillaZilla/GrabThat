@@ -567,6 +567,7 @@ export class Session {
     const { st, ptr } = this.ed;
     if (st.polyPts) ptr.cancelPoly();
     st.area = st.cropDraft = null;
+    this.ed.paint.hide();
     st.redact.items = null;
   }
 

@@ -4,12 +4,12 @@
 // shows when is up to editor/cursor.ts.
 import { emit } from "@tauri-apps/api/event";
 import type { StepAnn, Tool } from "./editor/doc";
-import { TOOLS } from "./editor/tools";
+import { TOOLS, WAND } from "./editor/tools";
 import { onEvent } from "./events";
 
 /** What a pointer can be besides a tool: over an item, on a handle that resizes (its angle is
  *  given apart) or turns, and holding Space. */
-export type CursorName = Exclude<Tool, "words" | "stack"> | "item" | "resize" | "turn" | "hand";
+export type CursorName = Exclude<Tool, "words" | "stack"> | "wand" | "item" | "resize" | "turn" | "hand";
 export type CursorStyle = "default" | "cross" | "pixel" | "mac";
 
 export const CURSOR_STYLES: { id: CursorStyle; label: string; note: string }[] = [
@@ -42,6 +42,7 @@ const INK = "#1c1c1e";
 const FONT = "-apple-system,system-ui,sans-serif";
 
 const TOOL = Object.fromEntries(TOOLS.map((t) => [t.id, t.icon])) as Record<string, string>;
+TOOL.wand = WAND;
 /** Shapes the toolbar doesn't have, on its 24-point grid. `resize` points down to the right. */
 const EXTRA: Record<string, string> = {
   item: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
@@ -104,7 +105,7 @@ function bar(name: CursorName, angle: number): Drawn {
     art += tip(1.4 + EDGE, true, "#fff") + tip(1.4, true, DARK);
   }
   // White behind the ones with an inside, so what's under them doesn't show through.
-  const inside = ["hand", "select", "callout", "stamp", "blur", "highlighter", "shape", "magnify"].includes(name);
+  const inside = ["hand", "select", "callout", "stamp", "blur", "highlighter", "shape", "magnify", "fill"].includes(name);
   const base = name === "magnify" ? "M10.5 4a6.5 6.5 0 1 0 .01 0zM15.5 15.5L20 20" : d;
   art += put(base, w + EDGE, filled || inside, "#fff");
   if (name === "item") art += put("M12 3l9 9-9 9-9-9z", 1, true, "#fff");
@@ -157,6 +158,8 @@ function cross(name: CursorName, angle: number): Drawn {
 const CROSS = "   #   |   #   |   #   |### ###|   #   |   #   |   #   ";
 const BESIDE: Partial<Record<CursorName, string>> = {
   area: "# # # #|       |#     #|       |#     #|       |# # # #",
+  wand: "    # #|     # |    # #|   #   |  #    | #     |#      ",
+  fill: "  #    | #.#   |#...#  |#bbb## | #b# ##|  #  ##|      #",
   arrow: "   ####|     ##|    # #|   #  #|  #    | #     |#      ",
   line: "      #|     # |    #  |   #   |  #    | #     |#      ",
   magnify: " ###   |#...#  |#...#  |#...#  | ####  |    ## |     ##",

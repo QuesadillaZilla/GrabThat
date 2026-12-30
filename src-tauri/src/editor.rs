@@ -26,9 +26,10 @@ pub const EDITOR_LABEL: &str = "editor";
 const PROJECT_EXT: &str = "grabthat";
 /// Projects saved before the app was renamed from Snapmark. They still open.
 const OLD_PROJECT_EXT: &str = "snapmark";
-/// 2 added pasted images, 3 the user's own stamps. Projects are written as the lowest that has
+/// 2 added pasted images, 3 the user's own stamps, 4 painted parts and holes that go on before a
+/// cut. Projects are written as the lowest that has
 /// what they use, for older versions.
-const PROJECT_VERSION: u32 = 3;
+const PROJECT_VERSION: u32 = 4;
 
 /// What the editor window is showing.
 #[derive(Default)]
@@ -414,6 +415,16 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("missing {name} header"))
 }
 
+/// Keeps pixels made in the editor (pasted.rs).
+pub fn keep_picture(app: &AppHandle, request: &Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw image bytes".into());
+    };
+    let size = |name| header(request, name)?.parse::<u32>().map_err(err);
+    let img = RgbaImage::from_raw(size("x-width")?, size("x-height")?, bytes.clone()).ok_or("image size does not match")?;
+    crate::pasted::keep(app, header(request, "x-id")?, &img)
+}
+
 /// Receives the flattened image (raw RGBA body, size in headers) and copies it, saves it,
 /// pins it on screen, or writes it to a temp file to drag out or print. Returns the path for
 /// "save", "drag" and "print".
@@ -562,9 +573,17 @@ pub fn save_project(app: &AppHandle, id: u64, doc: serde_json::Value, ask: bool)
     Ok(path.file_name().map(|n| n.to_string_lossy().into_owned()))
 }
 
+/// Whether a document has painted parts, or holes made before one of its cuts.
+fn needs_layers(doc: &serde_json::Value) -> bool {
+    let cuts = doc["cuts"].as_array().map_or(0, |c| c.len() as u64);
+    let mut patches = doc["patches"].as_array().into_iter().flatten();
+    patches.any(|p| p["painted"].is_string() || p["at"].as_u64().is_some_and(|at| at < cuts))
+}
+
 fn write_project(path: &Path, cur: &Last, doc: serde_json::Value, pasted: &[(String, Vec<u8>)]) -> Result<(), String> {
     let manifest = Manifest {
         version: match pasted {
+            _ if needs_layers(&doc) => 4,
             [] => 1,
             p if p.iter().any(|(id, _)| crate::pasted::is_stamp(id)) => 3,
             _ => 2,
@@ -886,6 +905,15 @@ mod tests {
         let (manifest, _, pasted) = read_project(&path).unwrap();
         assert_eq!(manifest.version, 3);
         assert_eq!(pasted, [("s1".to_string(), b"stamp".to_vec())]);
+
+        let doc = serde_json::json!({ "anns": [], "cuts": [], "patches": [{ "painted": "f1", "items": [] }] });
+        write_project(&path, &last, doc, &[("f1".into(), b"paint".to_vec())]).unwrap();
+        let (manifest, _, pasted) = read_project(&path).unwrap();
+        assert_eq!((manifest.version, pasted.len()), (4, 1));
+        for (at, version) in [(0, 4), (1, 1)] {
+            write_project(&path, &last, serde_json::json!({ "anns": [], "cuts": [{}], "patches": [{ "fill": "auto", "at": at }] }), &[]).unwrap();
+            assert_eq!(read_project(&path).unwrap().0.version, version, "a hole made with {at} cuts");
+        }
 
         // Without any, older versions can still open it.
         write_project(&path, &last, serde_json::json!({ "anns": [] }), &[]).unwrap();

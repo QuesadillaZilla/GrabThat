@@ -7,3 +7,4 @@ pub mod editor;
 pub mod library;
 pub mod panel;
 pub mod settings;
+pub mod transfer;

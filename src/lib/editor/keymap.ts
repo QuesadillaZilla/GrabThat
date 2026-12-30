@@ -66,6 +66,7 @@ const RULES: Rule[] = [
       ed.s.nudge(dx, dy);
     },
   },
+  { key: "i", mod: true, shift: true, when: hasArea, run: (ed) => ed.paint.invert() },
   { key: DELETE, when: hasArea, run: (ed) => ed.areaTool.deleteArea() },
   {
     // Nudging a marquee lifts it, like dragging.

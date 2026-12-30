@@ -4,7 +4,7 @@
 // the coordinates of the turned picture, so the other tools needn't know about it.
 
 import { cutSize, type Cut } from "./cutout";
-import { angle, bounds, type Ann, type Doc, type Mask, type Point, type Points, type Rect, type Turn } from "./doc";
+import { angle, bounds, type Ann, type Doc, type Mask, type Patch, type Point, type Points, type Rect, type Turn } from "./doc";
 import { rowsOf, type Form } from "./region";
 
 export type TurnOp = "left" | "right" | "side" | "down";
@@ -258,17 +258,42 @@ export function turnAnn(op: TurnOp, s: Size, a: Ann, measure: Measure) {
   }
 }
 
+/** A hole, or a painted part with its pixels and what was flattened into it. */
+function turnPatch(op: TurnOp, s: Size, p: Patch, measure: Measure): Patch {
+  const out = turnArea(op, s, p);
+  if (!p.painted) return out;
+  out.turn = turnBy(p.turn ?? { q: 0, flip: false }, op);
+  if (p.bend) {
+    // From the other end: pairs of where in it, and where that is now.
+    const back = (k: number[] | undefined) => {
+      if (!k) return undefined;
+      const [from, to] = [k[k.length - 2], k[k.length - 1]];
+      return Array.from({ length: k.length / 2 }, (_, i) => k.length - 2 - i * 2).flatMap((i) => [from - k[i], to - k[i + 1]]);
+    };
+    const { x, y } = p.bend;
+    out.bend = op === "right" ? { x: back(y), y: x } : op === "left" ? { x: y, y: back(x) } : op === "side" ? { x: back(x), y } : { x, y: back(y) };
+  }
+  if (p.items) {
+    out.items = JSON.parse(JSON.stringify(p.items)) as Ann[];
+    for (const a of out.items) turnAnn(op, s, a, measure);
+  }
+  return out;
+}
+
 /** Turns or flips the whole document, in place. `whole` is the picture's size before any cuts,
  *  as it's turned now. */
 export function turnDoc(d: Doc, op: TurnOp, whole: Size, measure: Measure) {
   let s = whole;
+  /** The picture's size before each cut, and after them all. */
+  const sizes = [s];
   d.cuts = d.cuts.map((c) => {
     const out = turnCut(op, s, c);
     const now = cutSize(c, s.w, s.h);
     s = { w: Math.max(1, Math.round(now.w)), h: Math.max(1, Math.round(now.h)) };
+    sizes.push(s);
     return out;
   });
-  d.patches = d.patches.map((p) => turnArea(op, s, p));
+  d.patches = d.patches.map((p) => turnPatch(op, sizes[p.at ?? d.cuts.length] ?? s, p, measure));
   if (d.crop) d.crop = turnRect(op, s, d.crop);
   for (const a of d.anns) turnAnn(op, s, a, measure);
   d.canvas.tornSides = turnSides(op, d.canvas.tornSides);

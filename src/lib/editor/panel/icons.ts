@@ -127,6 +127,27 @@ const big = (body: string) => svg(48, 34, body);
 export const softShape = (kind: string) => big(`<g fill="currentColor" fill-opacity=".16" stroke-width="1.7">${SHAPE[kind]}</g>`);
 export const solidShape = (kind: string) => big(`<g fill="currentColor" fill-opacity=".5" stroke="none">${SHAPE[kind]}</g>`);
 export const marquee = (kind: string) => big(`<g stroke-width="1.8" stroke-dasharray="3.4 2.8">${SHAPE[kind]}</g>`);
+export const selectSvg = (kind: string) =>
+  kind === "wand"
+    ? big(`<g stroke-width="2.2"><path d="M13 28L27 14"/><path d="M31 10h.01" stroke-width="2.6"/><path d="M31 3v2.6M31 14.4V17M24 10h2.6M35.4 10H38M18 5v4M16 7h4M37 20v4M35 22h4" stroke-width="1.7"/></g>`)
+    : marquee(kind);
+/** Small, for beside a word: a new selection, one with more to it, and one with a corner taken out. */
+export const modeSvg = (mode: string) =>
+  svg(
+    16,
+    16,
+    mode === "new"
+      ? `<rect x="2.5" y="2.5" width="11" height="11" rx="2" stroke-width="1.4" stroke-dasharray="2.6 1.9"/>`
+      : mode === "add"
+        ? `<path d="M3.5 2h5A1.5 1.5 0 0 1 10 3.5V6h2.5A1.5 1.5 0 0 1 14 7.5v5a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 6 12.5V10H3.5A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2z" stroke-width="1.4" fill="currentColor" fill-opacity=".22"/>`
+        : `<path d="M3.5 2h5A1.5 1.5 0 0 1 10 3.5V6H7.5A1.5 1.5 0 0 0 6 7.5V10H3.5A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2z" stroke-width="1.4" fill="currentColor" fill-opacity=".22"/><path d="M10 6h2.5A1.5 1.5 0 0 1 14 7.5v5a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 6 12.5V10" stroke-width="1.2" stroke-dasharray="2 1.7"/>`,
+  );
+/** Patches of one color: only the ones that hang together, or the ones apart from them too. */
+export const whereSvg = (where: string) => {
+  const on = `fill="currentColor" fill-opacity=".45"`;
+  const far = where === "all" ? on : `opacity=".5" stroke-dasharray="2.6 2.2"`;
+  return big(`<g stroke-width="1.7"><path d="M8 6h13v9h7v13H8z" ${on}/><rect x="33" y="6" width="8" height="8" rx="2" ${far}/><rect x="33" y="20" width="8" height="8" rx="2" ${far}/></g>`);
+};
 /** The shape stays clear in a dimmed picture. */
 export const spotShape = (kind: string) =>
   big(

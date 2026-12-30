@@ -73,7 +73,23 @@ export class Persistence {
     ws.dragFile = this.dragFile;
   }
 
-  fetchPicture = async (id: string) => rgbaCanvas(await invoke<ArrayBuffer>("picture_image", { id }));
+  fetchPicture = (id: string) => invoke<ArrayBuffer>("picture_image", { id });
+
+  /** Pixels made here that are still being written: what uses them is saved after. */
+  #keeping = new Set<Promise<unknown>>();
+
+  /** Has the app keep pixels made here, as raw RGBA. */
+  keep(id: string, w: number, h: number, pixels: () => Uint8Array) {
+    let bytes: Uint8Array;
+    // Written out once what it's for is on screen.
+    const done = new Promise((r) => setTimeout(r, 30))
+      .then(() => invoke("picture_keep", (bytes = pixels()), { headers: { "x-id": id, "x-width": String(w), "x-height": String(h) } }))
+      .catch((e) => {
+        this.ed.st.flash(`That couldn't be saved: ${e}`, 6000);
+      })
+      .finally(() => (this.#keeping.delete(done), bytes && freeBuffer(bytes.buffer)));
+    this.#keeping.add(done);
+  }
 
   // ---- Opening -------------------------------------------------------------------------------
 
@@ -122,7 +138,7 @@ export class Persistence {
     // An opened project wins; then this session's edits; then what was autosaved.
     const nextDoc = next.doc ? upgradeDoc(next.doc) : kept ? upgradeDoc(JSON.parse(kept)) : next.saved ? upgradeDoc(next.saved) : emptyDoc();
     const missing = await loadPictures(nextDoc, this.fetchPicture);
-    if (missing) st.flash(missing === 1 ? "A pasted image is missing" : `${missing} pasted images are missing`, 5000);
+    if (missing) st.flash(missing === 1 ? "A picture used in it is missing" : `${missing} pictures used in it are missing`, 5000);
     forgetOthers(nextDoc);
     this.ed.cutTool.leave();
     scene.setPicture(canvas);
@@ -176,6 +192,9 @@ export class Persistence {
       this.#saveTimer = setTimeout(this.autosave, 500);
       return;
     }
+    const open = st.info.id;
+    while (this.#keeping.size) await Promise.all(this.#keeping);
+    if (st.info?.id !== open || st.textEdit || s.isLive) return;
     const snap = s.snap();
     if (snap === this.#savedSnap) return;
     this.#savedSnap = snap;
@@ -294,7 +313,7 @@ export class Persistence {
       const name = await this.#writeProject(id, s.snap(), ask);
       if (!name) return;
       if (st.info?.id === id) st.info.project = name;
-      const hides = st.doc.anns.some((a) => a.type === "blur" || (a.type === "piece" && a.redact?.length));
+      const hides = [...st.doc.anns, ...st.doc.patches.flatMap((p) => p.items ?? [])].some((a) => a.type === "blur" || (a.type === "piece" && a.redact?.length));
       if (hides) st.flash(`Saved ${name}. Projects keep the original image, so what you hid can be uncovered. Share an exported image instead.`, 7000);
       else st.flash(`Saved ${name}`);
     } catch (e) {
@@ -304,6 +323,7 @@ export class Persistence {
 
   /** Saves annotations as a project. Returns its file name, or null if cancelled. */
   async #writeProject(id: number, snap: string, ask: boolean): Promise<string | null> {
+    while (this.#keeping.size) await Promise.all(this.#keeping);
     const name = await invoke<string | null>("editor_save_project", { id, doc: JSON.parse(snap), ask });
     if (name) {
       this.#projectSaved.set(id, snap);

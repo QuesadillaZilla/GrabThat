@@ -1,6 +1,8 @@
 // Selecting and copying the words in the picture (PRD OC-3), as in Preview. The original is read
 // once; the words are then followed through any turn and cuts, without the ones that are hidden.
 
+import { painted } from "./pictures";
+import { coverage } from "./painted";
 import { invoke } from "@tauri-apps/api/core";
 import Konva from "konva";
 import type { Rect } from "./doc";
@@ -33,7 +35,10 @@ export class PictureText {
     const { st } = this.ed;
     if (!this.#page || st.tool !== "words") return [];
     const place = onPage(this.ed);
-    const hidden = hider(st.doc, (a) => lineBox(a, st.px));
+    const hidden = hider(st.doc, (a) => lineBox(a, st.px), (p) => {
+      const part = painted(p.painted!);
+      return part ? coverage(st.doc, p, part) : null;
+    });
     return this.#page.words.map((w) => {
       const r = place(w);
       // Smaller than it was: a cut went through it, and took some of its letters.

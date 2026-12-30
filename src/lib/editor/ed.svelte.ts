@@ -4,8 +4,10 @@
 import { DIM, type Tool } from "./doc";
 import { Colors } from "./colors.svelte";
 import { Cursor } from "./cursor";
+import { Flattening } from "./flat.svelte";
 import { CutTool } from "./cutTool";
 import { AreaTool } from "./areaTool.svelte";
+import { Paint } from "./paint";
 import { Persistence } from "./persistence.svelte";
 import { PictureText } from "./pictureText.svelte";
 import { Pointer } from "./pointer";
@@ -31,6 +33,10 @@ export type Ed = {
   cursor: Cursor;
   areaTool: AreaTool;
   cutTool: CutTool;
+  /** Making items part of the picture, and taking them out again. */
+  flat: Flattening;
+  /** Fill, and selections made of pixels. */
+  paint: Paint;
   text: TextEditing;
   /** Selecting the words in the picture. */
   words: PictureText;
@@ -60,6 +66,8 @@ export function createEditor(): Ed {
   ed.cursor = new Cursor(ed);
   ed.areaTool = new AreaTool(ed);
   ed.cutTool = new CutTool(ed);
+  ed.flat = new Flattening(ed);
+  ed.paint = new Paint(ed);
   ed.text = new TextEditing(ed);
   ed.words = new PictureText(ed);
   ed.io = new Persistence(ed);
@@ -72,6 +80,7 @@ export function createEditor(): Ed {
   ed.pickTool = (t) => {
     const { st } = ed;
     ed.ptr?.ghost(null);
+    ed.paint.hide();
     ed.cutTool.leave();
     if (st.polyPts) ed.ptr.finishPoly();
     if (t === "crop" && st.tool !== "crop") {
@@ -88,7 +97,11 @@ export function createEditor(): Ed {
     if (lit) for (const k of DIM) (st.styles.spotlight as Record<string, unknown>)[k] = lit[k];
     st.tool = t;
     if (t !== "select") st.selectedId = null;
-    if (t !== "area") st.area = null;
+    // Fill goes on with what's selected.
+    if (t !== "area" && t !== "fill") {
+      st.area = null;
+      ed.paint.done();
+    }
     ed.colors.useNext();
     st.panelTab = "tool";
     // Picking a tool never moves the picture (owner's rule). Only a new crop fits it again.

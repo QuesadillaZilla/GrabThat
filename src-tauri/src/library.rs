@@ -249,7 +249,7 @@ impl Library {
         })
     }
 
-    fn thumb_path(&self, id: i64) -> PathBuf {
+    pub fn thumb_path(&self, id: i64) -> PathBuf {
         self.thumbs.join(format!("{id}.jpg"))
     }
 
@@ -649,6 +649,104 @@ impl Library {
         Ok(())
     }
 
+    /// Every capture's row, every column, oldest first: what a library file holds (transfer.rs).
+    pub fn rows(&self) -> Result<Vec<Row>, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT * FROM captures ORDER BY id").map_err(err)?;
+        let names: Vec<String> = stmt.column_names().into_iter().map(String::from).collect();
+        let rows = stmt
+            .query_map([], |r| {
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        let v = match r.get(i)? {
+                            Value::Integer(n) => n.into(),
+                            Value::Real(n) => n.into(),
+                            Value::Text(t) => t.into(),
+                            _ => serde_json::Value::Null,
+                        };
+                        Ok((n.clone(), v))
+                    })
+                    .collect()
+            })
+            .map_err(err)?;
+        rows.collect::<Result<_, _>>().map_err(err)
+    }
+
+    pub fn has_path(&self, path: &Path) -> Result<bool, String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT EXISTS (SELECT 1 FROM captures WHERE path = ?1)", [path.to_string_lossy()], |r| r.get(0)).map_err(err)
+    }
+
+    /// Lists captures brought from another library, whose files are in place, and points `found`
+    /// ones at theirs: all of it or nothing. They keep their ids when all are free and newer than
+    /// any here, as in an empty library. `each` puts a capture's preview in place, given its
+    /// position and id, before anything shows it.
+    pub fn take_in(&self, rows: Vec<(Row, PathBuf)>, found: &[(i64, PathBuf)], each: impl Fn(usize, i64) -> Result<(), String>) -> Result<(), String> {
+        let id_of = |r: &Row| r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let mut conn = self.conn.lock().unwrap();
+        let top = self.top.load(Ordering::Relaxed);
+        let mut had: Vec<i64> = rows.iter().map(|(r, _)| id_of(r)).collect();
+        let last = had.last().copied().unwrap_or(0);
+        // In order and none twice, and leaving room before the ids of captures that aren't in the library.
+        let keep = had.first().is_some_and(|&f| f > top) && had.windows(2).all(|w| w[0] < w[1]) && last < crate::capture::SESSION_ID_BASE as i64 / 2;
+        if !keep {
+            had = (1..=rows.len() as i64).map(|n| top + n).collect();
+        }
+        let done = (|| {
+            let tx = conn.transaction().map_err(err)?;
+            for (n, ((row, path), id)) in rows.iter().zip(&had).enumerate() {
+                let text = |k: &str| row.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let int = |k: &str| row.get(k).and_then(|v| v.as_i64());
+                let doc = Some(text("doc")).filter(|d| serde_json::from_str::<serde_json::Value>(d).is_ok_and(|d| d.is_object()));
+                let kind = if text("kind") == "text" { "text" } else { "image" };
+                let scale = row.get("scale").and_then(|v| v.as_f64()).filter(|s| (0.5..=8.0).contains(s)).unwrap_or(2.0);
+                let row: Vec<(String, Value)> = vec![
+                    ("id".into(), (*id).into()),
+                    ("path".into(), path.to_string_lossy().into_owned().into()),
+                    ("name".into(), stem(path).into()),
+                    ("app".into(), text("app").into()),
+                    ("taken".into(), int("taken").unwrap_or(0).into()),
+                    ("width".into(), int("width").unwrap_or(0).clamp(0, u32::MAX as i64).into()),
+                    ("height".into(), int("height").unwrap_or(0).clamp(0, u32::MAX as i64).into()),
+                    ("scale".into(), scale.into()),
+                    ("favourite".into(), i64::from(int("favourite") == Some(1)).into()),
+                    ("ocr".into(), int("ocr").unwrap_or(0).into()),
+                    ("text".into(), text("text").into()),
+                    ("doc".into(), doc.into()),
+                    ("tags".into(), text("tags").into()),
+                    ("modified".into(), int("modified").into()),
+                    ("title".into(), text("title").into()),
+                    ("site".into(), text("site").into()),
+                    ("url".into(), text("url").into()),
+                    ("kind".into(), kind.to_string().into()),
+                    ("given".into(), clean_name(&text("given")).into()),
+                    ("bytes".into(), file_bytes(path).into()),
+                ];
+                put_row(&tx, &row)?;
+                each(n, *id)?;
+            }
+            for (id, path) in found {
+                relink(&tx, *id, path)?;
+            }
+            tx.commit().map_err(err)
+        })();
+        if done.is_err() {
+            for id in &had {
+                let _ = std::fs::remove_file(self.edited_thumb_path(*id));
+            }
+            return done;
+        }
+        self.top.fetch_max(had.iter().copied().max().unwrap_or(0), Ordering::Relaxed);
+        drop(conn);
+        // Newest first, for their previews and any words not read yet.
+        for id in found.iter().map(|(id, _)| *id).chain(had.into_iter().rev()) {
+            let _ = self.jobs.send(Job { id, image: None });
+        }
+        Ok(())
+    }
+
     fn row(&self, r: &rusqlite::Row) -> rusqlite::Result<Item> {
         let id: i64 = r.get(0)?;
         let (thumb, thumb_rev) = self.preview(id);
@@ -693,6 +791,9 @@ pub fn expire_undo(app: &AppHandle, token: u64) {
         }
     });
 }
+
+/// A capture's row by column, as a library file has it.
+pub type Row = serde_json::Map<String, serde_json::Value>;
 
 /// A capture's row, every column, for `put_row`.
 fn take_row(conn: &Connection, id: i64) -> Result<Vec<(String, Value)>, String> {
@@ -1444,7 +1545,7 @@ fn taken_from_name(path: &Path) -> Option<chrono::DateTime<chrono::Local>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::TimeZone;
 
@@ -1642,8 +1743,20 @@ mod tests {
         assert_eq!(modified(1), Some(500), "clearing the annotations is a change");
     }
 
+    /// Every column is taken along: a new one has to be added to `take_in`.
+    #[test]
+    fn a_moved_row_has_every_column() {
+        let (lib, dir) = scratch("columns");
+        lib.add(&dir.join("a.png"), &Source::default(), chrono::Local::now(), 1, 1, 1.0).unwrap();
+        let known = ["app", "bytes", "doc", "favourite", "given", "height", "id", "kind", "modified", "name", "ocr", "path", "scale", "site", "tags", "taken", "text", "title", "url", "width"];
+        let mut has: Vec<String> = lib.rows().unwrap()[0].keys().cloned().collect();
+        has.sort();
+        assert_eq!(has, known);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// A library in a temporary folder, with no worker.
-    fn scratch(name: &str) -> (Library, PathBuf) {
+    pub(crate) fn scratch(name: &str) -> (Library, PathBuf) {
         let dir = std::env::temp_dir().join(format!("grabthat-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("thumbs")).unwrap();
@@ -1659,6 +1772,21 @@ mod tests {
             trash_seq: AtomicU64::new(0),
         };
         (lib, dir)
+    }
+
+    /// The library in a folder, as `scratch` makes one.
+    pub(crate) fn opened(dir: &Path) -> Library {
+        let conn = Connection::open(dir.join("library.db")).unwrap();
+        migrate(&conn).unwrap();
+        Library {
+            conn: Mutex::new(conn),
+            thumbs: dir.join("thumbs"),
+            jobs: channel().0,
+            top: AtomicI64::new(0),
+            undo: dir.join("undo"),
+            last_trash: Mutex::new(None),
+            trash_seq: AtomicU64::new(0),
+        }
     }
 
     #[test]

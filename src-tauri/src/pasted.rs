@@ -1,6 +1,8 @@
 //! Images pasted into the editor. Each is a PNG in the app's `pasted/` folder, and a capture's
 //! annotations refer to it by id. Projects carry copies of the ones they use. The user's own
-//! stamps (stamps.rs) are kept the same way in `stamps/`, with ids that start with an `s`.
+//! stamps (stamps.rs) are kept the same way in `stamps/`, with ids that start with an `s`, and the
+//! painted parts of pictures (painted.ts) in `painted/`, with an `f`. Those have a folder of their
+//! own as versions before 0.5 would tidy them away.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -45,12 +47,20 @@ pub fn is_stamp(id: &str) -> bool {
     valid(id) && id.starts_with('s')
 }
 
+/// The folder an id's picture is in.
+pub fn folder_of(id: &str) -> &'static str {
+    match id.as_bytes().first() {
+        Some(b's') => "stamps",
+        Some(b'f') => "painted",
+        _ => "pasted",
+    }
+}
+
 pub fn path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     if !valid(id) {
         return Err("not a pasted image".into());
     }
-    let dir = if is_stamp(id) { folder(app, "stamps")? } else { dir(app)? };
-    Ok(dir.join(format!("{id}.png")))
+    Ok(folder(app, folder_of(id))?.join(format!("{id}.png")))
 }
 
 fn new_id() -> String {
@@ -145,6 +155,16 @@ pub fn store(app: &AppHandle, img: &RgbaImage) -> Result<String, String> {
     Ok(id)
 }
 
+/// Keeps pixels the editor made, under the id it gave them.
+pub fn keep(app: &AppHandle, id: &str, img: &RgbaImage) -> Result<(), String> {
+    let to = path(app, id)?;
+    if is_stamp(id) || to.exists() {
+        return Err("that id is taken".into());
+    }
+    let tmp = to.with_extension("tmp");
+    std::fs::write(&tmp, crate::capture::encode_png_fast(img)?).and_then(|_| std::fs::rename(&tmp, &to)).map_err(err)
+}
+
 /// Adds what's on the clipboard to the library as captures of its own.
 pub fn paste_new(app: &AppHandle) -> Result<library::Imported, String> {
     let files = copied_files();
@@ -224,17 +244,22 @@ pub fn image(app: &AppHandle, id: &str) -> Result<RgbaImage, String> {
     open(&path(app, id)?)
 }
 
-/// The ids of the pasted images and own stamps a document uses.
+/// The ids of the pasted images, own stamps and painted parts a document uses, with those of the
+/// items that were flattened.
 pub fn used_by(doc: &serde_json::Value) -> Vec<String> {
+    let patches = || doc["patches"].as_array().into_iter().flatten();
+    let items = patches().flat_map(|p| p["items"].as_array().into_iter().flatten());
     let mut ids: Vec<String> = doc["anns"]
         .as_array()
         .into_iter()
         .flatten()
+        .chain(items)
         .filter_map(|a| match a["type"].as_str()? {
             "picture" => a["picture"].as_str(),
             "stamp" => a["value"].as_str()?.strip_prefix("own:").filter(|id| is_stamp(id)),
             _ => None,
         })
+        .chain(patches().filter_map(|p| p["painted"].as_str()))
         .filter(|id| valid(id))
         .map(str::to_string)
         .collect();
@@ -249,10 +274,12 @@ pub fn clean_up(app: &AppHandle) -> Result<(), String> {
     let library = app.try_state::<Library>().ok_or("no library")?;
     let mut docs = library.docs_with("\"picture\"")?;
     docs.extend(library.docs_with("\"own:")?);
+    docs.extend(library.docs_with("\"painted\"")?);
     let mut used: std::collections::HashSet<String> =
         docs.iter().filter_map(|d| serde_json::from_str(d).ok()).flat_map(|d| used_by(&d)).collect();
     used.extend(crate::stamps::list(app)?);
     let mut entries: Vec<_> = std::fs::read_dir(dir(app)?).map_err(err)?.flatten().collect();
+    entries.extend(std::fs::read_dir(folder(app, "painted")?).map_err(err)?.flatten());
     if !crate::stamps::list_was_damaged(app)? {
         entries.extend(std::fs::read_dir(folder(app, "stamps")?).map_err(err)?.flatten());
     }
@@ -304,6 +331,11 @@ mod tests {
             { "type": "stamp", "value": "own:s9" }, { "type": "stamp", "value": "own:../s" }, { "type": "stamp", "value": "icon:check" }
         ]});
         assert_eq!(used_by(&doc), ["a1", "b1", "s9"]);
+        let flat = serde_json::json!({ "anns": [], "patches": [
+            { "fill": "auto" }, { "painted": "f2" }, { "painted": "f1", "items": [{ "type": "picture", "picture": "p7" }, { "type": "stamp", "value": "own:s3" }] }
+        ]});
+        assert_eq!(used_by(&flat), ["f1", "f2", "p7", "s3"]);
+        assert_eq!(["f1", "p7", "s3", "b1"].map(folder_of), ["painted", "pasted", "stamps", "pasted"]);
         assert!(used_by(&serde_json::json!({})).is_empty());
     }
 }

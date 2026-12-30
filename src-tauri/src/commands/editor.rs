@@ -84,6 +84,12 @@ pub async fn picture_paste(app: AppHandle) -> Result<Vec<pasted::Pasted>, String
     pasted::paste(&app)
 }
 
+/// Keeps pixels the editor made: raw RGBA, with x-id / x-width / x-height headers.
+#[tauri::command]
+pub async fn picture_keep(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    editor::keep_picture(&app, &request)
+}
+
 /// A pasted image as raw RGBA.
 #[tauri::command]
 pub async fn picture_image(app: AppHandle, id: String) -> Result<Response, String> {

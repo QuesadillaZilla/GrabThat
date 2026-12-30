@@ -8,7 +8,7 @@ const KEY = "grabthat.toolbar";
 
 export const defaultLayout = (): Layout => ({
   bar: ["select", "area", "arrow", "stack", "text", "callout", "shape", "step", "stamp", "highlighter", "blur", "crop"],
-  more: ["line", "pen", "spotlight", "magnify", "cut"],
+  more: ["fill", "line", "pen", "spotlight", "magnify", "cut"],
 });
 
 export const only = (l: Layout, all: Tool[]): Layout => ({ bar: l.bar.filter((t) => all.includes(t)), more: l.more.filter((t) => all.includes(t)) });

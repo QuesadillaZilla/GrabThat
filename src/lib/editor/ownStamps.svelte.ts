@@ -1,7 +1,7 @@
 // Stamps you've added yourself: pictures kept by the app (stamps.rs), listed here by id.
 import { RECENT_STAMPS, withStamp } from "./stamps";
 import { invoke } from "@tauri-apps/api/core";
-import { keepStamps, loadById } from "./pictures";
+import { keepStamps, loadById, type Fetch } from "./pictures";
 
 const RECENT = "grabthat.stamps";
 function readRecent(): string[] {
@@ -23,10 +23,10 @@ export class OwnStamps {
 
   /** In the order they're shown, once their pictures are loaded. */
   ids = $state.raw<string[]>([]);
-  #fetch: (id: string) => Promise<HTMLCanvasElement>;
+  #fetch: Fetch;
   #ready: Promise<void>;
 
-  constructor(fetch: (id: string) => Promise<HTMLCanvasElement>) {
+  constructor(fetch: Fetch) {
     this.#fetch = fetch;
     this.#ready = invoke<string[] | null>("stamps_get").then((ids) => this.#show(ids ?? []));
     this.#ready.catch((e) => console.error("your stamps not read", e));

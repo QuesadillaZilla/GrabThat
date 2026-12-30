@@ -1,7 +1,8 @@
 // The words in a picture, once they've been read: their order, picking a run of them, and which
 // ones can be seen at all. Only plain data here; ./pictureText.svelte.ts has the pointer's side.
 
-import { overlaps, type Ann, type Doc, type Rect } from "./doc";
+import { overlaps, type Ann, type Doc, type Patch, type Rect } from "./doc";
+import { itemsNow, placeNow } from "./painted";
 import { covered, rowsOf, type Form } from "./region";
 
 /** A line as it was read, in pixels of the original picture. */
@@ -95,14 +96,21 @@ const solid = (fill: string | null, opacity: number) => !!fill && opacity >= 0.9
 
 /** Tells whether a word can't be seen on the page, so it can't be copied either. Anything meant
  *  to hide counts as soon as it reaches a word: a blur of any kind, a solid shape, a part that
- *  was erased. `box` gives what an item covers. */
-export function hider(d: Pick<Doc, "anns" | "patches" | "crop">, box: (a: Ann) => Rect): (r: Rect) => boolean {
-  const hides: Rect[] = [...d.patches];
+ *  was erased. `box` gives what an item covers, and `cover` how much of a word is painted over. */
+export function hider(d: Pick<Doc, "anns" | "patches" | "crop"> & Partial<Pick<Doc, "cuts">>, box: (a: Ann) => Rect, cover: (p: Patch) => ((r: Rect) => number) | null = () => null): (r: Rect) => boolean {
+  const hides: Rect[] = [];
   /** On top of the picture without being meant to hide it: a word goes when its middle does. */
   const covers: Rect[] = [];
   /** Spotlights, if what's around them can't be read: they share one background. */
   let beams: (Rect & Form)[] = [];
-  for (const a of d.anns) {
+  const cuts = { cuts: d.cuts ?? [] };
+  const painted: ((r: Rect) => number)[] = [];
+  for (const p of d.patches) {
+    if (!p.painted) hides.push(...[placeNow(cuts, p) ?? []].flat());
+    else if (!p.items) painted.push(...[cover(p) ?? []].flat());
+  }
+  // What was flattened hides words as it did before.
+  for (const a of [...d.patches.flatMap((p) => (p.items ? itemsNow(cuts, p) : [])), ...d.anns]) {
     if (a.type === "blur" && a.rows) hides.push(...rowsOf(a));
     else if (a.type === "blur" || (a.type === "shape" && solid(a.fill, a.opacity))) hides.push(box(a));
     else if ((a.type === "callout" && solid(a.fill, a.opacity)) || (a.type === "text" && solid(a.bg, a.opacity))) covers.push(box(a));
@@ -117,7 +125,7 @@ export function hider(d: Pick<Doc, "anns" | "patches" | "crop">, box: (a: Ann) =
     const w = { x: r.x + mx, y: r.y + my, w: r.w - mx * 2, h: r.h - my * 2 };
     const within = (o: Rect) => w.x >= o.x - 1 && w.y >= o.y - 1 && right(w) <= right(o) + 1 && bottom(w) <= bottom(o) + 1;
     const mid = { x: r.x + r.w / 2, y: r.y + r.h / 2, w: 0.01, h: 0.01 };
-    return hides.some((o) => overlaps(o, w)) || covers.some((o) => overlaps(o, mid)) || (beams.length > 0 && !beams.some((o) => covered(o, w) === 1)) || (!!d.crop && !within(d.crop));
+    return hides.some((o) => overlaps(o, w)) || painted.some((f) => f(w) > 0.9) || covers.some((o) => overlaps(o, mid)) || (beams.length > 0 && !beams.some((o) => covered(o, w) === 1)) || (!!d.crop && !within(d.crop));
   };
 }
 

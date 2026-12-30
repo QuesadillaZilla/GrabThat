@@ -7,6 +7,7 @@ import { inStack } from "./stack";
 import { joins } from "./stackJoin";
 import { hasAngle } from "./turn";
 import type { Ed } from "./ed.svelte";
+import type { Flat } from "./flat.svelte";
 
 /** Drawn like the panel's own icons, in a box of 24 by 24. */
 const ICONS = {
@@ -29,6 +30,8 @@ const ICONS = {
   later: "M20 5v14M4 12h11.5M11 7.5l4.5 4.5-4.5 4.5",
   leave: "M4 5v6M4 8h15M16 5l3 3-3 3M14 17h7",
   dash: "M12 3v3M12 8.5v3M12 14v3M12 19.5v2M4 8h4M16 16h4",
+  flatten: "M12 3v8M8.5 7.5L12 11l3.5-3.5M5 14.5l7 3 7-3M5 18.5l7 3 7-3",
+  unflatten: "M12 11V3M8.5 6.5L12 3l3.5 3.5M5 14.5l7 3 7-3M5 18.5l7 3 7-3",
   delete: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
 };
 /** A drawing as the menu takes it: a PNG, 36 pixels for its 18 points. Menus can't recolor one, so
@@ -105,6 +108,9 @@ export async function itemMenu(ed: Ed, a: Ann, next: LineAnn | null = null) {
       await line(),
       ...more,
       ...(more.length ? [await line()] : []),
+      { id: "flatten", icon: icon("flatten"), text: "Flatten", action: () => ed.flat.flattenPicked() },
+      { id: "flattenall", icon: icon("flatten"), text: "Flatten Everything", enabled: st.doc.anns.length > st.picked.length, action: () => ed.flat.flattenAll() },
+      await line(),
       { id: "kind", icon: icon("kind"), text: `Select All ${kindOf(a).replace(/\b[a-z]/g, (c) => c.toUpperCase())}`, action: () => s.selectKind(a) },
       await line(),
       { id: "delete", icon: icon("delete"), text: "Delete", accelerator: "Backspace", action: () => s.removeSelected() },
@@ -113,10 +119,16 @@ export async function itemMenu(ed: Ed, a: Ann, next: LineAnn | null = null) {
   await menu.popup();
 }
 
-/** Where there's no item, or only a joint of a tolerance stack (`next`). */
-export async function pictureMenu(ed: Ed, next: LineAnn | null = null) {
+/** Where there's no item, only a joint of a tolerance stack (`next`) or something `flat`tened. */
+export async function pictureMenu(ed: Ed, next: LineAnn | null = null, flat: Flat | null = null) {
   const menu = await Menu.new({
-    items: [...(next ? [dashItem(ed, next)] : []), { id: "paste", icon: icon("paste"), text: "Paste in Place", accelerator: "Cmd+Shift+V", enabled: !!ed.areaTool.clip, action: () => ed.areaTool.pasteInPlace() }],
+    items: [
+      ...(next ? [dashItem(ed, next)] : []),
+      { id: "paste", icon: icon("paste"), text: "Paste in Place", accelerator: "Cmd+Shift+V", enabled: !!ed.areaTool.clip, action: () => ed.areaTool.pasteInPlace() },
+      ...(flat || ed.st.doc.anns.length ? [await line()] : []),
+      ...(flat ? [{ id: "unflatten", icon: icon("unflatten"), text: `Unflatten ${flat.name}`, enabled: !flat.over, action: () => ed.flat.unflatten(flat.at) }] : []),
+      ...(ed.st.doc.anns.length ? [{ id: "flattenall", icon: icon("flatten"), text: "Flatten Everything", action: () => ed.flat.flattenAll() }] : []),
+    ],
   });
   await menu.popup();
 }

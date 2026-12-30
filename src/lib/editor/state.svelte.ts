@@ -3,7 +3,7 @@
 // itself and its history live in the session (session.svelte.ts).
 
 import { canFollow } from "./region";
-import { growPage, overlaps, type Ann, type CalloutAnn, type Doc, type Mask, type Rect, type Tool } from "./doc";
+import { growPage, overlaps, type Ann, type CalloutAnn, type Doc, type Rect, type Tool } from "./doc";
 import { outSize } from "./size";
 import { boxOf, extent } from "./render";
 import type { Paper } from "./redact";
@@ -29,7 +29,8 @@ export type Info = {
 };
 
 /** Select tool: the marquee (image pixels). */
-export type Sel = Rect & { mask?: Mask };
+import type { Shape } from "./selection";
+export type Sel = Rect & { mask?: Shape };
 
 export type TextEdit = {
   id: string | null;
@@ -94,7 +95,7 @@ export class EditorState {
   /** The look the panel shows for a tool, with all its settings. */
   lookOf = (t: StyledTool): Look => seenLook(t, pickLook(t, $state.snapshot(this.vals) as Look, $state.snapshot(this.styles[t]) as Look));
   polyPts = $state<number[] | null>(null);
-  area = $state<Sel | null>(null);
+  area = $state.raw<Sel | null>(null);
   /** Image size after cuts: the space annotations and the crop live in. */
   imgW = $state(1);
   imgH = $state(1);
@@ -209,7 +210,7 @@ export class EditorState {
   corners = $derived.by(() => {
     const t = this.tool;
     if (t === "highlighter" && this.styles.highlighter.draw !== "shape") return false;
-    return (t === "shape" || t === "highlighter" || t === "blur" || t === "spotlight") && this.styles[t].shape === "polygon";
+    return (t === "shape" || t === "highlighter" || t === "blur" || t === "spotlight" || t === "area") && this.styles[t].shape === "polygon";
   });
 
   /** Values shown in the panel, in points: the selection's, else the tool's defaults. */

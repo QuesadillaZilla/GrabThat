@@ -5,6 +5,7 @@
   import AreaProps from "./props/AreaProps.svelte";
   import BlurProps from "./props/BlurProps.svelte";
   import CalloutProps from "./props/CalloutProps.svelte";
+  import FillProps from "./props/FillProps.svelte";
   import HighlighterProps from "./props/HighlighterProps.svelte";
   import LineProps from "./props/LineProps.svelte";
   import MagnifyProps from "./props/MagnifyProps.svelte";
@@ -31,6 +32,7 @@
     blur: BlurProps,
     spotlight: SpotlightProps,
     area: AreaProps,
+    fill: FillProps,
     magnify: MagnifyProps,
   };
 </script>
@@ -41,6 +43,7 @@
   import { keys } from "../platform";
   import CropPanel from "./CropPanel.svelte";
   import CutPanel from "./CutPanel.svelte";
+  import FlatPanel from "./FlatPanel.svelte";
   import LineUp from "./LineUp.svelte";
   import Section from "./panel/Section.svelte";
   import SwitchLine from "./props/SwitchLine.svelte";
@@ -87,3 +90,4 @@
     <p class="note">{keys("Click an item to change it here. ⇧-click, or drag a box, for several. Right-click an item for more.")}</p>
   </Section>
 {/if}
+{#if st.selected || st.tool === "select"}<FlatPanel {ed} />{/if}

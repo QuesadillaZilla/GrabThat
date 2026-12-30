@@ -35,6 +35,7 @@ export function copies(anns: Ann[]): Ann[] {
   for (const a of out) {
     a.id = newId();
     delete a.locked;
+    if (a.type === "step") delete a.is;
     if (!a.group) continue;
     if (!groups.has(a.group)) groups.set(a.group, newId());
     a.group = groups.get(a.group);

@@ -144,6 +144,45 @@ pub fn quick_styles(app: &AppHandle) -> Result<serde_json::Value, String> {
     read_saved(&quick_styles_path(app)?)
 }
 
+/// The settings, looks, colors and stamps, for a library file (transfer.rs). `pages` is what the
+/// pages keep for themselves.
+pub fn setup(app: &AppHandle, pages: BTreeMap<String, String>) -> Result<crate::transfer::Setup, String> {
+    Ok(crate::transfer::Setup {
+        settings: serde_json::to_value(app.state::<SettingsState>().get()).map_err(err)?,
+        quick_styles: quick_styles(app)?,
+        colors: colors(app)?,
+        stamps: crate::stamps::list(app)?,
+        pages,
+    })
+}
+
+/// Makes the settings from another Mac this one's. What's about that Mac alone is left out, and
+/// this Mac's own stamps stay, after the ones that came.
+pub fn take_setup(app: &AppHandle, from: &crate::transfer::Setup) -> Result<(), String> {
+    let mut new: Settings = serde_json::from_value(from.settings.clone()).map_err(|_| "Its settings couldn't be read")?;
+    new.export.folder = new.export.folder.filter(|f| Path::new(f).is_dir());
+    new.export.jpeg_quality = new.export.jpeg_quality.clamp(1, 100);
+    app.state::<SettingsState>().update(|s| {
+        new.welcomed = s.welcomed;
+        new.skipped_version = s.skipped_version.take();
+        *s = new;
+    })?;
+    if let Some(m) = from.quick_styles.as_object() {
+        set_quick_styles(app, m)?;
+    }
+    if let Some(m) = from.colors.as_object() {
+        set_colors(app, m)?;
+    }
+    let mut stamps = from.stamps.clone();
+    stamps.retain(|id| crate::pasted::path(app, id).is_ok_and(|p| crate::pasted::is_stamp(id) && p.exists()));
+    for id in crate::stamps::list(app)? {
+        if !stamps.contains(&id) {
+            stamps.push(id);
+        }
+    }
+    crate::stamps::set(app, &stamps)
+}
+
 /// What `write_json` wrote, or null if there's no file yet.
 pub fn read_saved(path: &Path) -> Result<serde_json::Value, String> {
     let bytes = match std::fs::read(path) {

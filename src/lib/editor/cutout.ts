@@ -6,7 +6,8 @@
 
 import { LONG } from "./effects";
 import { fromCorners, fromRows, rowsOf, type Form } from "./region";
-import { turnedBox, type Ann, type Doc, type Rect } from "./doc";
+import { turnedBox, type Ann, type Doc, type Patch, type Rect } from "./doc";
+import { bent } from "./painted";
 
 export type Seam = "straight" | "wave" | "zigzag" | "torn";
 export const SEAMS: [Seam, string][] = [["straight", "Straight"], ["wave", "Wave"], ["zigzag", "Zigzag"], ["torn", "Torn"]];
@@ -190,11 +191,7 @@ export function applyCut(d: Doc, c: Cut): number {
   const before = d.anns.length;
   d.anns = d.anns.filter((a) => mapAnn(c, a));
   if (d.crop) d.crop = mapRect(c, d.crop);
-  d.patches = d.patches.flatMap((p) => {
-    const r = mapRect(c, p);
-    return r ? [{ ...p, ...r }] : [];
-  });
-  d.cuts.push(c);
+  d.cuts.push(c); // holes and painted parts stay as they are: they go on before it
   return before - d.anns.length;
 }
 
@@ -207,19 +204,15 @@ export function placeOf(cuts: Cut[], i: number): { axis: "x" | "y"; a: number; b
   return { axis: c.axis, a, b };
 }
 
-/** Changes one of the cuts, or with null takes it away, and moves the later cuts and everything
- *  on the picture to match. Items in a strip that's now cut out go; ones in added space stay put. */
-export function changeCut(d: Doc, i: number, change: Partial<Cut> | null) {
-  const was = { ...d.cuts[i] };
-  const now = change && { ...was, ...change };
-  if (now && now.size === was.size && now.gap === was.gap) {
-    d.cuts[i] = now;
-    return;
-  }
+/** What changing cut `i` to `now` (null takes it away) does to the picture as the first `n` cuts
+ *  leave it: `cuts` is those after the change, and `f` says where a position on its axis goes. */
+function following(d: Doc, i: number, now: Cut | null, n: number) {
+  const was = d.cuts[i];
   const { axis } = was;
   const horiz = axis === "y";
-  const place = placeOf(d.cuts, i)!;
-  const later = d.cuts.slice(i + 1).filter((c) => c.axis === axis);
+  const all = d.cuts.slice(0, n);
+  const place = placeOf(all, i)!;
+  const later = all.slice(i + 1).filter((c) => c.axis === axis);
   const through = (p: number) => later.reduce((v, k) => mapPos(k, v), p);
   const more = now ? now.size - was.size : 0;
   const gone = more > 0 ? [through(was.at + was.gap), through(was.at + was.gap + more)] : null;
@@ -231,9 +224,9 @@ export function changeCut(d: Doc, i: number, change: Partial<Cut> | null) {
     const q = unmapPos(was, p);
     return now ? mapPos(now, q) : q;
   };
-  const cuts = d.cuts.slice(0, i);
+  const cuts = all.slice(0, i);
   if (now) cuts.push(now);
-  for (const c of d.cuts.slice(i + 1)) {
+  for (const c of all.slice(i + 1)) {
     if (c.axis !== axis) {
       cuts.push(c);
       continue;
@@ -251,7 +244,7 @@ export function changeCut(d: Doc, i: number, change: Partial<Cut> | null) {
   const as: Cut = { ...was, at: place.a, gap: place.b - place.a, size: now ? now.gap + Math.max(0, -more) : was.size };
   const move = (_: Cut, p: number) => f(p);
   const within = (lo: number, hi: number, a: number, b: number) => lo >= a - 0.5 && hi <= b + 0.5;
-  d.anns = d.anns.filter((a) => {
+  const keep = (a: Ann) => {
     const at: number[] = [];
     mapAnn(as, JSON.parse(JSON.stringify(a)) as Ann, (_, p) => (at.push(p), p));
     const [lo, hi] = [Math.min(...at), Math.max(...at)];
@@ -263,14 +256,48 @@ export function changeCut(d: Doc, i: number, change: Partial<Cut> | null) {
     mapAnn(as, a, move);
     if (own) Object.assign(a, own);
     return true;
-  });
-  const some = (r: Rect | null) => (r && (horiz ? r.h : r.w) >= 1 ? r : null);
-  if (d.crop) d.crop = some(mapRect(as, d.crop, move));
+  };
+  /** A box, if there's any of it left. */
+  const box = (r: Rect) => {
+    const to = mapRect(as, r, move);
+    return to && (horiz ? to.h : to.w) >= 1 ? to : null;
+  };
+  return { cuts, f, keep, box };
+}
+
+/** Changes one of the cuts, or with null takes it away, and moves the later cuts and everything
+ *  on the picture to match. Items in a strip that's now cut out go; ones in added space stay put. */
+export function changeCut(d: Doc, i: number, change: Partial<Cut> | null) {
+  const was = { ...d.cuts[i] };
+  const now = change && { ...was, ...change };
+  if (now && now.size === was.size && now.gap === was.gap) {
+    d.cuts[i] = now;
+    return;
+  }
+  const on = following(d, i, now, d.cuts.length);
+  d.anns = d.anns.filter(on.keep);
+  if (d.crop) d.crop = on.box(d.crop);
   d.patches = d.patches.flatMap((p) => {
-    const r = some(mapRect(as, p, move));
-    return r ? [{ ...p, ...r }] : [];
+    const n = p.at ?? d.cuts.length;
+    if (n <= i) return [p]; // it's under this cut
+    const { cuts, f, keep, box } = following(d, i, now, n);
+    const r = box(p);
+    if (!r) return [];
+    const out: Patch = { ...p, ...r, at: cuts.length };
+    if (p.painted) {
+      const [key, from, len] = was.axis === "y" ? (["y", p.y, p.h] as const) : (["x", p.x, p.w] as const);
+      out.bend = { ...p.bend, [key]: bent(p.bend?.[key], len, (v) => f(from + v) - f(from)) };
+    }
+    if (p.items) {
+      // The stored ones aren't changed in place: an undo step may be reading them.
+      const items = JSON.parse(JSON.stringify(p.items)) as Ann[];
+      const stay = items.map(keep);
+      out.items = items.filter((_, k) => stay[k]);
+      out.before = p.before?.filter((_, k) => stay[k]);
+    }
+    return [out];
   });
-  d.cuts = cuts;
+  d.cuts = on.cuts;
 }
 
 /** Takes every cut away, moving annotations and the crop back onto the original image. */

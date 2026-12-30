@@ -17,8 +17,10 @@ mod stitch;
 mod panel;
 mod recent;
 mod tray;
+mod transfer;
 mod update;
 mod util;
+mod webp;
 mod website;
 mod windows;
 #[cfg(target_os = "macos")]
@@ -135,11 +137,18 @@ pub fn run() {
             commands::library::library_rename_tag,
             commands::library::library_import,
             commands::library::library_import_pick,
+            commands::transfer::transfer_size,
+            commands::transfer::transfer_export,
+            commands::transfer::transfer_look,
+            commands::transfer::transfer_import,
+            commands::transfer::transfer_stop,
+            commands::transfer::transfer_reveal,
             commands::library::library_paste,
             commands::library::picture_new,
             commands::library::picture_new_pasted,
             commands::editor::picture_paste,
             commands::editor::picture_image,
+            commands::editor::picture_keep,
             commands::editor::clipboard_count,
             commands::editor::editor_redact_scan,
             commands::editor::editor_words,
@@ -252,6 +261,9 @@ pub fn run() {
             // background (imports, thumbnails, text recognition).
             match Library::open(app.handle()) {
                 Ok(lib) => {
+                    if let Ok(at) = commands::transfer::places(app.handle()) {
+                        transfer::recover(&lib, &at);
+                    }
                     app.manage(lib);
                     let handle = app.handle().clone();
                     std::thread::spawn(move || {

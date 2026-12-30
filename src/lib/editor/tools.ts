@@ -6,6 +6,9 @@ import type { StyledTool } from "./styles";
 
 export type ToolInfo = { id: Tool; label: string; key: string; icon: string };
 
+/** The magic wand, in Select. */
+export const WAND = "M4 20L14.5 9.5M17 7l.01 0M17 2.5v2M17 9.5v2M12.5 7h2M19.5 7h2M8 3.5v3M6.5 5h3M20 14v3M18.5 15.5h3";
+
 export const TOOLS: ToolInfo[] = [
   { id: "select", label: "Move", key: "V", icon: "M6 3.5l12 7.5-5.5 1.5L10 18z" },
   { id: "area", label: "Select", key: "S", icon: "M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4" },
@@ -22,6 +25,7 @@ export const TOOLS: ToolInfo[] = [
   { id: "blur", label: "Blur", key: "B", icon: "M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z" },
   { id: "spotlight", label: "Spotlight", key: "F", icon: "M12 7.5a4.5 4.5 0 1 0 .01 0zM12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" },
   { id: "magnify", label: "Magnify", key: "M", icon: "M10.5 4a6.5 6.5 0 1 0 .01 0zM15.5 15.5L20 20M8 10.5h5M10.5 8v5" },
+  { id: "fill", label: "Fill", key: "U", icon: "M10.5 3.5l8 8-7.2 7.2a1.6 1.6 0 0 1-2.3 0L3.3 13a1.6 1.6 0 0 1 0-2.3zM4 11.8h14M8 1.5l2.5 2.5M20.6 15c1 1.5 1.5 2.4 1.5 3.2a1.5 1.5 0 0 1-3 0c0-.8.5-1.7 1.5-3.2z" },
   { id: "crop", label: "Crop", key: "C", icon: "M6 2v16h16M2 6h16v16" },
   { id: "cut", label: "Cut", key: "X", icon: "M6 3a3 3 0 1 0 .01 0zM6 15a3 3 0 1 0 .01 0zM8.6 7.6L20 17M8.6 16.4L20 7" },
 ];
@@ -31,7 +35,7 @@ export const LEN = new Set(["width", "size", "outlineWidth", "space"]);
 
 export const HINTS: Partial<Record<Tool, string>> = {
   select: "Click to select · ⇧-click or drag a box for several · drag to move, ⌘ to skip snapping · double-click text to edit",
-  area: "Drag to select part of the image (⇧ for a square or circle) · drag inside to move it · ⌫ deletes · ⌘C copies",
+  fill: "Click to fill · ⇧-click fills all matching colors · ⌥-click takes a color from the picture",
   arrow: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label, drag it off the line",
   line: "Drag to draw · ⇧ snaps to 15° steps · drag the yellow handle to curve · double-click for a label, drag it off the line",
   shape: "Drag to draw · ⇧ for a square or circle",
@@ -47,6 +51,16 @@ export const HINTS: Partial<Record<Tool, string>> = {
   crop: "Drag over the part to keep · Return or another tool crops · esc cancels",
   cut: "Drag across the part to remove · right-click turns the line · Add Space pushes the picture apart",
   words: "Drag over words to select them · double-click takes one · ⌘C copies · esc when you're done",
+};
+
+const MORE = " · ⇧ adds · ⌥ subtracts · drag inside to move it";
+/** For Select, by what it selects with. */
+export const AREA_HINTS = {
+  rect: "Drag to select" + MORE,
+  ellipse: "Drag to select" + MORE,
+  free: "Draw around the part you want" + MORE,
+  polygon: "Click each corner of the part you want" + MORE,
+  wand: "Click a color to select it" + MORE,
 };
 
 /** Shown instead of a tool's tip once you zoom in past the edges, until you move around. */

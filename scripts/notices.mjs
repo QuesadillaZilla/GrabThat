@@ -8,6 +8,9 @@ const texts = (dir) =>
     .filter((f) => f.isFile() && /^(licen[cs]e|copying|notice|copyright)/i.test(f.name))
     .map((f) => readFileSync(join(dir, f.name), "utf8").trim());
 
+/** With those of a library in C that a crate brings along in a folder of its own, as libwebp. */
+const withVendored = (dir) => [dir, join(dir, "vendor")].flatMap((d) => (existsSync(d) ? texts(d) : []));
+
 const found = new Map();
 
 const args = ["metadata", "--locked", "--format-version", "1", "--manifest-path", "src-tauri/Cargo.toml"];
@@ -15,7 +18,7 @@ args.push("--filter-platform", "aarch64-apple-darwin");
 const meta = JSON.parse(execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 1 << 28 }));
 const used = new Set(meta.resolve.nodes.map((n) => n.id));
 for (const p of meta.packages)
-  if (p.source && used.has(p.id)) found.set(`${p.name} ${p.version}`, { license: p.license, url: p.repository, texts: texts(dirname(p.manifest_path)) });
+  if (p.source && used.has(p.id)) found.set(`${p.name} ${p.version}`, { license: p.license, url: p.repository, texts: withVendored(dirname(p.manifest_path)) });
 
 // The interface: what package.json lists for the app, and Svelte, which is compiled into it.
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));

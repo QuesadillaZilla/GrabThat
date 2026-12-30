@@ -12,6 +12,7 @@
   import DevFound from "$lib/DevFound.svelte";
   import { DEV_ICON } from "$lib/devIcon";
   import MenuSizeRow from "$lib/MenuSizeRow.svelte";
+  import MoveLibrary from "$lib/MoveLibrary.svelte";
   import { macStill, savedMotion, setMotion, still } from "$lib/motion";
   import { getVersion } from "@tauri-apps/api/app";
   import { onMount, tick, untrack } from "svelte";
@@ -31,7 +32,7 @@
   type Format = "png" | "jpeg" | "webp" | "pdf";
   type Export = { format: Format; jpegQuality: number; folder: string | null; nameTemplate: string; oneX: boolean };
   type AfterCapture = "card" | "editor" | "copy";
-  type Pane = "general" | "appearance" | "shortcuts" | "export" | "dev";
+  type Pane = "general" | "appearance" | "shortcuts" | "export" | "library" | "dev";
 
   /** The capture screen's own keys, which can't be changed (Overlay.svelte). */
   const SCREEN_KEYS: [what: string, keys: string[]][] = [
@@ -52,6 +53,7 @@
     { id: "appearance", label: "Appearance" },
     { id: "shortcuts", label: "Shortcuts" },
     { id: "export", label: "Export" },
+    { id: "library", label: "Library" },
   ];
   const AFTER: { id: AfterCapture; label: string; note: string }[] = [
     { id: "card", label: "Show the card", note: "Edit, save or pin from the corner" },
@@ -638,6 +640,7 @@
         </div>
         {@render problem("welcome")}
         <button class="link" onclick={finishWelcome}>Skip</button>
+        <div class="coming"><MoveLibrary welcome done={finishWelcome} /></div>
       {:else}
         <p>{keys("It's already copied, so ⌘V pastes it anywhere, and it's kept in your Library.")}</p>
         <p>{after === "card" ? "The card in the corner lets you edit, save or pin it. " : ""}GrabThat waits in the menu bar for the next one.</p>
@@ -900,6 +903,11 @@
                 <div class="row"><div class="label">{what}</div><span class="combo">{#each on as k (k)}<kbd>{k}</kbd>{/each}</span></div>
               {/each}
             </div>
+          </section>
+        {:else if pane === "library"}
+          <section aria-labelledby="move-h">
+            <h2 id="move-h">Another Mac, or a backup</h2>
+            <MoveLibrary />
           </section>
         {:else if pane === "dev"}
           <p class="lead">Odds and ends for looking under the hood. Nothing here touches your captures.</p>
@@ -1573,6 +1581,10 @@
     max-width: 300px;
     max-height: 170px;
     border-radius: 8px;
+  }
+  .welcome .coming {
+    width: 400px;
+    margin-top: 30px;
   }
   .combo {
     display: inline-flex;

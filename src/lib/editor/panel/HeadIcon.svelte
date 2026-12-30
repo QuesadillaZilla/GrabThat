@@ -16,6 +16,7 @@
     done: "M5 12.5l4.5 4.5L19 7.5",
     cancel: "M6 6l12 12M18 6L6 18",
     stack: "M4 5v6M4 8h15M16 5l3 3-3 3M20 13v6M20 16H9M12 13l-3 3 3 3",
+    flatten: "M12 3v8M8.5 7.5L12 11l3.5-3.5M5 14.5l7 3 7-3M5 18.5l7 3 7-3",
     words: "M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3M8 9h8M12 9v7",
   };
   export type HeadIconName = keyof typeof ICONS;
