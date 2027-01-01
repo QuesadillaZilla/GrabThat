@@ -96,7 +96,7 @@ export const isStyled = (t: Tool): t is StyledTool => t !== "select" && t !== "c
 export const defaultStyles = (): Styles => ({
   arrow: { color: "#FF3B30", width: 5, dash: "solid", start: "none", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false, ...noLabel() },
   // The arrows of a tolerance stack (stack.ts), from its first color on.
-  stack: { color: "#7C8AA0", width: 5, dash: "solid", start: "bar", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: true, ...noLabel(), label: "rounded", text: "+A", bold: true, size: 15 },
+  stack: { color: "#E8323C", width: 5, dash: "solid", start: "bar", end: "arrow", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: true, ...noLabel(), label: "rounded", text: "+A", bold: true, size: 15 },
   line: { color: "#FF3B30", width: 4, dash: "solid", start: "none", end: "none", startSize: 1, headSize: 1, taper: false, opacity: 1, shadow: false, ...noLabel() },
   shape: { shape: "rounded", color: "#FF3B30", fill: null, width: 4, dash: "solid", opacity: 1, shadow: true },
   text: {

@@ -49,8 +49,26 @@ impl AreaGrabber {
     }
 }
 
-/// None: the first display is used.
-pub fn cursor_location_top_left(_primary_height: f64) -> Option<(f64, f64)> {
+/// A display as the system measures it: Windows gives pixels.
+pub fn measured(id: u32, area: (f64, f64, f64, f64), scale: f64) -> Display {
+    #[cfg(windows)]
+    return super::super::points::display(id, area, scale);
+    #[cfg(not(windows))]
+    Display { id, x: area.0, y: area.1, w: area.2, h: area.3, scale }
+}
+
+/// Which of these displays the mouse is on.
+#[cfg(windows)]
+pub fn under_cursor(all: &[Display], _primary: usize) -> Option<usize> {
+    let mut at = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    // SAFETY: `at` outlives the call. It fails on the sign-in screen and while an administrator is asked for.
+    let known = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) } != 0;
+    known.then(|| super::super::points::holding_pixel(all, (at.x as f64, at.y as f64)))?
+}
+
+/// Not known yet: the first is used.
+#[cfg(not(windows))]
+pub fn under_cursor(_all: &[Display], _primary: usize) -> Option<usize> {
     None
 }
 

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use image::RgbaImage;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 use xcap::Monitor;
@@ -123,11 +123,7 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
         Some(Frozen { mode, windows, image, display, app_name, app_pid, started, pointer });
 
     let overlay = app.get_webview_window(OVERLAY_LABEL).ok_or("overlay window missing")?;
-    // Size first, then place: macOS keeps a window's bottom edge where it is when it resizes,
-    // so placing first (with the overlay still at its startup size) left the full-size overlay
-    // mostly above the screen on the first capture after launch.
-    overlay.set_size(LogicalSize::new(display.w, display.h)).map_err(err)?;
-    overlay.set_position(LogicalPosition::new(display.x, display.y)).map_err(err)?;
+    desktop::place(&overlay, (display.x, display.y), Some((display.w, display.h))).map_err(err)?;
     // Queued after the move and resize above, so it pins the new size.
     desktop::hold_still(app, &overlay).map_err(err)?;
     let page = crate::windows::page_of(OVERLAY_LABEL);

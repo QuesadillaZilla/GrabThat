@@ -4,9 +4,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use super::*;
+use crate::platform::desktop;
 use crate::util::err;
 
 /// How far the frame sits outside the area, so its border doesn't cover the edge pixels.
@@ -78,19 +79,16 @@ pub fn place_frame(app: &AppHandle, display: &Display, (x, y, w, h): (f64, f64, 
     let y0 = (y - FRAME_PAD).max(display.y);
     let x1 = (x + w + FRAME_PAD).min(display.x + display.w);
     let y1 = (y + h + FRAME_PAD).min(display.y + display.h);
-    show_frame(app, (x0, y0, x1 - x0, y1 - y0), Framed::Edge);
+    show_frame(app, display, (x0, y0, x1 - x0, y1 - y0), Framed::Edge);
 }
 
-fn show_frame(app: &AppHandle, (x, y, w, h): (f64, f64, f64, f64), what: Framed) {
+fn show_frame(app: &AppHandle, display: &Display, (x, y, w, h): (f64, f64, f64, f64), what: Framed) {
     let Some(f) = app.get_webview_window(FRAME_LABEL) else { return };
-    // Size first: on macOS a resize keeps the bottom-left corner, so resizing after the
-    // move would shift the frame by the change in height.
-    let _ = f.set_size(LogicalSize::new(w, h));
-    let _ = f.set_position(LogicalPosition::new(x, y));
+    let _ = desktop::place(&f, (x, y), Some((w, h)));
     let _ = f.emit("frame:draw", what);
     let _ = f.show();
     if let (Ok(p), Ok(sf)) = (f.outer_position(), f.scale_factor()) {
-        let (ax, ay) = (p.x as f64 / sf, p.y as f64 / sf);
+        let (ax, ay) = desktop::from_pixels(&Display { scale: sf, ..*display }, (p.x as f64, p.y as f64));
         if (ax - x).abs() > 1.5 || (ay - y).abs() > 1.5 {
             log::warn!("frame landed at {ax:.0},{ay:.0}, wanted {x:.0},{y:.0}");
         }
@@ -167,8 +165,7 @@ fn count(app: &AppHandle, display: &Display, secs: u32, what: Timed, area: (f64,
     let _windows = crate::windows::need(app, crate::windows::TIMED)?;
     let win = app.get_webview_window(COUNTDOWN_LABEL).ok_or("countdown window missing")?;
     let (x, y) = button_at(what, display, area, work_area(app, display));
-    let pos = LogicalPosition::new(x - COUNTDOWN_SIZE / 2.0, y - COUNTDOWN_SIZE / 2.0);
-    win.set_position(pos).map_err(err)?;
+    desktop::place(&win, (x - COUNTDOWN_SIZE / 2.0, y - COUNTDOWN_SIZE / 2.0), None).map_err(err)?;
     let current = || *state.timer_gen.lock().unwrap() == ticket;
     let fold = state.folding.lock().unwrap().is_some();
 
@@ -193,7 +190,7 @@ fn count(app: &AppHandle, display: &Display, secs: u32, what: Timed, area: (f64,
                     place_frame(app, display, area);
                 } else {
                     let (x, y, w, h) = (area.0 - display.x, area.1 - display.y, area.2, area.3);
-                    show_frame(app, (display.x, display.y, display.w, display.h), Framed::Dim { x, y, w, h, fade: !fold });
+                    show_frame(app, display, (display.x, display.y, display.w, display.h), Framed::Dim { x, y, w, h, fade: !fold });
                 }
             });
             // Stopped just before they showed, so what stopped it may have hidden them too soon.

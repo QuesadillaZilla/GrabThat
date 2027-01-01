@@ -15,7 +15,7 @@ registerHooks({
   },
 });
 const { colorName, freeName, styleName } = await import("../src/lib/editor/styleNames.ts");
-const { attached, closeUp, colorOf, COLORS, GAP, isStackLook, joined, levels, marked, markStack, partner, signed, signOf, square, stacked } = await import("../src/lib/editor/stack.ts");
+const { attached, closeUp, colorOf, COLORS, GAP, isStackLook, joined, levels, marked, markStack, CLASSIC, PALETTES, paletteIn, partner, repaint, signed, signOf, square, stacked } = await import("../src/lib/editor/stack.ts");
 
 const { defaultStyles, QUICK } = await import("../src/lib/editor/styles.ts");
 
@@ -46,7 +46,7 @@ test("each is the next letter in another color", () => {
   const all = draw(up, down, left, right);
   assert.deepEqual(all.map((a) => a.text), ["+A", "−B", "−C", "+D"]);
   assert.equal(new Set(all.map((a) => a.color)).size, 4);
-  assert.equal(all[0].color, "#7C8AA0", "every stack starts with it");
+  assert.equal(all[0].color, "#E8323C", "every stack starts with it");
 });
 
 test("letters go past Z, and the colors go round without two the same in a row", () => {
@@ -403,9 +403,9 @@ test("taken out, it keeps its size, and the rest move up", () => {
 
 test("the second arrow of the entrance never looks like the first", () => {
   assert.equal(partner("#FF6FD8"), colorOf(2));
-  assert.equal(partner("#30d158"), colorOf(1));
-  assert.equal(partner("#34C759"), colorOf(1));
-  assert.equal(partner("#0A84FF"), colorOf(2));
+  assert.equal(partner("#2f7bff"), colorOf(1));
+  assert.equal(partner("#0A84FF"), colorOf(1));
+  assert.equal(partner("#30D158"), colorOf(2));
 });
 
 test("with one gone, the ones after it close up", () => {
@@ -526,4 +526,71 @@ test("a very small gap is still offered", () => {
   const g = gapOf(all, "g", MATH);
   assert.deepEqual([g.x1, g.x2], [40, 46]);
   assert.ok(tight(g));
+});
+
+// ---- Palettes -------------------------------------------------------------------------------------
+
+const palette = (id) => PALETTES.find((p) => p.id === id);
+const drawIn = (p, n) => Array.from({ length: n }).reduce((anns, _, i) => [...anns, stacked(arrow(`a${i}`, up), anns, p)], []);
+
+test("no two palettes have the same color for a letter, and none has the gap's", () => {
+  const known = [...PALETTES, CLASSIC];
+  for (let n = 0; n < 24; n++) {
+    const all = known.map((p) => p.colors[n % p.colors.length]);
+    assert.equal(new Set(all).size, known.length, `letter ${n + 1}`);
+    assert.ok(!all.includes(GAP.color) && known.every((p) => !p.gap || !all.includes(p.gap)));
+  }
+  assert.ok(known.every((p) => p.colors.every((c) => /^#[0-9A-F]{6}$/.test(c)) && new Set(p.colors).size === p.colors.length));
+});
+
+test("there are two to pick from, and the first is the usual one", () => {
+  assert.deepEqual(PALETTES.map((p) => p.name), ["Standard", "Prism"]);
+  assert.deepEqual(draw(up, up).map((a) => a.color), COLORS.slice(0, 2));
+});
+
+test("a stack is drawn in its palette, and goes on in it", () => {
+  const all = drawIn(palette("standard"), 9);
+  assert.deepEqual(all.map((a) => a.color), [...COLORS, COLORS[0]]);
+  assert.equal(paletteIn(all).id, "standard");
+  all.splice(0, 1);
+  markStack(all, paletteIn(all));
+  assert.deepEqual(all.map((a) => a.color), COLORS);
+  assert.ok(PALETTES.every((p) => drawIn(p, 2).every((a) => !("edge" in a))), "only the gap has an edge");
+});
+
+test("another palette is for every arrow but the ones you colored", () => {
+  const all = drawIn(palette("standard"), 3);
+  all[0].color = "#123456";
+  all[1].edge = GAP.edge;
+  assert.equal(paletteIn(all).id, "standard", "the next one still tells");
+  repaint(all, palette("prism"));
+  assert.deepEqual(all.map((a) => a.color), ["#123456", ...palette("prism").colors.slice(1, 3)]);
+  assert.ok(all.every((a) => a.edge === undefined), "an edge goes");
+  repaint(all, palette("standard"), true);
+  assert.deepEqual(all.map((a) => a.color), COLORS.slice(0, 3));
+  assert.equal(paletteIn([]), undefined);
+  for (const a of all) a.color = "#123456";
+  repaint(all, palette("prism"));
+  assert.deepEqual(all.map((a) => a.color), palette("prism").colors.slice(0, 3), "with none left in a palette, they all change");
+});
+
+test("a stack from before 0.5.1 keeps its colors until you pick others", () => {
+  const all = drawIn(CLASSIC, 2);
+  all.push(gapOf(all, "g"));
+  assert.equal(all.at(-1).color, "#FFD60A");
+  assert.ok(!markStack(all, paletteIn(all)));
+  const next = stacked(arrow("n", up), all, paletteIn(all));
+  assert.deepEqual([next.color, next.edge], [CLASSIC.colors[2], undefined]);
+  repaint(all, palette("standard"));
+  assert.deepEqual(all.map((a) => [a.color, a.edge]), [[COLORS[0], undefined], [COLORS[1], undefined], [GAP.color, GAP.edge]]);
+});
+
+test("the gap is the yellow, but for one you colored", () => {
+  const all = drawIn(palette("prism"), 2);
+  all.push(gapOf(all, "g"));
+  assert.deepEqual([all.at(-1).color, all.at(-1).edge], [GAP.color, GAP.edge]);
+  all.at(-1).color = "#123456";
+  repaint(all, palette("standard"));
+  assert.equal(all.at(-1).color, "#123456");
+  assert.equal(gapOf(draw(up, up), "g").color, GAP.color);
 });

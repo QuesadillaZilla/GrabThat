@@ -10,6 +10,7 @@
     label,
     value,
     options,
+    other,
     mixed = false,
     tile = false,
     onpick,
@@ -17,15 +18,17 @@
     label: string;
     value: string;
     options: Choice[];
+    /** What the button shows when the one in use can't be picked anymore. */
+    other?: Choice;
     /** The selected items differ in it. */
     mixed?: boolean;
     tile?: boolean;
     onpick: (id: string) => void;
   } = $props();
-  const cur = $derived(options.find((o) => o.id === value) ?? options[0]);
+  const cur = $derived(options.find((o) => o.id === value) ?? other ?? options[0]);
 </script>
 
-<Dropdown label="{label}: {mixed ? 'mixed' : cur?.label}" cls={tile ? "tile" : "drop"} within={tile ? ".tl" : ".drops"}>
+<Dropdown label="{label}: {mixed ? 'mixed' : cur?.label}" cls={tile ? "tile" : "drop"} within={tile ? ".tl" : ".drops"} role="dialog">
   {#snippet face()}
     {#if tile}
       <span class="box">{#if mixed}<span class="mixed">Mixed</span>{:else}{@html cur?.svg ?? ""}{/if}</span>

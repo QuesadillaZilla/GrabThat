@@ -5,11 +5,33 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSEvent, NSWindow, NSWindowCollectionBehavior};
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, WebviewWindow};
 
 use super::super::{FrontApp, WindowInfo};
+use crate::capture::Display;
 
 // ---- GrabThat's own windows ------------------------------------------------------------------
+
+/// Puts a window somewhere, in global points, and makes it this size if one is given.
+pub fn place(window: &WebviewWindow, (x, y): (f64, f64), size: Option<(f64, f64)>) -> tauri::Result<()> {
+    // Size first, then place: macOS keeps a window's bottom edge where it is when it resizes, so
+    // placing first left the full-size capture screen mostly above the display on the first capture
+    // after launch.
+    if let Some((w, h)) = size {
+        window.set_size(LogicalSize::new(w, h))?;
+    }
+    window.set_position(LogicalPosition::new(x, y))
+}
+
+/// For a window that was made in its place: nothing to do, as Tauri's builder gets it right here.
+pub fn put_right(_window: &WebviewWindow, _at: (f64, f64), _size: (f64, f64)) -> tauri::Result<()> {
+    Ok(())
+}
+
+/// What Tauri gives as pixels on a display, in global points.
+pub fn from_pixels(d: &Display, (x, y): (f64, f64)) -> (f64, f64) {
+    (x / d.scale, y / d.scale)
+}
 
 /// Puts the capture screen's window over everything, on every Space.
 pub fn cover_screen(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {

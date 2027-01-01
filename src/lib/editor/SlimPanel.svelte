@@ -70,11 +70,11 @@
         return [{ ...one("Color and shadow"), face: hasLabel(v) && v.fill ? color("color", "fill") : color("color") }, { ...line, title: "Line and ends", face: head && v.dash === "solid" ? { svg: head } : line.face }, { id: "label", name: "Label", face: { svg: labelSvg((v.label as string | undefined) ?? "none") } }];
       }
       case "stack": {
-        const { gapSays, mathNow, set, sum } = ed.stack;
+        const { gapSays, mathNow, palette, sum } = ed.stack;
         return [
           { id: "gap", name: "Gap", face: pic(GAPS, gapSays) },
           { id: "math", name: "Math", face: pic(MATHS, mathNow) },
-          { id: "color", name: "Colors", face: pic(colorPics(String(st.styles.stack.color)), set.colors ? "order" : "one") },
+          { id: "color", name: "Colors", face: pic(colorPics(String(st.styles.stack.color)), palette ? palette.id : "one") },
           { id: "sizes", name: "Sizes", title: "Sizes and the gap", face: { text: sum?.value ?? "A B" } },
           { id: "arrows", name: "Arrows", face: { svg: headSvg("arrow", "end") } },
         ];

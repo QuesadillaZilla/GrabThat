@@ -63,7 +63,7 @@ export class Pointer {
     if (next) p = square({ x: x0, y: y0 }, p, levels(st.doc.anns));
     const a = draft(kind, x0, y0, p, shift && !next, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect, strips });
     if (!next || a?.type !== "line") return a;
-    const arrow = stacked(a, st.doc.anns, stack.set.colors);
+    const arrow = stacked(a, st.doc.anns, stack.palette);
     return stack.set.dashes ? { ...arrow, joint: stack.last } : arrow;
   }
 

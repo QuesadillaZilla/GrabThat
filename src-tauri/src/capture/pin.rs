@@ -3,6 +3,7 @@
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use super::*;
+use crate::platform::desktop;
 use crate::util::err;
 
 /// The card's "Pin": floats a capture on screen exactly where it was taken.
@@ -54,7 +55,8 @@ fn float(app: &AppHandle, img: Arc<RgbaImage>, rect: (f64, f64, f64, f64)) -> Re
         .inner_size(w.max(40.0), h.max(40.0))
         .build()
         .map_err(err)?;
-    crate::platform::desktop::float(app, &win).map_err(err)
+    desktop::put_right(&win, (x, y), (w.max(40.0), h.max(40.0))).map_err(err)?;
+    desktop::float(app, &win).map_err(err)
 }
 
 pub fn pin_png(app: &AppHandle, label: &str) -> Result<Vec<u8>, String> {

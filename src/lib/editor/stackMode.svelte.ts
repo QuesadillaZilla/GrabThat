@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
 import { free } from "./canvasStore";
 import { newId, type Ann, type LineAnn } from "./doc";
-import { colorOf, inOrder, inStack, isSize, SEEN, SHOWN } from "./stack";
+import { STANDARD, colorOf, inOrder, inStack, isSize, PALETTES, paletteIn, repaint, SEEN, SHOWN, type Palette } from "./stack";
 import type { Ed } from "./ed.svelte";
 import { gapOf, HOW, howOf, isGap, sumOf, type How, type Says, type Way } from "./stackGap";
 import { join, joins, leave } from "./stackJoin";
@@ -14,14 +14,14 @@ import { still } from "../motion";
 import { TOOLS } from "./tools";
 
 /** What the side menu has for it: the gap offered or not, how it's worked out, a color for each
- *  letter, and a dashed line at each joint. */
-type Settings = How & { gap: boolean; colors: boolean; dashes: boolean };
+ *  letter and from which palette, and a dashed line at each joint. */
+type Settings = How & { gap: boolean; colors: boolean; palette: string; dashes: boolean };
 /** The tool coming into the toolbar (StackEntrance.svelte): the look it's drawn from, that look's
  *  picture in the side panel if it's there, and whether a click or a key skips to the end. */
 export type Entrance = { look: Styles["arrow"]; tile: Element | null; skips: boolean };
 const KEY = "grabthat.toleranceStack.settings";
 function saved(): Settings {
-  const usual = { ...HOW, gap: true, colors: true, dashes: false };
+  const usual = { ...HOW, gap: true, colors: true, palette: STANDARD.id, dashes: false };
   try {
     const was = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return Object.fromEntries(Object.entries(usual).map(([k, v]) => [k, typeof was?.[k] === typeof v ? was[k] : v])) as Settings;
@@ -168,7 +168,17 @@ export class StackMode {
     if ((to === "none") === (this.gapSays !== "none")) this.flipGap();
     if (to !== "none") this.setHow({ says: to, ...(to === "result" && !this.how.math ? { math: true } : {}) });
   }
-  flipColors = () => this.#save({ colors: !this.set.colors });
+  /** What the next arrow gets its color from: the palette the picture's stack has, or else the one
+   *  picked last. None with a color of your own. */
+  get palette(): Palette | false {
+    return this.set.colors && (paletteIn(this.ed.st.doc.anns) ?? PALETTES.find((p) => p.id === this.set.palette) ?? STANDARD);
+  }
+  /** Picks a palette, which the arrows that are there get too, or `null` for a color of your own. */
+  pickPalette = (id: string | null) => {
+    const [to, own] = [PALETTES.find((p) => p.id === id), !this.set.colors];
+    this.#save(to ? { colors: true, palette: to.id } : { colors: false });
+    if (to && this.ed.st.doc.anns.some(inStack)) this.ed.s.commit((d) => repaint(d.anns, to, own || undefined));
+  };
   /** Dashed lines at the joints that are there and the ones to come. `dash` changes a single one. */
   flipDashes = () => {
     const dashes = !this.set.dashes;
@@ -185,7 +195,7 @@ export class StackMode {
     s.commit((d) => {
       for (const a of [...d.anns]) {
         if (!ids.has(a.id) || !joins(a, d.anns)) continue;
-        join(a, d.anns, style, this.set.colors);
+        join(a, d.anns, style, this.palette);
         if (this.set.dashes) a.joint = null; // holdJoints puts it on the tip before
       }
     });

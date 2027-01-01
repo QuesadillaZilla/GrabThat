@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::capture;
 use crate::platform::{desktop, panel as window};
@@ -76,8 +76,9 @@ pub fn clicked(app: &AppHandle, icon: tauri::Rect) {
 fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
     let w = app.get_webview_window(LABEL).ok_or("its window is missing")?;
     let screen = capture::display_under_cursor()?.0;
-    let (at, size) = (icon.position.to_logical::<f64>(screen.scale), icon.size.to_logical::<f64>(screen.scale));
-    let (x, y) = place((at.x, at.y, size.width, size.height), (screen.x, screen.w));
+    let at = desktop::from_pixels(&screen, icon.position.to_physical::<f64>(screen.scale).into());
+    let size = icon.size.to_logical::<f64>(screen.scale);
+    let (x, y) = place((at.0, at.1, size.width, size.height), (screen.x, screen.w));
     {
         let front = desktop::frontmost_app().map(|a| a.pid).filter(|p| *p != std::process::id() as i32);
         let state = app.state::<PanelState>();
@@ -91,8 +92,8 @@ fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
         *state.open.lock().unwrap() = Some(Instant::now());
     }
     ghost(app, false);
-    w.set_position(LogicalPosition::new(x, y)).map_err(crate::util::err)?;
-    let _ = w.emit_to(LABEL, "menu:open", at.x + size.width / 2.0 - x - SIDE); // the arrow points at the icon
+    desktop::place(&w, (x, y), None).map_err(crate::util::err)?;
+    let _ = w.emit_to(LABEL, "menu:open", at.0 + size.width / 2.0 - x - SIDE); // the arrow points at the icon
     w.show().map_err(crate::util::err)?;
     let _ = w.set_focus();
     let handle = app.clone();

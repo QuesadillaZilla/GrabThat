@@ -13,30 +13,24 @@ use crate::platform::{self, desktop};
 use crate::util::err;
 
 pub(super) fn display_of(m: &Monitor) -> Result<Display, String> {
-    Ok(Display {
-        id: m.id().map_err(err)?,
-        x: m.x().map_err(err)? as f64,
-        y: m.y().map_err(err)? as f64,
-        w: m.width().map_err(err)? as f64,
-        h: m.height().map_err(err)? as f64,
-        scale: m.scale_factor().map_err(err)? as f64,
-    })
+    let area = (m.x().map_err(err)? as f64, m.y().map_err(err)? as f64, m.width().map_err(err)? as f64, m.height().map_err(err)? as f64);
+    Ok(platform::capture::measured(m.id().map_err(err)?, area, m.scale_factor().map_err(err)? as f64))
+}
+
+/// Every display there is now.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn displays() -> Vec<Display> {
+    Monitor::all().unwrap_or_default().iter().filter_map(|m| display_of(m).ok()).collect()
 }
 
 /// Picks the display under the mouse cursor, or the first if the system doesn't say where that is.
 pub fn display_under_cursor() -> Result<(Display, Monitor), String> {
     let monitors = Monitor::all().map_err(err)?;
-    let primary = monitors.iter().find(|m| m.is_primary().unwrap_or(false)).or(monitors.first()).ok_or("no displays found")?;
-    if let Some((cx, cy)) = platform::capture::cursor_location_top_left(primary.height().map_err(err)? as f64) {
-        for m in &monitors {
-            let d = display_of(m)?;
-            if cx >= d.x && cx < d.x + d.w && cy >= d.y && cy < d.y + d.h {
-                return Ok((d, m.clone()));
-            }
-        }
-    }
-    let m = monitors.into_iter().next().ok_or("no displays found")?;
-    Ok((display_of(&m)?, m))
+    let all = monitors.iter().map(display_of).collect::<Result<Vec<_>, _>>()?;
+    let primary = monitors.iter().position(|m| m.is_primary().unwrap_or(false)).unwrap_or(0);
+    let i = platform::capture::under_cursor(&all, primary).unwrap_or(0);
+    let (d, m) = all.into_iter().zip(monitors).nth(i).ok_or("no displays found")?;
+    Ok((d, m))
 }
 
 /// Grabs a whole display at native resolution: the system's own way first, xcap's (on a Mac the
@@ -137,4 +131,18 @@ pub(super) fn windows_on(display: &Display) -> Vec<OverlayWindow> {
             })
         })
         .collect()
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// On the real screen: GitHub's Windows has one.
+    #[test]
+    fn a_display_is_captured_in_its_own_pixels() {
+        let (d, m) = display_under_cursor().unwrap();
+        assert!(d.w > 0.0 && d.h > 0.0 && d.scale >= 1.0, "{d:?}");
+        let img = grab(&d, &m).unwrap();
+        assert_eq!((img.width(), img.height()), ((d.w * d.scale).round() as u32, (d.h * d.scale).round() as u32), "{d:?}");
+    }
 }

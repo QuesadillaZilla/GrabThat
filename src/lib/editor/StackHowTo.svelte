@@ -17,7 +17,7 @@
   /** The arrows: from, to, how high, label, and when it's drawn. */
   const ARROWS = [
     { from: 41, to: 339, y: 30, text: "+A", ink: "#fff", at: 0.6, till: 1.5 },
-    { from: 339, to: 215, y: 84, text: "−B", ink: "#1d1d1f", at: 2.1, till: 2.8 },
+    { from: 339, to: 215, y: 84, text: "−B", ink: "#fff", at: 2.1, till: 2.8 },
     { from: 213, to: 111, y: 84, text: "−C", ink: "#fff", at: 3.3, till: 3.9 },
   ].map((a, i) => ({ ...a, color: colorOf(i + 1), way: Math.sign(a.to - a.from) }));
   const GAP = { from: 43, to: 109, y: 84, offered: 4.0, kept: 5.2 };

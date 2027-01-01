@@ -17,6 +17,10 @@
 //! - `system`, `files`, `memory`: its name, fonts and settings, files and disks, and the allocator
 //!
 //! Positions are global points from the top left of the main display, as in `capture::Display`.
+//! Windows counts in pixels: `points` is how its side gets from one to the other.
+
+#[cfg_attr(not(windows), allow(dead_code))]
+mod points;
 
 #[cfg(target_os = "macos")]
 mod mac;

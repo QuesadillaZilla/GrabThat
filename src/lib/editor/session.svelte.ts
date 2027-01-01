@@ -98,7 +98,7 @@ export class Session {
 
   /** A tolerance stack's letters, the lines at its joints, then its gap, which reads the letters. */
   #keepStack(): boolean {
-    const marked = markStack(this.doc.anns, this.ed.stack.set.colors);
+    const marked = markStack(this.doc.anns, this.ed.stack.palette);
     const joined = holdJoints(this.doc.anns);
     return holdGap(this.doc.anns) || joined || marked;
   }
@@ -288,7 +288,7 @@ export class Session {
 
   /** Puts an arrow of a tolerance stack at another place in the order (from 0). */
   setPlace(id: string, to: number) {
-    this.commit((d) => setPlace(d.anns, id, to, this.ed.stack.set.colors));
+    this.commit((d) => setPlace(d.anns, id, to, this.ed.stack.palette));
   }
 
   /** What's locked stays where it is. */
