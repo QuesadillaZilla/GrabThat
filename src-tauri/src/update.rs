@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tauri::menu::{IconMenuItem, Menu, PredefinedMenuItem};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
+use crate::platform::system;
 use crate::settings::SettingsState;
 use crate::util::err;
 
@@ -173,8 +174,7 @@ fn latest() -> Result<Release, String> {
     }
     // The system's curl rather than a networking library, for one small request a day.
     // `-q`: whatever is in the user's own .curlrc doesn't apply.
-    let curl = if cfg!(target_os = "macos") { "/usr/bin/curl" } else { "curl" };
-    let out = Command::new(curl)
+    let out = Command::new(system::CURL)
         .args(["-q", "-fsS", "--proto", "=https", "--max-time", "15", "--max-filesize", "1000000"])
         .args(["-A", "GrabThat", "-H", "Accept: application/vnd.github+json", LATEST])
         .output()
@@ -209,21 +209,12 @@ fn is_newer(latest: &str, current: &str) -> bool {
 
 /// A new issue on GitHub with the versions filled in. Nothing is sent until the user posts it.
 pub fn bug_report_url(app: &AppHandle) -> Result<String, String> {
-    report_url(&app.package_info().version.to_string(), &system())
+    report_url(&app.package_info().version.to_string(), &system::name())
 }
 
 fn report_url(version: &str, system: &str) -> Result<String, String> {
     let body = format!("**What happened?**\n\n\n**What did you expect?**\n\n\n**How can we make it happen again?**\n1. \n\n---\nGrabThat {version}, {system}");
     tauri::Url::parse_with_params(&format!("{GITHUB}/issues/new"), &[("body", body)]).map(Into::into).map_err(err)
-}
-
-/// "macOS 15.2".
-fn system() -> String {
-    #[cfg(target_os = "macos")]
-    if let Ok(out) = Command::new("/usr/bin/sw_vers").arg("-productVersion").output() {
-        return format!("macOS {}", String::from_utf8_lossy(&out.stdout).trim());
-    }
-    std::env::consts::OS.to_string()
 }
 
 #[cfg(test)]

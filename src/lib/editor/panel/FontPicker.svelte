@@ -1,6 +1,7 @@
 <script lang="ts">
   // The font menu: GrabThat's own eight, the ones used lately, then every font on the Mac, each
   // in its own look. Only the rows in sight are made, so it opens at once however many there are.
+  import { names } from "../../names";
   import { FONTS, fontCss, fontName } from "../doc";
   import { fonts } from "../fonts.svelte";
   import { untrack } from "svelte";
@@ -104,7 +105,7 @@
           {/each}
         </div>
       {:else}
-        <p class="none">No font by that name on this Mac.</p>
+        <p class="none">No font by that name on this {names.computer}.</p>
       {/if}
     </div>
   {/snippet}

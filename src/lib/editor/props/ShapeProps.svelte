@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keys } from "../../platform";
   import Bar from "./Bar.svelte";
   import Opacity from "./Opacity.svelte";
   import Seg from "./Seg.svelte";
@@ -20,5 +21,5 @@
     <Opacity {ed} />
   </div>
   <Seg {ed} label="Outline style" key="dash" options={DASHES} />
-  {#if ed.st.vals.shape === "polygon" && !ed.st.selected}<p class="note">Click each corner. Double-click, press Return or click the first corner to finish.</p>{/if}
+  {#if ed.st.vals.shape === "polygon" && !ed.st.selected}<p class="note">{keys("Click each corner. Double-click, press Return or click the first corner to finish.")}</p>{/if}
 {/if}

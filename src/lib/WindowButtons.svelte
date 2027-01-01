@@ -1,6 +1,6 @@
 <script lang="ts">
   // Minimize, maximize and close for Windows and Linux, where the window has no title bar of
-  // its own. On a Mac the system draws its buttons over the top left of the bar.
+  // its own: the right end of the title strip. On a Mac the system draws its own at the left.
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { os } from "./platform";
 
@@ -44,7 +44,7 @@
     outline-offset: -2px;
   }
   .windows {
-    margin: 0 -14px 0 4px; /* to the window's edge */
+    margin: 0 -12px 0 6px; /* to the window's edge */
   }
   .windows button {
     width: 46px;

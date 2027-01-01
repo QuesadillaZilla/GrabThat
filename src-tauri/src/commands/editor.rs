@@ -6,10 +6,7 @@ use tauri::AppHandle;
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{editor, ocr, pasted};
-#[cfg(target_os = "macos")]
-use crate::{macos, menu};
-#[cfg(target_os = "macos")]
+use crate::{editor, menu, ocr, pasted, platform};
 use crate::util::err;
 
 /// Writes a capture without edits to a file to drag, like `card_drag`, or to `print`.
@@ -99,10 +96,7 @@ pub async fn picture_image(app: AppHandle, id: String) -> Result<Response, Strin
 /// Changes whenever something is copied, so the editor knows if its own copy is the latest.
 #[tauri::command]
 pub fn clipboard_count() -> i64 {
-    #[cfg(target_os = "macos")]
-    return macos::clipboard_count();
-    #[cfg(not(target_os = "macos"))]
-    0
+    crate::platform::clipboard::count()
 }
 
 /// The editor says whether quitting now would lose edits.
@@ -155,27 +149,20 @@ pub async fn open_picture_link(app: AppHandle, url: String) -> Result<(), String
     Ok(())
 }
 
-/// The font families on this Mac, by name. Those starting with a dot are the system's own.
-#[cfg(target_os = "macos")]
+/// The font families on this computer, by name.
 #[tauri::command]
 pub fn font_families() -> Result<Vec<String>, String> {
-    let mtm = objc2::MainThreadMarker::new().ok_or("Fonts are listed on the main thread")?;
-    let all = objc2_app_kit::NSFontManager::sharedFontManager(mtm).availableFontFamilies();
-    let mut names: Vec<String> = all.iter().map(|n| n.to_string()).filter(|n| !n.starts_with('.')).collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    Ok(names)
+    platform::system::fonts()
 }
 
 /// What the editor window has to work on, for the menu bar.
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn menu_state(app: AppHandle, has: menu::Has) {
     menu::set_has(&app, has);
 }
 
 /// An Edit menu item the page left to the text field in use.
-#[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn edit_native(app: AppHandle, what: String) -> Result<(), String> {
-    app.run_on_main_thread(move || macos::edit_native(&what)).map_err(err)
+    app.run_on_main_thread(move || platform::app::edit_native(&what)).map_err(err)
 }

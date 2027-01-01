@@ -12,11 +12,12 @@ import { onEvent } from "./events";
 export type CursorName = Exclude<Tool, "words" | "stack"> | "wand" | "item" | "resize" | "turn" | "hand";
 export type CursorStyle = "default" | "cross" | "pixel" | "mac";
 
-export const CURSOR_STYLES: { id: CursorStyle; label: string; note: string }[] = [
+export const CURSOR_STYLES: { id: CursorStyle; label: string; note?: string }[] = [
   { id: "default", label: "Default", note: "The toolbar's icons, in bold" },
   { id: "cross", label: "Cross", note: "A fine cross to aim with" },
   { id: "pixel", label: "Pixel", note: "Like the first Macs" },
-  { id: "mac", label: "Standard", note: "The Mac's own pointer" },
+  // Nothing is drawn for it: the system shows its own. Its id is from when that was only the Mac.
+  { id: "mac", label: "System pointer" },
 ];
 
 const KEY = "grabthat.cursors";
@@ -231,7 +232,7 @@ function pixel(name: CursorName, look: StepLook, angle: number): Drawn {
   return { art: `<g shape-rendering="crispEdges">${[...edge].map((at) => box(at, "#fff")).join("")}${[...grid].map(([at, c]) => box(at, paint[c])).join("")}</g>${over}`, x, y };
 }
 
-/** The Mac's own, for what they already have one for. */
+/** The system's own, for what it already has one for. */
 function macs(name: CursorName, angle: number): string {
   if (name === "resize") return ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"][(Math.round(angle / 45) + 4) % 4];
   return name === "turn" || name === "hand" ? "grab" : "default";

@@ -26,6 +26,7 @@
   // capture is already in the Library, so nothing here can lose one. The card goes by itself, and
   // waits while the pointer is on it. Text and failures have CardNote.svelte instead,
   // which shares the styles marked :global here.
+  import { fileName } from "./paths";
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import { pngUrl } from "./blobUrl";
@@ -38,6 +39,8 @@
   import { CARD_POSES, poseStyle } from "./pile";
   import PilePicture from "./PilePicture.svelte";
   import { still } from "./motion";
+  import { rightish } from "./platform";
+  import { Pointed } from "./pointed.svelte";
 
   type Item = { id: number; w: number; h: number; scale: number; app: string; src: string | null; gone: boolean; /** Seconds from when it arrives until it glows; 0 once it has. */ glow: number };
 
@@ -81,6 +84,10 @@
   let dragging = $state(false);
   /** A button is at work, such as Save's window. */
   let busy = $state(false);
+  /** It has left the screen, or is about to. */
+  let away = $state(false);
+  let root = $state<HTMLElement>();
+  const pointed = new Pointed();
   let landTimer: ReturnType<typeof setTimeout> | undefined;
   let sayTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -94,12 +101,12 @@
 
   /** The countdown: how long it was and what's left. A new object starts it over. */
   let clock = $state.raw({ ms: ONE, left: ONE });
-  const held = $derived(hovering || capturing || dragging || busy || landing !== "no" || (!!note?.problem && !savedAs));
+  const held = $derived(away || hovering || capturing || dragging || busy || landing !== "no" || (!!note?.problem && !savedAs));
   $effect(() => {
     const c = clock;
     if (held) return;
     const since = Date.now();
-    const timer = setTimeout(dismiss, c.left);
+    const timer = setTimeout(ranOut, c.left);
     return () => {
       clearTimeout(timer);
       c.left = Math.max(0, c.left - (Date.now() - since));
@@ -119,6 +126,13 @@
     invoke("card_dismiss", { shown }).catch((e) => console.error("the card didn't close", e));
   }
 
+  /** Its time is up. The app remembers the pile for a while, so what's on it stays here too: the next
+   *  capture may bring it back. `gone` says when that's over. */
+  function ranOut() {
+    away = true;
+    invoke("card_dismiss", { shown, ranOut: true }).catch((e) => console.error("the card didn't close", e));
+  }
+
   function forget(list: Item[]) {
     for (const i of list) if (i.src) URL.revokeObjectURL(i.src);
   }
@@ -127,8 +141,12 @@
     invoke("card_taken", { shown: d.shown }).catch((e) => console.error("not said to be shown", e));
     if (d.shown === shown) return; // told twice
     shown = d.shown;
+    away = false;
     // The card is reused, and a hidden window gets no mouseleave.
-    if (!d.joins) hovering = onPile = false;
+    if (!d.joins) {
+      hovering = onPile = false;
+      pointed.at(null);
+    }
     busy = dragging = false;
     savedAs = problem = null;
     clearTimeout(sayTimer);
@@ -176,6 +194,23 @@
     else if (src) URL.revokeObjectURL(src);
   }
 
+  /** The card has left the screen and nothing can join it any more: nothing of the captures stays in
+   *  memory. */
+  function gone(what: number) {
+    if (what !== shown) return;
+    away = true;
+    clearTimeout(landTimer);
+    clearTimeout(sayTimer);
+    landing = "no";
+    pointed.at(null);
+    browse.reset();
+    forget(items);
+    items = [];
+    note = null;
+    if (thumb) URL.revokeObjectURL(thumb);
+    thumb = null;
+  }
+
   /** A capture on the card, or with null what Grab Text read. */
   const picture = (id: number | null) =>
     (id === null ? invoke<ArrayBuffer>("card_grabbed") : invoke<ArrayBuffer>("card_picture", { id })).then(pngUrl, (e) => {
@@ -207,7 +242,7 @@
       if (note) {
         if (shown !== mine) return;
         if (!saved) return dismiss();
-        savedAs = saved.split(/[\\/]/).pop() ?? saved;
+        savedAs = fileName(saved);
         return void restart(SAVED_FOR);
       }
       took(id, SAID[action]!, action === "save" ? SAVED_FOR : LEFT_FOR);
@@ -281,7 +316,7 @@
   /** Drag the front picture into another app or a folder, or the whole pile: from the squared-up
    *  one after Copy all, or from that button. */
   function drag(e: PointerEvent, all = !!done) {
-    if (e.button !== 0 || e.ctrlKey) return; // ⌃-click is a right-click, and never a drag
+    if (e.button !== 0 || rightish(e)) return; // never a drag
     const mine = shown;
     const ids = note ? [note.id] : all ? live.map((i) => i.id).reverse() : front ? [front.id] : [];
     if (!ids.length) return;
@@ -316,6 +351,8 @@
       onEvent<boolean>("card:hover", (on) => (hovering = on)),
       onEvent<boolean>("card:pile", (on) => (onPile = on)),
       onEvent<number>("card:edited", edited),
+      onEvent<number>("card:gone", gone),
+      onEvent<[number, number] | null>("card:pointer", (at) => pointed.at(at, root)),
       onEvent<boolean>("card:busy", (on) => (capturing = on)),
       onEvent<string>("card:key", (key) => keys && browse.nudge(key === "ArrowDown" || key === "ArrowRight" ? 1 : -1)),
     ];
@@ -332,7 +369,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions: hovering only holds the countdown -->
-<div class="card" onmouseenter={() => (hovering = true)} onmouseleave={() => (hovering = false)}>
+<div class="card" bind:this={root} role="group" aria-label="Latest capture" onmouseenter={() => (hovering = true)} onmouseleave={() => (hovering = false)}>
   {#if note}
     {#key run}<CardNote info={note} scanning={landing !== "no"} scanned={() => (landing = "no")} {thumb} {savedAs} {problem} {dragging} {busy} {act} {drag} {click} />{/key}
   {:else}
@@ -345,11 +382,11 @@
           style={done
             ? `transform:translate(${3 * live.indexOf(c)}px,${-5 * live.indexOf(c)}px) rotate(-3deg);opacity:${live.indexOf(c) < 4 ? 1 : 0};z-index:${Math.max(0, 4 - live.indexOf(c))}`
             : poseStyle(c.gone ? -1 : live.indexOf(c) - browse.pos, CARD_POSES)}
-          title={done ? `Click to edit the front one, or drag all ${done} into another app or a folder` : "Click to edit, or drag into another app or a folder"}
+          data-tip={done ? `Click to edit the front one, or drag all ${done} into another app or a folder` : "Click to edit, or drag into another app or a folder"}
           onpointerdown={(e) => drag(e)}
           onclick={click}
         >
-          {#if c.src}<span class="inside"><PilePicture src={c.src} w={c.w} h={c.h} perPoint={c.scale} cardW={168} cardH={104} seed={c.id} alt="Capture preview" /></span>{/if}
+          {#if c.src}<span class="inside"><PilePicture src={c.src} w={c.w} h={c.h} perPoint={c.scale} cardW={168} cardH={104} seed={c.id} alt={c !== front || done ? "" : live.length > 1 ? `Capture preview, the front one of ${live.length}` : "Capture preview"} /></span>{/if}
           {#if c.glow && c.id === newest}<NewGlow wait={c.glow} over={() => (c.glow = 0)} />{/if}
         </div>
       {/each}
@@ -358,7 +395,7 @@
 
     <div class="words" role="status">
       <b>{#if !said && (done || (copied && live.length < 2))}{@render icon("M5 12.5l5 5L19.5 7")}{/if}{title}</b>
-      {#if problem}<span class="problem" title={problem}>{problem}</span>
+      {#if problem}<span class="problem" data-tip={problem}>{problem}</span>
       {:else if done}<span>Ready to paste</span>
       {:else if front}
         {#if copied}<span>{live.length < 2 ? "Ready to paste" : "Latest is copied"}</span>{/if}
@@ -366,11 +403,11 @@
         {#if !copied}<span>{front.app}</span>{/if}
       {/if}
     </div>
-    <button class="close" aria-label="Dismiss" title="Dismiss" onclick={dismiss}><CloseX /></button>
+    <button class="close" aria-label="Dismiss" data-tip="Dismiss" onclick={dismiss}><CloseX /></button>
     <div class={["actions", { four: live.length > 1 && !done }]}>
       <button class="primary" disabled={busy} onclick={() => act("edit")}>{@render icon("M4 20l4-1 11-11-3-3L5 16z")}Edit</button>
       {#if live.length > 1 && !done}
-        <button disabled={busy} title="Click to copy them, or drag them all into another app or a folder" onclick={copyAll} onpointerdown={(e) => drag(e, true)}>
+        <button disabled={busy} data-tip="Click to copy them, or drag them all into another app or a folder" onclick={copyAll} onpointerdown={(e) => drag(e, true)}>
           {@render icon("M9 9h11v11H9zM5 15H4V4h11v1")}Copy all {live.length}
         </button>
       {/if}
@@ -382,6 +419,7 @@
     <div class="bar" hidden={!!note?.problem && !savedAs} aria-hidden="true"><div data-time class={["fill", { paused: held }]} style:animation-duration="{clock.ms}ms"></div></div>
   {/key}
 </div>
+{#if pointed.tip}<div class="tip" aria-hidden="true" style:left="{pointed.tip.x}px" style:top="{pointed.tip.y}px" {@attach pointed.fit}>{pointed.tip.text}</div>{/if}
 
 <style>
   :global(html[data-view="card"]),
@@ -400,7 +438,7 @@
     width: 344px;
     height: 138px;
     border-radius: 16px;
-    /* Behind it is macOS's own blur (place_glass in macos.rs), so what's on screen shows
+    /* Behind it is macOS's own blur (place_glass in platform/mac/card/slide.rs), so what's on screen shows
        through, frosted. */
     background: light-dark(rgba(248, 248, 250, 0.88), rgba(40, 40, 42, 0.84));
     box-shadow:
@@ -617,7 +655,8 @@
     background: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.11));
     transition: background 0.12s;
   }
-  .card :global(:is(.close, .actions button):hover) {
+  /* `data-over` (pointed.svelte.ts) in place of :hover, which a page only has while its app is active. */
+  .card :global(:is(.close, .actions button)[data-over]) {
     background: light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.18));
   }
   .card :global(.close) {
@@ -652,8 +691,25 @@
     background: light-dark(rgba(30, 140, 255, 0.34), rgba(30, 140, 255, 0.46));
     font-weight: 600;
   }
-  .card :global(.actions .primary:hover) {
+  .card :global(.actions .primary[data-over]) {
     background: light-dark(rgba(30, 140, 255, 0.44), rgba(30, 140, 255, 0.58));
+  }
+  .tip {
+    position: fixed;
+    z-index: 20;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: 232px;
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: light-dark(#f6f6f8, #3a3a3d);
+    box-shadow:
+      0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.22)),
+      0 2px 6px rgba(0, 0, 0, 0.22);
+    color: light-dark(#1d1d1f, #f2f2f7);
+    font: 11px/14px -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-wrap: anywhere;
+    pointer-events: none;
   }
   .bar {
     position: absolute;

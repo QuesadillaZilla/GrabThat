@@ -1,5 +1,7 @@
 //! Small helpers shared across modules.
 
+use image::RgbaImage;
+
 /// Turns any error into the plain message commands hand back to the frontend.
 pub fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -10,6 +12,21 @@ pub fn err(e: impl std::fmt::Display) -> String {
 pub fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     let s = (max_w as f64 / w as f64).min(max_h as f64 / h as f64).min(1.0);
     (((w as f64 * s).round() as u32).max(1), ((h as f64 * s).round() as u32).max(1))
+}
+
+/// The box (x, y, width, height) around the fully opaque pixels (the window without its
+/// shadow), or None if there are none.
+pub fn opaque_box(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for (x, y, p) in img.enumerate_pixels() {
+        if p[3] == 255 {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+    }
+    (x0 <= x1).then(|| (x0, y0, x1 - x0 + 1, y1 - y0 + 1))
 }
 
 #[cfg(test)]

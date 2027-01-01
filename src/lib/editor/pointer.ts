@@ -12,7 +12,7 @@ import { inStack, joined, levels, square, stacked } from "./stack";
 import { isGap } from "./stackGap";
 import { freeSelection, inMask, snapRect } from "./selection";
 import { itemMenu, pictureMenu } from "./itemMenu";
-import { adds, cmd, os } from "../platform";
+import { adds, cmd, rightish } from "../platform";
 import type { Sel } from "./state.svelte";
 import type { Ed } from "./ed.svelte";
 
@@ -247,7 +247,7 @@ export class Pointer {
     queueMicrotask(() => this.ghost(this.drawing ? null : this.pointer()));
     const { st, s, scene, areaTool, text } = this.ed;
     this.held = this.#grip = null;
-    if (e.evt.button !== 0 || (os === "mac" && e.evt.ctrlKey) || !st.info || st.textEdit || st.spaceHeld) return;
+    if (e.evt.button !== 0 || rightish(e.evt) || !st.info || st.textEdit || st.spaceHeld) return;
     // Handles and the transformer handle their own drags.
     if (e.target !== scene.stage && e.target.getLayer() === scene.uiLayer) return;
     const p = this.pointer();

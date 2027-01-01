@@ -1,7 +1,7 @@
 // Keyboard shortcuts. One table, read top to bottom: the first entry that matches a key press
 // handles it (so an entry for ⌘X with something selected comes before ⌘X with a marquee).
 
-import { cmd } from "../platform";
+import { cmd, os } from "../platform";
 import { ws } from "../viewState.svelte";
 import { scanRedact } from "./redactScan.svelte";
 import type { Ed } from "./ed.svelte";
@@ -35,6 +35,7 @@ const RULES: Rule[] = [
   { key: DELETE, when: (ed) => ed.st.tool === "cut" && ed.st.cutOpts.pick >= 0, run: (ed) => ed.cutTool.remove(ed.st.cutOpts.pick) },
   { key: "Escape", when: (ed) => ed.st.tool === "cut" && ed.st.cutOpts.pick >= 0, run: (ed) => ed.cutTool.pick(-1) },
   { key: "z", mod: true, run: (ed, e) => (e.shiftKey ? ed.s.redo() : ed.s.undo()) },
+  ...(os === "mac" ? [] : [{ key: "y", mod: true, run: (ed: Ed) => ed.s.redo() }]),
   { key: "r", mod: true, shift: true, run: (ed) => scanRedact(ed) },
   { key: "c", mod: true, when: (ed) => ed.st.tool === "words" && !!ed.words.selected, run: (ed) => ed.words.copy() },
   { key: "c", mod: true, run: (ed) => ed.areaTool.copy() },

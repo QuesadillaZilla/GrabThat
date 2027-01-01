@@ -270,14 +270,11 @@ pub(super) fn end_fold(app: &AppHandle) {
 
 /// The countdown and its frame can draw but not be seen, or are shown. Main thread.
 fn unseen(app: &AppHandle, on: bool) {
-    #[cfg(target_os = "macos")]
     for label in [FRAME_LABEL, COUNTDOWN_LABEL] {
-        if let Some(ns) = app.get_webview_window(label).and_then(|w| w.ns_window().ok()) {
-            crate::macos::unseen(ns, on);
+        if let Some(w) = app.get_webview_window(label) {
+            crate::platform::desktop::unseen(&w, on);
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, on);
 }
 
 /// Clears both windows, which have to be on screen for it, so they don't open on this again.

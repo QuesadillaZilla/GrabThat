@@ -6,9 +6,7 @@ use std::sync::Arc;
 use tauri::AppHandle;
 
 use crate::shortcuts::Action;
-use crate::{capture, editor, panel, windows};
-#[cfg(target_os = "macos")]
-use crate::scroll;
+use crate::{capture, editor, panel, scroll, windows};
 
 /// Starts a timed capture on a background thread (the countdown sleeps between ticks).
 pub fn timed(app: &AppHandle, secs: u32, what: capture::Timed) {
@@ -67,19 +65,10 @@ fn region(app: &AppHandle) -> Result<(), String> {
 
 /// Finishes the scrolling capture in progress. False if there is none.
 fn finish_scrolling(app: &AppHandle) -> bool {
-    #[cfg(target_os = "macos")]
-    return scroll::control(app, "done");
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = app;
-        false
-    }
+    scroll::control(app, "done")
 }
 
 /// Starts a scrolling capture, or finishes the one in progress.
 fn scrolling(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
     run_capture(app, scroll::start_or_finish);
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
 }

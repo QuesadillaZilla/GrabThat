@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 
 use crate::capture::{self, CaptureState, Display, FRAME_LABEL};
+use crate::platform::capture as platform;
 use crate::stitch::{Step, Stitcher};
 
 pub const SCROLL_LABEL: &str = "scroll";
@@ -57,6 +58,40 @@ struct Status {
 /// Esc cancels while a scrolling capture runs. It is only registered during one.
 pub fn cancel_key() -> Shortcut {
     Shortcut::new(None, Code::Escape)
+}
+
+/// Return, and Enter on a number pad, finish it.
+const FINISH_KEYS: [Code; 2] = [Code::Enter, Code::NumpadEnter];
+
+pub fn is_finish_key(pressed: &Shortcut) -> bool {
+    FINISH_KEYS.iter().any(|&code| *pressed == Shortcut::new(None, code))
+}
+
+/// Holds the finish keys while a scrolling capture films, and lets go of them when dropped.
+struct FinishKeys<'a> {
+    app: &'a AppHandle,
+    held: bool,
+}
+
+impl FinishKeys<'_> {
+    fn hold(&mut self, on: bool) {
+        if self.held == on {
+            return;
+        }
+        self.held = on;
+        for code in FINISH_KEYS {
+            let (key, keys) = (Shortcut::new(None, code), self.app.global_shortcut());
+            if let Err(e) = if on { keys.register(key) } else { keys.unregister(key) } {
+                log::warn!("{code:?} for the scrolling capture (on: {on}): {e}");
+            }
+        }
+    }
+}
+
+impl Drop for FinishKeys<'_> {
+    fn drop(&mut self) {
+        self.hold(false);
+    }
 }
 
 /// The menus: starts choosing an area, or finishes the scrolling capture in progress.
@@ -144,7 +179,7 @@ fn film(
     // out the GrabThat windows it finds.
     std::thread::sleep(Duration::from_millis(200));
 
-    let grabber = crate::sck::AreaGrabber::new(display.id, (x - display.x, y - display.y, w, h), pw, ph)?;
+    let grabber = platform::AreaGrabber::new(display.id, (x - display.x, y - display.y, w, h), pw, ph)?;
     let max_rows = MAX_ROWS.min(MAX_PIXELS / pw as usize);
     let mut st = Stitcher::new(&grabber.grab()?, (SCROLL_BAR * display.scale) as u32, max_rows);
 
@@ -153,7 +188,10 @@ fn film(
     let mut slowest = Duration::ZERO;
     let mut auto = AutoScroll::new((x + w / 2.0, y + h / 2.0), h);
     let mut was_auto = false;
+    let mut finish = FinishKeys { app, held: false };
     loop {
+        // Not while it asks about Accessibility: Return belongs to the password then.
+        finish.hold(status.ask.is_none());
         match ctl.stop.load(Ordering::Relaxed) {
             RUNNING => {}
             CANCELLED => return Ok(None),
@@ -161,7 +199,7 @@ fn film(
         }
         if status.ask.is_some() {
             // Nothing is filmed meanwhile: System Settings may be over the area.
-            let next = answered(&status, ctl.answer.swap(0, Ordering::Relaxed), crate::macos::can_post_events());
+            let next = answered(&status, ctl.answer.swap(0, Ordering::Relaxed), platform::can_post_events());
             if next != status {
                 if next.ask == Some("waiting") {
                     crate::website::ask();
@@ -206,7 +244,7 @@ fn film(
         let on = ctl.auto.load(Ordering::Relaxed);
         if on && !was_auto {
             next.note = None;
-            if crate::macos::can_post_events() {
+            if platform::can_post_events() {
                 auto.start();
             } else {
                 ctl.auto.store(false, Ordering::Relaxed);
@@ -294,13 +332,13 @@ impl AutoScroll {
 
     fn start(&mut self) {
         // The scroll goes to whatever is under the pointer, which is on the panel's button now.
-        crate::macos::move_cursor(self.at.0, self.at.1);
+        platform::move_cursor(self.at.0, self.at.1);
         *self = AutoScroll { step: self.step, ..Self::new(self.at, 0.0) };
         self.post();
     }
 
     fn post(&mut self) {
-        crate::macos::scroll_down(self.at.0, self.at.1, self.step);
+        platform::scroll_down(self.at.0, self.at.1, self.step);
         self.last_post = Instant::now();
         self.settled = 0;
     }
@@ -361,9 +399,9 @@ mod tests {
         let m = xcap::Monitor::all().unwrap().into_iter().find(|m| m.is_primary().unwrap()).unwrap();
         let scale = m.scale_factor().unwrap() as f64;
         let (pw, ph) = ((a[2] * scale) as u32, (a[3] * scale) as u32);
-        let g = crate::sck::AreaGrabber::new(m.id().unwrap(), (a[0], a[1], a[2], a[3]), pw, ph).unwrap();
+        let g = platform::AreaGrabber::new(m.id().unwrap(), (a[0], a[1], a[2], a[3]), pw, ph).unwrap();
         let mut st = Stitcher::new(&g.grab().unwrap(), (SCROLL_BAR * scale) as u32, MAX_ROWS);
-        println!("may send scroll events: {}", crate::macos::can_post_events());
+        println!("may send scroll events: {}", platform::can_post_events());
         let mut auto = var("GRABTHAT_AUTO").map(|_| AutoScroll::new((a[0] + a[2] / 2.0, a[1] + a[3] / 2.0), a[3]));
         if let Some(a) = &mut auto {
             a.post(); // without moving the pointer

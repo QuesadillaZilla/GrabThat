@@ -295,7 +295,7 @@ pub fn file_stem(template: &str, app_name: &str, when: chrono::DateTime<chrono::
     // No folder separators or characters Finder shows oddly; no leading dots (hidden files).
     let clean: String = filled.chars().map(|c| if "/:\\\n\r\t".contains(c) { '-' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    let clean = clean.trim_start_matches('.').trim().to_string();
+    let clean = crate::platform::files::allowed_name(clean.trim_start_matches('.').trim().to_string());
     if clean.is_empty() { "GrabThat".into() } else { clean }
 }
 

@@ -2,6 +2,7 @@
 // (docs/MENU-AND-CARD-SPEC.md, "Scrolling and keys"). The pile has one continuous position, so
 // the cards follow the fingers, and it always comes to rest on a whole card.
 import { still } from "./motion";
+import { os } from "./platform";
 
 /** Points of scrolling, and of dragging a finger, to one card. */
 const PER_CARD = 92;
@@ -145,7 +146,8 @@ export class Browse {
   wheel = (e: WheelEvent) => {
     e.preventDefault();
     // Fingers down is older, whichever way the Mac is set to scroll. Safari's engine says which.
-    const natural = (e as WheelEvent & { webkitDirectionInvertedFromDevice?: boolean }).webkitDirectionInvertedFromDevice ?? true;
+    // Elsewhere it's a mouse wheel turned toward you.
+    const natural = (e as WheelEvent & { webkitDirectionInvertedFromDevice?: boolean }).webkitDirectionInvertedFromDevice ?? os === "mac";
     const by = (e.deltaMode === 1 ? e.deltaY * 20 : e.deltaY) * (natural ? -1 : 1);
     if (!by || this.#last() < 1) return;
     const now = performance.now();

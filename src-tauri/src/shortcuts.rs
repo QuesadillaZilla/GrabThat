@@ -13,6 +13,7 @@ use tauri::menu::IconMenuItem;
 use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
+use crate::platform::words;
 use crate::settings::SettingsState;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,7 +133,7 @@ pub fn rows(app: &AppHandle) -> Vec<Row> {
 
 /// The action's shortcut as text, "⌃⇧1", if it has one.
 pub fn text(app: &AppHandle, a: Action) -> Option<String> {
-    chosen(app, a).map(|s| keys(&s).concat())
+    chosen(app, a).map(|s| written(&s))
 }
 
 /// The action behind a pressed shortcut.
@@ -197,11 +198,10 @@ pub fn set(app: &AppHandle, a: Action, accel: &str) -> Result<(), String> {
         let s: Shortcut = accel.parse().map_err(|_| "That key can't be used in a shortcut.".to_string())?;
         allowed(&s)?;
         if let Some(other) = Action::ALL.into_iter().find(|o| *o != a && chosen(app, *o) == Some(s)) {
-            return Err(format!("{} is already used for {}.", keys(&s).concat(), other.shortcut_label()));
+            return Err(format!("{} is already used for {}.", written(&s), other.shortcut_label()));
         }
-        #[cfg(target_os = "macos")]
-        if used_by_macos(&s) {
-            return Err(format!("macOS uses {}. You can switch it off in System Settings › Keyboard.", keys(&s).concat()));
+        if crate::platform::shortcuts::used_by_system(&s) {
+            return Err(words::used_by_system(&written(&s)));
         }
         s.to_string()
     };
@@ -216,7 +216,7 @@ pub fn reset(app: &AppHandle, a: Option<Action>) -> Result<(), String> {
     if let Some(a) = a {
         let d = a.default();
         if let Some(other) = Action::ALL.into_iter().find(|o| *o != a && d.is_some() && chosen(app, *o) == d) {
-            return Err(format!("{} is already used for {}.", keys(&d.unwrap()).concat(), other.shortcut_label()));
+            return Err(format!("{} is already used for {}.", written(&d.unwrap()), other.shortcut_label()));
         }
     }
     app.state::<SettingsState>().update(|d| match a {
@@ -240,28 +240,34 @@ fn allowed(s: &Shortcut) -> Result<(), String> {
         return Ok(());
     }
     if !s.mods.intersects(Modifiers::CONTROL | Modifiers::SUPER) {
-        return Err("Add ⌃ or ⌘, so it doesn't get in the way of typing.".into());
+        return Err(words::NEEDS_MORE.into());
     }
     if s.mods == Modifiers::SUPER {
-        return Err("Add ⌃, ⌥ or ⇧. Other apps use ⌘ with a single key.".into());
+        return Err(words::TOO_COMMON.into());
     }
     Ok(())
 }
 
-/// The symbols for a shortcut, in the order macOS shows them.
+/// A shortcut in one piece, such as ⇧⌘1 or Ctrl+Shift+1.
+fn written(s: &Shortcut) -> String {
+    keys(s).join(words::BETWEEN)
+}
+
+/// The keys of a shortcut, as the system writes them and in the order macOS shows them.
 fn keys(s: &Shortcut) -> Vec<String> {
-    let mut out: Vec<String> = [(Modifiers::CONTROL, "⌃"), (Modifiers::ALT, "⌥"), (Modifiers::SHIFT, "⇧"), (Modifiers::SUPER, "⌘")]
+    let mut out: Vec<String> = [Modifiers::CONTROL, Modifiers::ALT, Modifiers::SHIFT, Modifiers::SUPER]
         .into_iter()
+        .zip(words::MODIFIERS)
         .filter(|(m, _)| s.mods.contains(*m))
         .map(|(_, t)| t.to_string())
         .collect();
     let k = s.key.to_string();
     let name = match k.as_str() {
         "Space" => "Space",
-        "Enter" => "↩",
-        "Tab" => "⇥",
-        "Backspace" => "⌫",
-        "Delete" => "⌦",
+        "Enter" => words::ENTER,
+        "Tab" => words::TAB,
+        "Backspace" => words::BACKSPACE,
+        "Delete" => words::DELETE,
         "ArrowUp" => "↑",
         "ArrowDown" => "↓",
         "ArrowLeft" => "←",
@@ -283,49 +289,6 @@ fn keys(s: &Shortcut) -> Vec<String> {
     out
 }
 
-/// Whether macOS has this shortcut switched on for itself (screenshots, Spotlight, Spaces…).
-#[cfg(target_os = "macos")]
-fn used_by_macos(s: &Shortcut) -> bool {
-    let Some(code) = virtual_key(s.key) else { return false };
-    let carbon = [(Modifiers::SUPER, 1 << 8), (Modifiers::SHIFT, 1 << 9), (Modifiers::ALT, 1 << 11), (Modifiers::CONTROL, 1 << 12)];
-    let mods = carbon.iter().filter(|(m, _)| s.mods.contains(*m)).map(|(_, b)| b).sum::<i64>();
-    crate::macos::system_shortcuts().contains(&(code, mods))
-}
-
-/// macOS's number for a key.
-#[cfg(target_os = "macos")]
-fn virtual_key(c: Code) -> Option<i64> {
-    use Code::*;
-    // In order from 0; Escape stands in for codes with no key we can use.
-    const LOW: [Code; 52] = [
-        KeyA, KeyS, KeyD, KeyF, KeyH, KeyG, KeyZ, KeyX, KeyC, KeyV, Escape, KeyB, KeyQ, KeyW, KeyE, KeyR, KeyY, KeyT, Digit1, Digit2,
-        Digit3, Digit4, Digit6, Digit5, Equal, Digit9, Digit7, Minus, Digit8, Digit0, BracketRight, KeyO, KeyU, BracketLeft, KeyI, KeyP,
-        Enter, KeyL, KeyJ, Quote, KeyK, Semicolon, Backslash, Comma, Slash, KeyN, KeyM, Period, Tab, Space, Backquote, Backspace,
-    ];
-    if c == Escape {
-        return None;
-    }
-    LOW.iter().position(|k| *k == c).map(|i| i as i64).or(match c {
-        F1 => Some(0x7a),
-        F2 => Some(0x78),
-        F3 => Some(0x63),
-        F4 => Some(0x76),
-        F5 => Some(0x60),
-        F6 => Some(0x61),
-        F7 => Some(0x62),
-        F8 => Some(0x64),
-        F9 => Some(0x65),
-        F10 => Some(0x6d),
-        F11 => Some(0x67),
-        F12 => Some(0x6f),
-        ArrowLeft => Some(0x7b),
-        ArrowRight => Some(0x7c),
-        ArrowDown => Some(0x7d),
-        ArrowUp => Some(0x7e),
-        _ => None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,11 +298,15 @@ mod tests {
     }
 
     #[test]
-    fn shown_the_way_macos_shows_them() {
-        assert_eq!(keys(&s("shift+control+Digit1")).concat(), "⌃⇧1");
-        assert_eq!(keys(&s("super+alt+KeyK")).concat(), "⌥⌘K");
-        assert_eq!(keys(&s("control+ArrowUp")).concat(), "⌃↑");
-        assert_eq!(keys(&s("F6")).concat(), "F6");
+    fn shown_with_the_systems_own_names_in_its_order() {
+        let [control, alt, shift, main] = crate::platform::words::MODIFIERS;
+        assert_eq!(keys(&s("shift+control+Digit1")), [control, shift, "1"]);
+        assert_eq!(keys(&s("super+alt+KeyK")), [alt, main, "K"]);
+        assert_eq!(keys(&s("control+ArrowUp")), [control, "↑"]);
+        assert_eq!(keys(&s("F6")), ["F6"]);
+        if cfg!(target_os = "macos") {
+            assert_eq!([control, alt, shift, main].concat(), "⌃⌥⇧⌘");
+        }
     }
 
     #[test]
@@ -369,24 +336,6 @@ mod tests {
         // Even one saved by an older version.
         for a in [Action::Window, Action::Full, Action::Scroll, Action::Text, Action::Timed] {
             assert_eq!((choose(a, None), choose(a, Some("control+shift+Digit2"))), (None, None));
-        }
-    }
-
-    /// Depends on this Mac's keyboard settings: cargo test -- --ignored --nocapture macos_list
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore]
-    fn macos_list_is_readable() {
-        let all = crate::macos::system_shortcuts();
-        println!("{} on; ⇧⌘3: {}, ⌘Space: {}, ⌃⇧1: {}", all.len(), used_by_macos(&s("super+shift+Digit3")), used_by_macos(&s("super+Space")), used_by_macos(&s("control+shift+Digit1")));
-        assert!(!all.is_empty());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn key_numbers_match_macos() {
-        for (c, n) in [(Code::KeyA, 0), (Code::KeyB, 0x0b), (Code::Digit5, 0x17), (Code::Space, 0x31), (Code::Backspace, 0x33), (Code::F12, 0x6f)] {
-            assert_eq!(virtual_key(c), Some(n));
         }
     }
 }

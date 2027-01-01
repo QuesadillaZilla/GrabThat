@@ -54,14 +54,7 @@ fn float(app: &AppHandle, img: Arc<RgbaImage>, rect: (f64, f64, f64, f64)) -> Re
         .inner_size(w.max(40.0), h.max(40.0))
         .build()
         .map_err(err)?;
-    #[cfg(target_os = "macos")]
-    {
-        let ns = win.ns_window().map_err(err)? as usize;
-        app.run_on_main_thread(move || crate::macos::make_floating_panel(ns as *mut _))
-            .map_err(err)?;
-    }
-    let _ = win;
-    Ok(())
+    crate::platform::desktop::float(app, &win).map_err(err)
 }
 
 pub fn pin_png(app: &AppHandle, label: &str) -> Result<Vec<u8>, String> {

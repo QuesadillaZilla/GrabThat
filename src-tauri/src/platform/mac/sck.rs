@@ -18,6 +18,8 @@ use objc2_screen_capture_kit::{
     SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
 };
 
+use crate::util::opaque_box;
+
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn message(error: *mut NSError) -> String {
@@ -336,21 +338,6 @@ fn corners_of(img: &RgbaImage) -> [f64; 4] {
     })
 }
 
-/// The box (x, y, width, height) around the fully opaque pixels (the window without its
-/// shadow), or None if there are none.
-pub fn opaque_box(img: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
-    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
-    for (x, y, p) in img.enumerate_pixels() {
-        if p[3] == 255 {
-            x0 = x0.min(x);
-            y0 = y0.min(y);
-            x1 = x1.max(x);
-            y1 = y1.max(y);
-        }
-    }
-    (x0 <= x1).then(|| (x0, y0, x1 - x0 + 1, y1 - y0 + 1))
-}
-
 /// Copies an 8-bit CGImage into a tightly packed RGBA buffer. With `keep_alpha` the
 /// transparency is kept (window shadows); otherwise the image is made opaque.
 fn to_rgba(image: &CGImage, keep_alpha: bool) -> Result<RgbaImage, String> {
@@ -424,7 +411,7 @@ mod tests {
     #[test]
     #[ignore]
     fn measures_windows() {
-        for w in crate::macos::list_windows().iter().take(8) {
+        for w in crate::platform::desktop::list_windows().iter().take(8) {
             let t = std::time::Instant::now();
             println!("{:>5.0}x{:<5.0} {:<20} {:?} {} ms", w.w, w.h, w.app, super::window_corners(w.id), t.elapsed().as_millis());
         }
@@ -438,7 +425,7 @@ mod tests {
     fn captures_front_window() {
         // Set GRABTHAT_OUT to a folder to also save the images.
         let out = std::env::var("GRABTHAT_OUT").ok().map(std::path::PathBuf::from);
-        let wins = crate::macos::list_windows();
+        let wins = crate::platform::desktop::list_windows();
         for w in wins.iter().take(6) {
             println!("{:>6} {:>5.0},{:>5.0} {:>5.0}x{:<5.0} {} — {}", w.id, w.x, w.y, w.w, w.h, w.app, w.title);
         }

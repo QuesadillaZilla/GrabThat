@@ -10,6 +10,7 @@ use tauri::menu::{HELP_SUBMENU_ID, IconMenuItem, IsMenuItem, Menu, MenuItem, Pre
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::editor::{self, EDITOR_LABEL};
+use crate::platform::{CAN, words};
 use crate::shortcuts::{self, Action};
 
 const PAGE: &str = "page:";
@@ -31,6 +32,8 @@ enum Needs {
     Element,
     Chosen,
     Either,
+    /// It isn't possible on this system.
+    Never,
 }
 
 #[derive(Default)]
@@ -167,13 +170,12 @@ pub fn build(app: &AppHandle, capture: &CaptureItems) -> tauri::Result<Menu<Wry>
             &when(Needs::Capture, "save-as", "Save Project As…", Some("Cmd+Shift+S"))?,
             &when(Needs::Capture, "export", "Export Image…", Some("Cmd+E"))?,
             &sep()?,
-            &when(Needs::Either, "share", "Share…", None)?,
-            &when(Needs::Either, "print", "Print…", Some("Cmd+P"))?,
-            &when(Needs::Either, "reveal", "Show in Finder", None)?,
+            &when(if CAN.share { Needs::Either } else { Needs::Never }, "share", "Share…", None)?,
+            &when(if CAN.print { Needs::Either } else { Needs::Never }, "print", "Print…", Some("Cmd+P"))?,
+            &when(Needs::Either, "reveal", words::REVEAL, None)?,
             &plain("folder", "Show Captures Folder", None)?,
             &sep()?,
-            // Its shortcut is only written, not bound: ⌘⌫ also deletes a line while typing.
-            &when(Needs::Chosen, "trash", "Move to Trash\t⌘⌫", None)?,
+            &when(Needs::Chosen, "trash", words::MOVE_TO_TRASH, None)?,
             &sep()?,
             &PredefinedMenuItem::close_window(app, None)?,
         ],
@@ -260,6 +262,7 @@ fn allowed(needs: Needs, has: Has) -> bool {
         Needs::Element => has.element,
         Needs::Chosen => has.chosen,
         Needs::Either => has.capture || has.chosen,
+        Needs::Never => false,
     }
 }
 
@@ -308,8 +311,9 @@ pub fn chose(app: &AppHandle, id: &str) -> bool {
         "new" => editor::show_new(app),
         "find" => crate::windows::show_library(app),
         "editor" => editor::show_view(app, editor::View::Editor),
+        // Copy, paste and the like, in a text field. Elsewhere the page's own keys do that.
         _ => {
-            crate::macos::edit_native(what);
+            crate::platform::app::edit_native(what);
             Ok(())
         }
     };

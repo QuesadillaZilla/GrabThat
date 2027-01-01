@@ -1,5 +1,6 @@
-//! The corner card, drawn with no web page. What it does is in docs/MENU-AND-CARD-SPEC.md. The page
-//! it replaced, `Card.svelte`, is still there: start GrabThat with `GRABTHAT_RUST_CARD=0` for it.
+//! The corner card, drawn with no web page. What it does is in docs/MENU-AND-CARD-SPEC.md. Since 0.5.1
+//! the page's, `Card.svelte`, is used in its place, the same as on Windows. This one is here until that
+//! has been tried: start GrabThat with `GRABTHAT_RUST_CARD=1` for it.
 //!
 //! `capture/card.rs` still decides what's on the card and when a pile begins; this draws it, runs
 //! its countdown and takes the clicks. All of it lives on the main thread, which is all it can wait
@@ -7,6 +8,7 @@
 
 mod motion;
 mod paint;
+mod slide;
 mod view;
 
 use std::cell::RefCell;
@@ -24,15 +26,18 @@ use tauri::AppHandle;
 
 use crate::capture::{self, CaptureDone};
 use crate::commands::capture as commands;
-use crate::macos;
+use crate::dragout;
 use motion::{Browse, Ease, Pose};
+use super::panel::pointer_from_top_left;
 use paint::PIC;
 use view::{Color, Face, Window, at_once, rect};
+
+pub use slide::{glass, motion_off, page_in, page_out, stay_back};
 
 /// Whether this card is used instead of the page.
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("GRABTHAT_RUST_CARD").map_or(true, |v| v != "0"))
+    *ON.get_or_init(|| std::env::var("GRABTHAT_RUST_CARD").is_ok_and(|v| v == "1"))
 }
 
 const ONE: f64 = 5.0;
@@ -389,7 +394,7 @@ pub fn show(app: &AppHandle, done: CaptureDone, joins: bool, shown: u64, at: (f6
     std::thread::spawn(|| {
         // So the next capture's list of windows has the card in it, to leave out.
         std::thread::sleep(Duration::from_millis(400));
-        crate::sck::prefetch();
+        crate::platform::capture::prefetch();
     });
     watch(app, shown);
 }
@@ -435,7 +440,7 @@ pub fn dismiss(app: &AppHandle, shown: u64) {
         later(&app, move |c| {
             if c.shown == shown && !c.up {
                 c.win.panel.orderOut(None);
-                crate::sck::leave_out(0);
+                crate::platform::capture::leave_out(0);
                 // Nothing of the captures stays in memory.
                 at_once(|| c.empty());
             }
@@ -658,10 +663,10 @@ impl Card {
         // Up on screen: from the bottom left of the main one, to AppKit.
         let high = objc2_app_kit::NSScreen::screens(MainThreadMarker::new().unwrap()).firstObject().map_or(0.0, |s| s.frame().size.height);
         self.win.panel.setFrameOrigin(NSPoint::new(x, high - y - capture::CARD_WINDOW.1));
-        macos::slide_in(self.win.ns(), !joins);
+        slide::slide_in(self.win.ns(), !joins);
         self.up = true;
         self.win.panel.orderFrontRegardless();
-        crate::sck::leave_out(macos::window_number(self.win.ns()));
+        crate::platform::capture::leave_out(slide::window_number(self.win.ns()));
         self.wake();
         log::info!("the Rust card came up {} µs after it was asked", self.asked.elapsed().as_micros());
     }
@@ -1342,10 +1347,10 @@ impl Card {
         }
         let t = now();
         self.capturing = capturing;
-        self.pointer = macos::pointer_from_top_left(self.win.ns());
+        self.pointer = pointer_from_top_left(self.win.ns());
         let pile = !self.note.as_ref().is_some_and(|n| matches!(n.kind, "failed" | "error"));
         let over = self.pointer.is_some_and(|p| capture::over_card(p, pile));
-        let held = macos::left_button_down();
+        let held = crate::platform::desktop::left_button_down() == Some(true);
         if self.over != over && !(held && self.over) {
             self.over = over;
         }
@@ -1383,7 +1388,7 @@ impl Card {
         self.up = false;
         self.keys = false;
         stop_watching(&WATCHING, self.shown);
-        macos::slide_out(self.win.ns());
+        slide::slide_out(self.win.ns());
     }
 
     // ---- Doing things
@@ -1543,7 +1548,7 @@ impl Card {
         self.wake();
         let (app, shown) = (self.app.clone(), self.shown);
         std::thread::spawn(move || {
-            let files = crate::dragout::prepare_from_card(&app, &ids);
+            let files = dragout::prepare_from_card(&app, &ids);
             // The drag begins once the files are ready and the mouse has moved.
             loop {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -1575,7 +1580,7 @@ impl Card {
                 app.run_on_main_thread(move || {
                     let handle = CARD.with(|c| c.try_borrow().ok()?.as_ref().map(|c| Handle(c.win.view.clone())));
                     let Some(handle) = handle else { return };
-                    let _ = tx.send(crate::dragout::begin_from_card(&handle, files, over));
+                    let _ = tx.send(begin_drag(&handle, files, over));
                 })
                 .map_err(crate::util::err)?;
                 rx.recv().map_err(crate::util::err)?
@@ -1613,6 +1618,18 @@ impl raw_window_handle::HasWindowHandle for Handle {
 
 fn inside((x, y, w, h): (f64, f64, f64, f64), (px, py): (f64, f64)) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
+}
+
+/// Starts dragging files from the card, as `dragout::begin` does from a page. Main thread; `ended` is told whether another place
+/// took them.
+fn begin_drag<W: raw_window_handle::HasWindowHandle>(card: &W, files: Vec<String>, ended: impl Fn(bool) + Send + 'static) -> Result<bool, String> {
+    if crate::platform::desktop::left_button_down() == Some(false) {
+        return Ok(false);
+    }
+    let paths = dragout::checked(files)?;
+    let preview = dragout::preview(&paths[0], paths.len())?;
+    let done = move |result, _| ended(matches!(result, drag::DragResult::Dropped));
+    drag::start_drag(card, drag::DragItem::Files(paths), drag::Image::Raw(preview), done, drag::Options::default()).map(|_| true).map_err(crate::util::err)
 }
 
 #[cfg(test)]

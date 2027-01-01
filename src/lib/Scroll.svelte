@@ -1,9 +1,10 @@
 <script lang="ts">
   // Scrolling capture's panel (PRD IC-10): how tall the picture is so far, Auto-scroll, Done
   // and Cancel. It is left out of the capture, so it can sit over the area.
+  import { can } from "./can";
+  import { keys } from "./platform";
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
-  import { watchShortcuts, withShortcut } from "$lib/shortcuts.svelte";
   import { onEvent } from "./events";
   import CloseX from "./CloseX.svelte";
 
@@ -35,7 +36,6 @@
     invoke("scroll_control", { action }).catch((e) => console.error("scroll control failed", action, e));
 
   onMount(() => {
-    watchShortcuts();
     return onEvent<Status>("scroll:status", (p) => (s = p), true);
   });
 </script>
@@ -59,8 +59,8 @@
       <span class={["msg", { warn: s.state === "lost", long: !!s.note }]} role="status">{message}</span>
       {#if !s.note}<span class="size">{s.width} × {s.height}</span>{/if}
     </div>
-    <button onclick={() => act("auto")} aria-pressed={s.auto}>{s.auto ? "Pause" : "Auto-scroll"}</button>
-    <button class="primary" onclick={() => act("done")} title={withShortcut("Finish", "region")}>Done</button>
+    {#if can.autoScroll}<button onclick={() => act("auto")} aria-pressed={s.auto}>{s.auto ? "Pause" : "Auto-scroll"}</button>{/if}
+    <button class="primary" onclick={() => act("done")} title={keys("Finish (Return)")}>Done</button>
   {/if}
   <button class="close" onclick={() => act("cancel")} title="Cancel (Esc)" aria-label="Cancel the scrolling capture">
     <CloseX />

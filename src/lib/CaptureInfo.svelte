@@ -1,6 +1,8 @@
 <script lang="ts">
   // Everything known about a capture (PRD LB-13): where it came from, when, and its file. Opened
   // by Get Info on a capture in the Library or the editor's recent bar, or Info in Quick Look.
+  import { fileName, foldersOf } from "./paths";
+  import { names } from "./names";
   import { convertFileSrc, invoke } from "@tauri-apps/api/core";
   import { onMount, tick, untrack } from "svelte";
   import CloseX from "./CloseX.svelte";
@@ -76,10 +78,8 @@
     );
   }
 
-  const file = $derived(info?.path.split("/").pop() ?? "");
-  const folder = $derived(
-    (info?.path ?? "").replace(/^\/Users\/[^/]+\//, "").split("/").slice(0, -1).join(" › "),
-  );
+  const file = $derived(fileName(info?.path ?? ""));
+  const folder = $derived(foldersOf(info?.path ?? ""));
   const points = $derived(info && info.scale > 1 ? `${Math.round(info.width / info.scale)} × ${Math.round(info.height / info.scale)} on screen` : "");
 
   $effect(() => {
@@ -201,7 +201,7 @@
             <span class={["faint", { lost: info.missing }]}>{info.missing ? "Not found in" : "In"} {folder}</span>
             <span class="acts">
               {#if info.rename_to}<button class="pill" title="Names the file “{info.rename_to}”" onclick={renameFile}>Rename File to Match</button>{/if}
-              {#if !info.missing && !beside}<button class="pill" onclick={() => attempt(() => invoke("library_reveal", { id }))}>Show in Finder</button>{/if}
+              {#if !info.missing && !beside}<button class="pill" onclick={() => attempt(() => invoke("library_reveal", { id }))}>{names.reveal}</button>{/if}
               {@render copier("path", "the file path")}
             </span>
           </dd>

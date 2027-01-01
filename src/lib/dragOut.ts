@@ -2,6 +2,7 @@
 // and the library.
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { rightish } from "./platform";
 
 /** Fired on the window when a drag is over: the web view never sees the button come up after one. */
 export const DRAG_OVER = "grabthat:drag-over";
@@ -22,7 +23,7 @@ type Options = {
 /** Call on pointerdown. The files are made straight away (unless `lazy`) and the drag begins once
  *  they're ready and the mouse has moved; letting go first calls it all off. */
 export async function dragOut(e: PointerEvent, o: Options): Promise<void> {
-  if (e.button !== 0 || e.ctrlKey) return; // ⌃-click is a right-click
+  if (e.button !== 0 || rightish(e)) return;
   let down = true;
   let moved: () => void;
   const far = new Promise<void>((r) => (moved = r));

@@ -249,10 +249,8 @@ fn keep_times(f: &std::fs::File, was: &std::fs::Metadata) {
     if let Ok(t) = was.modified() {
         times = times.set_modified(t);
     }
-    #[cfg(target_os = "macos")]
     if let Ok(t) = was.created() {
-        use std::os::macos::fs::FileTimesExt;
-        times = times.set_created(t);
+        times = crate::platform::files::made(times, t);
     }
     let _ = f.set_times(times);
 }

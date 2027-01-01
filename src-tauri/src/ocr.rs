@@ -1,23 +1,14 @@
-//! On-device text recognition with Apple Vision (PRD OC-1, OC-2). Nothing leaves the Mac.
+//! Reading the text in pictures (PRD OC-1, OC-2). Nothing leaves the computer. The system does the
+//! reading (`platform::text`); what to give it, and what to make of the answer, is worked out here.
 //!
-//! Vision's models take about 90 MB and are never unloaded, so it runs in a second GrabThat
+//! On a Mac the models take about 90 MB and are never unloaded, so it runs in a second GrabThat
 //! process (`helper`) that ends a minute after it was last needed.
 
 use std::ops::Range;
 
 use image::RgbaImage;
-#[cfg(target_os = "macos")]
-use objc2::{AnyThread, rc::Retained, runtime::AnyObject};
-#[cfg(target_os = "macos")]
-use objc2_core_graphics::{
-    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
-};
-#[cfg(target_os = "macos")]
-use objc2_foundation::{NSArray, NSDictionary};
-#[cfg(target_os = "macos")]
-use objc2_vision::{
-    VNImageOption, VNImageRequestHandler, VNRecognizeTextRequest, VNRecognizedText, VNRequest, VNRequestTextRecognitionLevel,
-};
+
+use crate::platform::{Effort, text::{self, Seen}};
 
 /// Who's waiting for the text. Each has a helper of its own, so Grab Text never waits for the
 /// library to finish reading a capture.
@@ -29,7 +20,6 @@ pub enum For {
 
 /// Loads text recognition for a person who's about to need it.
 pub fn prepare() {
-    #[cfg(target_os = "macos")]
     std::thread::spawn(helper::warm);
 }
 
@@ -43,20 +33,12 @@ pub struct Line {
     pub h: f64,
 }
 
-/// Text recognition isn't wired up on other platforms yet (Windows has Windows.Media.Ocr).
-#[cfg(not(target_os = "macos"))]
-pub fn recognize(_img: &RgbaImage, _who: For) -> Result<Vec<Line>, String> {
-    Err("Grab Text is only available on macOS so far".into())
-}
-
 /// Recognises the text in an image. Synchronous; takes ~100–600 ms depending on size, so
 /// call it off the main thread.
-#[cfg(target_os = "macos")]
 pub fn recognize(img: &RgbaImage, who: For) -> Result<Vec<Line>, String> {
     helper::ask(who, helper::LINES, img).unwrap_or_else(|| recognize_here(img))
 }
 
-#[cfg(target_os = "macos")]
 fn recognize_here(img: &RgbaImage) -> Result<Vec<Line>, String> {
     Ok(run(img, false)?.into_iter().map(|r| r.line).collect())
 }
@@ -103,18 +85,11 @@ fn links_in(text: &str, words: &[Range<usize>]) -> Vec<Link> {
         .collect()
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn words(_img: &RgbaImage) -> Result<Vec<Words>, String> {
-    Err("Selecting text is only available on macOS so far".into())
-}
-
 /// Recognises the text, with the place of each word.
-#[cfg(target_os = "macos")]
 pub fn words(img: &RgbaImage) -> Result<Vec<Words>, String> {
     helper::ask(For::Person, helper::WORDS, img).unwrap_or_else(|| words_here(img))
 }
 
-#[cfg(target_os = "macos")]
 fn words_here(img: &RgbaImage) -> Result<Vec<Words>, String> {
     Ok(run(img, false)?
         .into_iter()
@@ -145,20 +120,12 @@ pub struct Found {
     pub h: f64,
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn find_sensitive(_img: &RgbaImage) -> Result<Vec<Found>, String> {
-    Err("Smart redact is only available on macOS so far".into())
-}
-
-/// Recognises the text and returns each sensitive match with its own box. Vision boxes the
-/// exact characters (`boundingBoxForRange:`); if it can't, the box is estimated from the
-/// match's place in its line.
-#[cfg(target_os = "macos")]
+/// Recognises the text and returns each sensitive match with its own box. The system boxes
+/// the exact characters where it can; if not, the box is estimated from the match's place in its line.
 pub fn find_sensitive(img: &RgbaImage) -> Result<Vec<Found>, String> {
     helper::ask(For::Person, helper::SENSITIVE, img).unwrap_or_else(|| find_sensitive_here(img))
 }
 
-#[cfg(target_os = "macos")]
 fn find_sensitive_here(img: &RgbaImage) -> Result<Vec<Found>, String> {
     let mut out = Vec::new();
     for read in run(img, true)? {
@@ -170,20 +137,18 @@ fn find_sensitive_here(img: &RgbaImage) -> Result<Vec<Found>, String> {
     Ok(out)
 }
 
-/// A line as Vision read it, for boxing parts of it.
-#[cfg(target_os = "macos")]
+/// A line as the system read it, for boxing parts of it.
 struct Read {
     line: Line,
-    text: Retained<VNRecognizedText>,
+    seen: Seen,
     piece: Piece,
 }
 
-#[cfg(target_os = "macos")]
 impl Read {
-    /// The box of part of the line: Vision's, or an estimate from its place in the line.
+    /// The box of part of the line: the system's, or an estimate from its place in the line.
     fn part(&self, range: &Range<usize>) -> (f64, f64, f64, f64) {
         let line = &self.line;
-        range_box(&self.text, &line.text, range, self.piece).unwrap_or_else(|| {
+        self.seen.part(range).map(|b| self.piece.place(b)).unwrap_or_else(|| {
             let n = line.text.chars().count().max(1) as f64;
             let a = line.text[..range.start].chars().count() as f64 / n;
             let b = line.text[..range.end].chars().count() as f64 / n;
@@ -192,39 +157,24 @@ impl Read {
     }
 }
 
-/// Vision's box for a byte range of a recognised string, in image pixels (top-left origin).
-#[cfg(target_os = "macos")]
-fn range_box(text: &VNRecognizedText, s: &str, range: &Range<usize>, piece: Piece) -> Option<(f64, f64, f64, f64)> {
-    use objc2::msg_send;
-    use objc2_foundation::{NSError, NSRange};
-    use objc2_vision::VNRectangleObservation;
-    // NSString ranges count UTF-16 units.
-    let start = s[..range.start].encode_utf16().count();
-    let len = s[range.clone()].encode_utf16().count();
-    let r: Result<Retained<VNRectangleObservation>, Retained<NSError>> =
-        unsafe { msg_send![text, boundingBoxForRange: NSRange::new(start, len), error: _] };
-    Some(piece.place(unsafe { r.ok()?.boundingBox() }))
-}
-
 /// Part of an image, read on its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Piece {
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
+pub struct Piece {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
 }
 
-#[cfg(target_os = "macos")]
 impl Piece {
-    /// A box of Vision's (parts of the piece, from the bottom left) in the image's pixels.
-    fn place(&self, b: objc2_core_foundation::CGRect) -> (f64, f64, f64, f64) {
+    /// A box in the piece (parts of its width and height, from the top left) in the image's pixels.
+    fn place(&self, (x, y, bw, bh): (f64, f64, f64, f64)) -> (f64, f64, f64, f64) {
         let (w, h) = (self.w as f64, self.h as f64);
-        (self.x as f64 + b.origin.x * w, self.y as f64 + (1.0 - b.origin.y - b.size.height) * h, b.size.width * w, b.size.height * h)
+        (self.x as f64 + x * w, self.y as f64 + y * h, bw * w, bh * h)
     }
 }
 
-/// Vision shrinks what it reads, so it finds nothing in a very tall image (a scrolling
+/// A Mac shrinks what it reads, so it finds nothing in a very tall image (a scrolling
 /// capture). Those are read in pieces that overlap, so no line is only ever seen cut in half.
 fn pieces(w: usize, h: usize) -> Vec<Piece> {
     let size = (w * 3 / 2).max(2400);
@@ -245,12 +195,11 @@ fn pieces(w: usize, h: usize) -> Vec<Piece> {
 
 const OVERLAP: usize = 240;
 
-/// Runs Vision over an image, for each line and its best text.
+/// Has the system read an image, for each line and its best text.
 ///
-/// Its accurate reading can give up on a wide picture with little on it, seeing nothing at all,
-/// while its fast one still sees where the text is. So when nothing is read, and always when
-/// nothing may be missed (`all`), what only the fast one saw is read again up close.
-#[cfg(target_os = "macos")]
+/// A Mac's careful reading can give up on a wide picture with little on it, seeing nothing at all,
+/// while its quick one still sees where the text is. So when nothing is read, and always when
+/// nothing may be missed (`all`), what only the quick one saw is read again up close.
 fn run(img: &RgbaImage, all: bool) -> Result<Vec<Read>, String> {
     let (w, h) = (img.width() as usize, img.height() as usize);
     let mut out: Vec<Read> = Vec::new();
@@ -266,11 +215,11 @@ fn run(img: &RgbaImage, all: bool) -> Result<Vec<Read>, String> {
             let mid = r.line.y + r.line.h / 2.0;
             pieces.len() == 1 || (mid >= from as f64 && mid < to as f64)
         };
-        let mut lines = read_piece(img, p, VNRequestTextRecognitionLevel::Accurate)?;
+        let mut lines = read_piece(img, p, Effort::Careful)?;
         if all || lines.is_empty() {
-            let seen = read_piece(img, p, VNRequestTextRecognitionLevel::Fast)?;
+            let seen = read_piece(img, p, Effort::Quick)?;
             for q in missed(&seen, &lines, p) {
-                let more = read_piece(img, q, VNRequestTextRecognitionLevel::Accurate)?;
+                let more = read_piece(img, q, Effort::Careful)?;
                 let new: Vec<Read> = more.into_iter().filter(|r| !lines.iter().any(|l| covers(&l.line, &r.line))).collect();
                 lines.extend(new);
             }
@@ -289,7 +238,6 @@ fn covers(a: &Line, b: &Line) -> bool {
 
 /// Where to look again: around the lines only one of two readings has, the ones near each other
 /// together.
-#[cfg(target_os = "macos")]
 fn missed(seen: &[Read], read: &[Read], p: Piece) -> Vec<Piece> {
     let mut areas: Vec<(f64, f64, f64, f64)> = Vec::new();
     for s in seen {
@@ -316,66 +264,13 @@ fn missed(seen: &[Read], read: &[Read], p: Piece) -> Vec<Piece> {
         .collect()
 }
 
-/// Gives Vision one piece of an image.
-///
-/// Inside its own autorelease pool: this runs on long-lived worker threads (the library's
-/// lives as long as the app), where nothing else would ever drain what Vision autoreleases.
-/// Draining before returning also means nothing that might still point at the pixels outlives them.
-#[cfg(target_os = "macos")]
-fn with_piece<T>(img: &RgbaImage, p: Piece, ask: impl FnOnce(&VNImageRequestHandler) -> Result<T, String>) -> Result<T, String> {
-    let row = img.width() as usize * 4;
-    let raw = &img.as_raw()[p.y * row + p.x * 4..(p.y + p.h - 1) * row + (p.x + p.w) * 4];
-    objc2::rc::autoreleasepool(|_| {
-        // SAFETY: the provider borrows `raw` without a release callback; `raw` outlives the
-        // image and the request handler, which are dropped (and the request finished) before
-        // this function returns.
-        let provider = unsafe { CGDataProvider::with_data(std::ptr::null_mut(), raw.as_ptr().cast(), raw.len(), None) }
-            .ok_or("could not wrap image data")?;
-        let space = CGColorSpace::new_device_rgb().ok_or("no RGB color space")?;
-        let cg = unsafe {
-            CGImage::new(
-                p.w,
-                p.h,
-                8,
-                32,
-                row,
-                Some(&space),
-                CGBitmapInfo(CGImageAlphaInfo::NoneSkipLast.0),
-                Some(&provider),
-                std::ptr::null(),
-                false,
-                CGColorRenderingIntent::RenderingIntentDefault,
-            )
-        }
-        .ok_or("could not create image")?;
-        let options = NSDictionary::<VNImageOption, AnyObject>::new();
-        let handler = unsafe { VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), &cg, &options) };
-        ask(&handler)
-    })
-}
-
 /// Reads the text in one piece. Lines come back in whole-image pixels.
-#[cfg(target_os = "macos")]
-fn read_piece(img: &RgbaImage, p: Piece, level: VNRequestTextRecognitionLevel) -> Result<Vec<Read>, String> {
-    with_piece(img, p, |handler| {
-        let request = VNRecognizeTextRequest::new();
-        request.setRecognitionLevel(level);
-        request.setUsesLanguageCorrection(true);
-        request.setAutomaticallyDetectsLanguage(true);
-        let as_request: &VNRequest = &request;
-        handler.performRequests_error(&NSArray::from_slice(&[as_request])).map_err(|e| e.localizedDescription().to_string())?;
-        let mut out = Vec::new();
-        for obs in request.results().iter().flat_map(|r| r.iter()) {
-            let Some(best) = obs.topCandidates(1).firstObject() else { continue };
-            let text = best.string().to_string();
-            if text.trim().is_empty() {
-                continue;
-            }
-            let (x, y, w, h) = p.place(unsafe { obs.boundingBox() });
-            out.push(Read { line: Line { text, x, y, w, h }, text: best, piece: p });
-        }
-        Ok(out)
-    })
+fn read_piece(img: &RgbaImage, p: Piece, effort: Effort) -> Result<Vec<Read>, String> {
+    let line = |seen: Seen| {
+        let (x, y, w, h) = p.place(seen.area);
+        Read { line: Line { text: seen.text.clone(), x, y, w, h }, seen, piece: p }
+    };
+    Ok(text::read(img, p, effort)?.into_iter().filter(|s| !s.text.trim().is_empty()).map(line).collect())
 }
 
 /// The second process, and talking to it. It gets a kind of question, a size and the pixels, and
@@ -503,14 +398,10 @@ pub mod helper {
 
     /// The helper's side: answers until GrabThat hangs up.
     pub fn serve() {
-        #[cfg(target_os = "macos")]
-        {
-            let (mut from, mut to) = (std::io::stdin().lock(), std::io::stdout().lock());
-            while answer(&mut from, &mut to).is_ok() {}
-        }
+        let (mut from, mut to) = (std::io::stdin().lock(), std::io::stdout().lock());
+        while answer(&mut from, &mut to).is_ok() {}
     }
 
-    #[cfg(target_os = "macos")]
     fn answer(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<()> {
         let mut kind = [0];
         from.read_exact(&mut kind)?;
@@ -642,8 +533,8 @@ mod tests {
 }
 
 #[cfg(test)]
-mod vision_tests {
-    /// Reads a real image with Vision: `GRABTHAT_OCR_SAMPLE=path cargo test --lib -- --ignored`.
+mod sample_tests {
+    /// Reads a real image: `GRABTHAT_OCR_SAMPLE=path cargo test --lib -- --ignored`.
     #[test]
     #[ignore]
     fn reads_sample() {
@@ -672,7 +563,7 @@ mod vision_tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod redact_tests {
     /// Reads an image with made-up sensitive text and prints what smart redact finds:
     /// `GRABTHAT_REDACT_SAMPLE=path cargo test --lib finds_sensitive_sample -- --ignored --nocapture`

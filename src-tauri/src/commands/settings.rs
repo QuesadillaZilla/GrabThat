@@ -4,11 +4,10 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::platform::{Permission, system};
 use crate::shortcuts::{self, Action};
 use crate::util::err;
 use crate::{editor, login, settings, stamps, update, website, windows};
-#[cfg(target_os = "macos")]
-use crate::macos;
 
 #[tauri::command]
 pub async fn open_settings_page(app: AppHandle, page: String) -> Result<(), String> {
@@ -80,9 +79,7 @@ pub fn websites_allow() -> bool {
 /// Opens System Settings at Accessibility.
 #[tauri::command]
 pub fn open_accessibility_settings(app: AppHandle) -> Result<(), String> {
-    app.opener()
-        .open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility", None::<&str>)
-        .map_err(err)
+    system::open_settings(&app, Permission::Accessibility)
 }
 
 #[tauri::command]
@@ -191,18 +188,12 @@ pub async fn stamps_set(app: AppHandle, ids: Vec<String>) -> Result<(), String> 
 
 #[tauri::command]
 pub fn permission_status() -> bool {
-    #[cfg(target_os = "macos")]
-    return macos::has_screen_capture_access();
-    #[cfg(not(target_os = "macos"))]
-    true
+    crate::platform::capture::has_screen_capture_access()
 }
 
 #[tauri::command]
 pub fn request_permission() -> bool {
-    #[cfg(target_os = "macos")]
-    return macos::request_screen_capture_access();
-    #[cfg(not(target_os = "macos"))]
-    true
+    crate::platform::capture::request_screen_capture_access()
 }
 
 /// The GitHub link in About.
@@ -261,9 +252,7 @@ pub async fn report_bug(app: AppHandle) -> Result<(), String> {
 /// Opens System Settings at Screen Recording.
 #[tauri::command]
 pub fn open_privacy_settings(app: AppHandle) -> Result<(), String> {
-    app.opener()
-        .open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture", None::<&str>)
-        .map_err(err)
+    system::open_settings(&app, Permission::ScreenRecording)
 }
 
 /// Quits and opens again: macOS applies Screen Recording only to a fresh start. With unsaved

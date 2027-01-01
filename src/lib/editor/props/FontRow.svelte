@@ -1,5 +1,6 @@
 <script lang="ts">
   // Font, style, alignment, size and line spacing, for text and callouts.
+  import { names } from "../../names";
   import FontPicker from "../panel/FontPicker.svelte";
   import Caret from "../panel/Caret.svelte";
   import { FONTS } from "../doc";
@@ -44,7 +45,7 @@
   <Bar {ed} label="Size" key="size" min={8} max={120} step={1} unit="pt" />
 </div>
 {#if !ed.st.mixed("font") && fonts.missing(font)}
-  <p class="note">{font} isn't on this Mac, so it shows in SF Pro. It goes back to {font} on a Mac that has it.</p>
+  <p class="note">{font} isn't on this {names.computer}, so it shows in {names.font}. It goes back to {font} on a {names.computer} that has it.</p>
 {/if}
 <div class="segs" role="group" aria-label="Text style">
   {#each STYLES as [key, name, letter] (key)}
