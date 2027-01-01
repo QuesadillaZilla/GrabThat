@@ -116,13 +116,7 @@ pub fn show_view(app: &AppHandle, view: View) -> Result<(), String> {
         .center();
     // The page draws its own title strip (TitleStrip.svelte, 38 px), and a Mac puts its window
     // buttons in it, 20 px in and centred; elsewhere the page draws them (WindowButtons.svelte).
-    #[cfg(target_os = "macos")]
-    let w = w
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(20.0, 21.0));
-    #[cfg(not(target_os = "macos"))]
-    let w = w.decorations(false);
+    let w = crate::platform::app::title_bar(w, crate::platform::TitleBar::Drawn);
     let w = w.build().map_err(err)?;
     w.set_focus().map_err(err)?;
     crate::windows::update_dock(app, None);

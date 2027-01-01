@@ -8,8 +8,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
 
 use crate::capture;
-#[cfg(target_os = "macos")]
-use crate::macos;
+use crate::platform::{desktop, panel as window};
 
 pub const LABEL: &str = "menu";
 /// The window is bigger than the panel drawn in it, which leaves room for the panel's shadow.
@@ -55,13 +54,9 @@ fn turn(app: &AppHandle) -> u64 {
 
 /// Makes the panel's window invisible, or visible.
 fn ghost(app: &AppHandle, on: bool) {
-    #[cfg(target_os = "macos")]
-    if let Some(ns) = app.get_webview_window(LABEL).and_then(|w| w.ns_window().ok()) {
-        let ns = ns as usize;
-        let _ = app.run_on_main_thread(move || macos::ghost(ns as *mut _, on));
+    if let Some(w) = app.get_webview_window(LABEL) {
+        window::ghost(app, &w, on);
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, on);
 }
 
 /// A click on the icon: opens the panel, or closes it.
@@ -83,9 +78,8 @@ fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
     let screen = capture::display_under_cursor()?.0;
     let (at, size) = (icon.position.to_logical::<f64>(screen.scale), icon.size.to_logical::<f64>(screen.scale));
     let (x, y) = place((at.x, at.y, size.width, size.height), (screen.x, screen.w));
-    #[cfg(target_os = "macos")]
     {
-        let front = macos::frontmost_app().map(|a| a.pid).filter(|p| *p != std::process::id() as i32);
+        let front = desktop::frontmost_app().map(|a| a.pid).filter(|p| *p != std::process::id() as i32);
         let state = app.state::<PanelState>();
         // Opened again before the last closing gave the front back: still to that app.
         let returning = state.returning.lock().unwrap().take();
@@ -101,20 +95,16 @@ fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
     let _ = w.emit_to(LABEL, "menu:open", at.x + size.width / 2.0 - x - SIDE); // the arrow points at the icon
     w.show().map_err(crate::util::err)?;
     let _ = w.set_focus();
-    #[cfg(target_os = "macos")]
-    {
-        let handle = app.clone();
-        macos::watch_clicks_elsewhere(Some(Box::new(move || {
-            // macOS now and then reports a press on the panel's own buttons here too (SH-11), so
-            // what counts is where it was.
-            let window = shown(&handle).and_then(|w| w.ns_window().ok());
-            if window.is_some_and(|w| macos::pointer_from_top_left(w).is_some_and(on_panel)) {
-                log::info!("a click on the menu bar panel was reported as elsewhere: ignored");
-                return;
-            }
-            left(&handle, "a click elsewhere");
-        })));
-    }
+    let handle = app.clone();
+    window::watch_clicks_elsewhere(Some(Box::new(move || {
+        // macOS now and then reports a press on the panel's own buttons here too (SH-11), so
+        // what counts is where it was.
+        if shown(&handle).is_some_and(|w| window::pointer_in(&w).is_some_and(on_panel)) {
+            log::info!("a click on the menu bar panel was reported as elsewhere: ignored");
+            return;
+        }
+        left(&handle, "a click elsewhere");
+    })));
     Ok(())
 }
 
@@ -155,8 +145,7 @@ fn end(app: &AppHandle) -> Option<Option<i32>> {
     *state.open.lock().unwrap() = None;
     ghost(app, true);
     let _ = w.emit_to(LABEL, "menu:closed", ());
-    #[cfg(target_os = "macos")]
-    let _ = app.run_on_main_thread(|| macos::watch_clicks_elsewhere(None));
+    let _ = app.run_on_main_thread(|| window::watch_clicks_elsewhere(None));
     let before = state.before.lock().unwrap().take();
     Some(before)
 }
@@ -166,7 +155,6 @@ fn send_back(app: &AppHandle, pid: i32) {
     *app.state::<PanelState>().returning.lock().unwrap() = Some(pid);
     let (app, mine) = (app.clone(), turn(app));
     std::thread::spawn(move || {
-        #[cfg(target_os = "macos")]
         for i in 0..40 {
             if turn(&app) != mine {
                 return; // opened again
@@ -176,17 +164,15 @@ fn send_back(app: &AppHandle, pid: i32) {
                 let on = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     if turn(&on) == mine {
-                        macos::activate_app(pid);
+                        desktop::activate_app(pid);
                     }
                 });
             }
             std::thread::sleep(Duration::from_millis(15));
-            if i >= 4 && macos::frontmost_app().is_none_or(|a| a.pid != std::process::id() as i32) {
+            if i >= 4 && desktop::frontmost_app().is_none_or(|a| a.pid != std::process::id() as i32) {
                 break;
             }
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = pid;
         hide(&app, mine);
     });
 }
@@ -259,16 +245,14 @@ pub fn step_aside(app: &AppHandle) {
     if !close(app, true) {
         return;
     }
-    #[cfg(target_os = "macos")]
     if let Some(pid) = before {
         for _ in 0..25 {
-            if macos::frontmost_app().is_some_and(|a| a.pid == pid) {
+            if desktop::frontmost_app().is_some_and(|a| a.pid == pid) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
     }
-    let _ = before;
     std::thread::sleep(Duration::from_millis(150));
 }
 

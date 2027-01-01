@@ -5,6 +5,7 @@
   // is the source of truth, and every change to it goes through the session
   // (./editor/session.svelte.ts), so it's a snapshot for undo/redo and can be saved as a
   // `.grabthat` project. This file puts the parts together and lays out the window.
+  import { fileName } from "./paths";
   import { DRAG_OVER } from "./dragOut";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -19,7 +20,6 @@
   import Glyph from "./Glyph.svelte";
   import SortToggle from "./SortToggle.svelte";
   import TitleStrip from "./TitleStrip.svelte";
-  import WindowButtons from "./WindowButtons.svelte";
   import { createEditor } from "./editor/ed.svelte";
   import { onEvent } from "./events";
   import { onKey, onKeyUp } from "./editor/keymap";
@@ -288,7 +288,7 @@
 <svelte:document onvisibilitychange={() => (seen = !document.hidden)} />
 
 <div class={["editor", { behind: ws.view === "library" }]}>
-  <TitleStrip sub={info ? (info.project?.split("/").pop() ?? (info.app || "Capture")) + (info.taken ? `, ${info.taken}` : "") : ""} />
+  <TitleStrip sub={info ? ((info.project && fileName(info.project)) ?? (info.app || "Capture")) + (info.taken ? `, ${info.taken}` : "") : ""} />
   <header data-tauri-drag-region bind:this={view.bar} class={os}>
     <BarStart here="editor" bare={iconsOnly} />
 
@@ -313,7 +313,6 @@
         {#each undoing as b (b.label)}<BarButton bare={iconsOnly} {...b} />{/each}
       {/if}
       <OutputMenu {ed} tucked={density > 3} bare={density > 4} />
-      <WindowButtons />
     </div>
   </header>
 

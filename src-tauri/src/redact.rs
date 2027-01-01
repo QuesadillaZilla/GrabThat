@@ -1,6 +1,6 @@
 //! Smart redact (PRD ED-17): finds sensitive text in recognised lines (emails, phone and card
 //! numbers, IP addresses, API keys and tokens) so the editor can offer to blur it. Matching is
-//! plain pattern work on the text; `ocr::find_boxes` turns the matches into image boxes.
+//! plain pattern work on the text; `ocr::find_sensitive` turns the matches into image boxes.
 
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -43,8 +43,19 @@ static KEY: LazyLock<Regex> = LazyLock::new(|| {
 /// known prefix (and, rarely, a long hash, which is usually fine to blur too).
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Za-z0-9_\-]{32,}\b").unwrap());
 static CARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d(?:[ \-]?\d){12,18}\b").unwrap());
-static EMAIL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}").unwrap());
+/// Letters with accents too, and Greek and Cyrillic ones. Not Chinese or Japanese: they're written
+/// without spaces, so the words around an address would count as part of it.
+///
+/// Reading a picture can put a space beside the @ or a dot that isn't there. Hiding a word too many
+/// is better than missing an address, so those count. After a dot it's usually the next sentence, so
+/// there only a well-known ending does.
+static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+    const LETTER: &str = r"A-Za-z\u{C0}-\u{24F}\u{300}-\u{36F}\u{370}-\u{52F}\u{1E00}-\u{1EFF}";
+    let name = format!(r"[{LETTER}0-9._%+\-]+(?:['’][{LETTER}0-9._%+\-]+)*");
+    let part = format!(r"[{LETTER}0-9\-]+");
+    let end = format!(r"(?:(?:\s?\.{part})*\s?\.[{LETTER}]{{2,}}|(?:\.{part})*\.\s(?:com|org|net|edu|gov|io)\b)");
+    Regex::new(&format!(r"{name}\s?@\s?{part}{end}")).unwrap()
+});
 static IP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b").unwrap()
 });
@@ -130,7 +141,8 @@ pub fn links(text: &str) -> Vec<(Range<usize>, String)> {
     for hit in find(text) {
         let s = &text[hit.range.clone()];
         match hit.kind {
-            Kind::Email => out.push((hit.range, format!("mailto:{s}"))),
+            // With a space in it, it may not be one: "find us @harborcafe.com".
+            Kind::Email if !s.contains(char::is_whitespace) => out.push((hit.range, format!("mailto:{s}"))),
             // A date and the hour after it have as many digits as a phone number.
             Kind::Phone if !DATE.is_match(s) => {
                 let number: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '+').collect();
@@ -198,6 +210,32 @@ mod tests {
     }
 
     #[test]
+    fn finds_every_way_an_email_is_written_or_misread() {
+        for (line, email) in [
+            ("write to zoé@example.org", "zoé@example.org"),
+            ("write to zoe\u{301}@example.org", "zoe\u{301}@example.org"), // the accent on its own
+            ("Jürgen: jürgen.groß@müller.de, or call", "jürgen.groß@müller.de"),
+            ("пишите на иван@пример.рф сегодня", "иван@пример.рф"),
+            ("o'brien@example.com", "o'brien@example.com"),
+            ("'jane@example.com'", "jane@example.com"),
+            ("sent to person4 @example.com", "person4 @example.com"),
+            ("sent to person4@ example.com", "person4@ example.com"),
+            ("sent to person4 @ example.com", "person4 @ example.com"),
+            ("jane@example .com", "jane@example .com"),
+            ("jane@example. com", "jane@example. com"),
+            ("jane@mail.example .co.uk now", "jane@mail.example .co.uk"),
+            ("Ask jane@example.com. Then wait", "jane@example.com"),
+            ("Ask jane@example.com. Come early", "jane@example.com"),
+            ("联系jane@example.com谢谢", "jane@example.com"),
+        ] {
+            assert_eq!(kinds(line), [(Kind::Email, email)], "{line}");
+        }
+        // One that may only look like an address isn't a link to write to.
+        let urls: Vec<String> = links("Find us @harborcafe.com or zoé@example.org").into_iter().map(|(_, u)| u).collect();
+        assert_eq!(urls, ["https://harborcafe.com", "mailto:zoé@example.org"]);
+    }
+
+    #[test]
     fn leaves_ordinary_text_alone() {
         for s in [
             "Released 2026-12-21 at 09:41",
@@ -207,6 +245,10 @@ mod tests {
             "4242 4242 4242 4241", // fails Luhn
             "see section 3.2.1",
             "The quick brown fox jumps over the lazy dog",
+            "Lunch @ noon. Bring a coat",
+            "Thanks @jane, see you at 5",
+            "3 apples @ $1.20 each",
+            "3 apples @ 1.20 each",
         ] {
             assert!(find(s).is_empty(), "false hit in {s:?}: {:?}", kinds(s));
         }

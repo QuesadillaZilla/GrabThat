@@ -1,5 +1,6 @@
 // The recent captures along the bottom of the editor (RecentTray.svelte shows them).
 
+import { names } from "../names";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { Menu, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { untrack } from "svelte";
@@ -154,8 +155,8 @@ export class RecentList {
       const next = rest[Math.min(i, rest.length - 1)];
       if (next) io.openRecent(next.id);
     }
-    if (token === null) return st.flash("Moved to the Trash");
-    st.flash("Moved to the Trash", 8000, async () => {
+    if (token === null) return st.flash(`Moved to the ${names.trash}`);
+    st.flash(`Moved to the ${names.trash}`, 8000, async () => {
       try {
         await invoke("library_untrash", { token });
         await this.refresh();
@@ -203,7 +204,7 @@ export class RecentList {
           enabled: inLibrary,
           action: () => io.copyCapture(r.id).then(() => st.flash("Copied to the clipboard"), fail),
         },
-        { id: "reveal", text: "Show in Finder", action: () => invoke("reveal_capture", { id: r.id }).then(() => io.originalNote(r.id), fail) },
+        { id: "reveal", text: names.reveal, action: () => invoke("reveal_capture", { id: r.id }).then(() => io.originalNote(r.id), fail) },
         { id: "path", text: "Copy File Path", action: () => invoke("copy_capture_path", { id: r.id }).then(() => io.originalNote(r.id, "File path copied"), fail) },
         { id: "library", text: "Show in Library", action: () => (ws.view = "library") },
         await PredefinedMenuItem.new({ item: "Separator" }),

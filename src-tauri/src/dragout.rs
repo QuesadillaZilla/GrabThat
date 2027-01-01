@@ -13,6 +13,7 @@ use image::{RgbaImage, imageops};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use crate::capture;
+use crate::platform;
 use crate::settings::{self, Sizing};
 use crate::util::err;
 
@@ -72,9 +73,8 @@ pub fn prepare_from_card(app: &AppHandle, ids: &[u64]) -> Result<Vec<String>, St
 
 /// Puts files made here on the clipboard, each as a file and as a picture: apps that take
 /// several files paste them all, and the rest get the first one's picture.
-#[cfg(target_os = "macos")]
 pub fn copy_files(files: Vec<String>) -> Result<(), String> {
-    crate::macos::copy_pictures(&checked(files)?)
+    platform::clipboard::copy_pictures(&checked(files)?)
 }
 
 /// A capture as it was taken.
@@ -119,7 +119,7 @@ fn distinct(names: &[String]) -> Vec<String> {
 }
 
 /// The picture under the pointer: the first image, on a pile of blank sheets if there are more.
-fn preview(first: &Path, count: usize) -> Result<Vec<u8>, String> {
+pub fn preview(first: &Path, count: usize) -> Result<Vec<u8>, String> {
     let bytes = std::fs::read(first.with_file_name(PREVIEW)).map_err(err)?;
     if count < 2 {
         return Ok(bytes);
@@ -152,7 +152,7 @@ pub fn is_capture(path: &Path) -> bool {
 }
 
 /// Prepared files to hand to another app: only ones made here, each with a name of its own.
-fn checked(files: Vec<String>) -> Result<Vec<PathBuf>, String> {
+pub fn checked(files: Vec<String>) -> Result<Vec<PathBuf>, String> {
     let mut paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
     if paths.is_empty() || paths.iter().any(|p| !ours(p) || !p.is_file()) {
         return Err("the file is missing".into());
@@ -168,23 +168,21 @@ fn checked(files: Vec<String>) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
-/// Opens the Mac's share menu for prepared files, beside `at` (x, y, width, height in points
+/// Opens the system's share menu for prepared files, beside `at` (x, y, width, height in points
 /// from the page's top left).
-#[cfg(target_os = "macos")]
 pub fn share(window: &WebviewWindow, files: Vec<String>, at: [f64; 4]) -> Result<(), String> {
     let paths = checked(files)?;
     let on = window.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     window
         .run_on_main_thread(move || {
-            let _ = tx.send(on.ns_window().map_err(err).and_then(|w| crate::macos::share(w, &paths, at)));
+            let _ = tx.send(platform::share::share(&on, &paths, at));
         })
         .map_err(err)?;
     rx.recv().map_err(err)?
 }
 
-/// Opens the Mac's print window for prepared files, in this order.
-#[cfg(target_os = "macos")]
+/// Opens the system's print window for prepared files, in this order.
 pub fn print(window: &WebviewWindow, files: Vec<String>) -> Result<(), String> {
     let paths = checked(files)?;
     let title = match &paths[..] {
@@ -197,7 +195,7 @@ pub fn print(window: &WebviewWindow, files: Vec<String>) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     window
         .run_on_main_thread(move || {
-            let _ = tx.send(on.ns_window().map_err(err).and_then(|w| crate::print::show(w, things, &title)));
+            let _ = tx.send(platform::print::show(&on, things, &title));
         })
         .map_err(err)?;
     rx.recv().map_err(err)?
@@ -211,12 +209,20 @@ pub fn begin(app: &AppHandle, window: WebviewWindow, files: Vec<String>) -> Resu
     let preview = preview(&paths[0], paths.len())?;
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
-        #[cfg(target_os = "macos")]
-        if !crate::macos::left_button_down() {
+        if platform::desktop::left_button_down() == Some(false) {
             let _ = tx.send(Ok(false));
             return;
         }
         let from = window.clone();
+        // On Linux a drag starts from the system's own window.
+        #[cfg(target_os = "linux")]
+        let window = match window.gtk_window() {
+            Ok(own) => own,
+            Err(e) => {
+                let _ = tx.send(Err(err(e)));
+                return;
+            }
+        };
         let started = drag::start_drag(
             &window,
             drag::DragItem::Files(paths),
@@ -232,19 +238,6 @@ pub fn begin(app: &AppHandle, window: WebviewWindow, files: Vec<String>) -> Resu
     })
     .map_err(err)?;
     rx.recv().map_err(err)?
-}
-
-/// The same from the Rust card (rust_card/). Main thread; `ended` is told whether another place
-/// took them.
-#[cfg(target_os = "macos")]
-pub fn begin_from_card<W: raw_window_handle::HasWindowHandle>(card: &W, files: Vec<String>, ended: impl Fn(bool) + Send + 'static) -> Result<bool, String> {
-    if !crate::macos::left_button_down() {
-        return Ok(false);
-    }
-    let paths = checked(files)?;
-    let preview = preview(&paths[0], paths.len())?;
-    let done = move |result, _| ended(matches!(result, drag::DragResult::Dropped));
-    drag::start_drag(card, drag::DragItem::Files(paths), drag::Image::Raw(preview), done, drag::Options::default()).map(|_| true).map_err(err)
 }
 
 /// Whether a point on screen (points, from the top left) is over the window.

@@ -153,7 +153,7 @@ impl Window {
         panel.setHidesOnDeactivate(false);
         panel.setAllowsToolTipsWhenApplicationIsInactive(true);
         panel.setTitle(&NSString::from_str("GrabThat"));
-        crate::macos::make_floating_panel(Retained::as_ptr(&panel) as *mut _);
+        crate::platform::desktop::make_floating_panel(Retained::as_ptr(&panel) as *mut _);
 
         let content = NSView::initWithFrame(NSView::alloc(mtm), all);
         let blur = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), rect(glass.0, h - glass.1 - glass.3, glass.2, glass.3));
@@ -247,7 +247,7 @@ impl Window {
 }
 
 pub fn less_motion() -> bool {
-    crate::macos::still()
+    super::slide::still()
 }
 
 pub fn less_glass() -> bool {

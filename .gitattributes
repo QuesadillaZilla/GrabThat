@@ -1,0 +1,2 @@
+# Line endings stay as they are here on every system: some tests read the source.
+* text=auto eol=lf

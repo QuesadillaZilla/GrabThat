@@ -186,7 +186,6 @@ pub struct CaptureState {
     /// The region behind the last Grab Text, for the card's "Copy image instead".
     pub grabbed: Mutex<Option<Arc<RgbaImage>>>,
     /// The scrolling capture in progress, if any.
-    #[cfg(target_os = "macos")]
     pub scroll: Mutex<Option<Arc<crate::scroll::Control>>>,
 }
 

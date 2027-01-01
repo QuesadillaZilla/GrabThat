@@ -53,8 +53,7 @@ pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .on_tray_icon_event(|tray, event| {
             let TrayIconEvent::Click { rect, button, button_state: MouseButtonState::Down, .. } = event else { return };
             // ⌃-click is a right click, which brings up the menu.
-            #[cfg(target_os = "macos")]
-            let button = if crate::macos::control_held() { MouseButton::Right } else { button };
+            let button = if crate::platform::app::control_held() { MouseButton::Right } else { button };
             match button {
                 MouseButton::Left => panel::clicked(tray.app_handle(), rect),
                 _ => _ = panel::close(tray.app_handle(), true),
@@ -94,7 +93,6 @@ pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             "project" => open_from_menu(app),
             "quit" => editor::quit(app),
             id if recent::chose(app, id) => {}
-            #[cfg(target_os = "macos")]
             id if menu::chose(app, id) => {}
             id => {
                 if let Some(action) = Action::from_id(id) {

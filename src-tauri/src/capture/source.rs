@@ -26,10 +26,7 @@ impl Source {
     }
 
     pub(super) fn of(w: &OverlayWindow) -> Source {
-        #[cfg(target_os = "macos")]
-        let name = crate::macos::app_name(w.pid);
-        #[cfg(not(target_os = "macos"))]
-        let name: Option<String> = None;
+        let name = crate::platform::desktop::app_name(w.pid);
         let from = Source::new(name.filter(|n| !n.is_empty()).unwrap_or_else(|| w.app.clone()), &w.title);
         Source { window: Some(w.id), ..from }
     }

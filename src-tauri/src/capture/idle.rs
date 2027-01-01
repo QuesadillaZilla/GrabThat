@@ -65,9 +65,8 @@ pub fn swap_later(app: &AppHandle) {
 }
 
 fn card_up(app: &AppHandle) -> bool {
-    #[cfg(target_os = "macos")]
-    if crate::rust_card::on() {
-        return crate::rust_card::up();
+    if crate::platform::card::on() {
+        return crate::platform::card::up();
     }
     app.get_webview_window(CARD_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
 }

@@ -2,6 +2,7 @@
 //! them, the About and Settings windows, and the Dock icon that comes and goes with them.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -11,8 +12,9 @@ use crate::capture::{self, CARD_LABEL, OVERLAY_LABEL};
 use crate::editor;
 use crate::panel;
 use crate::util::err;
-#[cfg(target_os = "macos")]
-use crate::{macos, scroll};
+use crate::platform::app::title_bar;
+use crate::platform::{self, TitleBar, desktop};
+use crate::scroll;
 
 pub const SETTINGS_LABEL: &str = "settings";
 pub const ABOUT_LABEL: &str = "about";
@@ -26,18 +28,10 @@ pub fn show_library(app: &AppHandle) -> Result<(), String> {
 /// GrabThat lives in the menu bar, but while its editor/library or settings window is open it
 /// shows in the Dock and ⌘-Tab like a normal app. `closing` is a window on its way out.
 pub fn update_dock(app: &AppHandle, closing: Option<&str>) {
-    #[cfg(target_os = "macos")]
-    {
-        let open = [SETTINGS_LABEL, ABOUT_LABEL, UPDATE_LABEL, editor::EDITOR_LABEL].iter().any(|label| {
-            Some(*label) != closing
-                && app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false))
-        });
-        let policy = if open { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory };
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            let _ = handle.set_activation_policy(policy);
-        });
-    }
+    let open = [SETTINGS_LABEL, ABOUT_LABEL, UPDATE_LABEL, editor::EDITOR_LABEL].iter().any(|label| {
+        Some(*label) != closing && app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false))
+    });
+    platform::app::show_in_dock(app, open);
 }
 
 /// GrabThat's own About window (About.svelte), in place of the plain macOS panel.
@@ -53,9 +47,7 @@ pub fn show_about(app: &AppHandle) -> Result<(), String> {
                 .maximizable(false)
                 .minimizable(false)
                 .center();
-            #[cfg(target_os = "macos")]
-            let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-            w.build().map_err(err)?
+            title_bar(w, TitleBar::Plain).build().map_err(err)?
         }
     };
     let _ = w.show();
@@ -77,9 +69,7 @@ pub fn show_update(app: &AppHandle) -> Result<(), String> {
                 .maximizable(false)
                 .minimizable(false)
                 .center();
-            #[cfg(target_os = "macos")]
-            let w = w.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-            w.build().map_err(err)?
+            title_bar(w, TitleBar::Plain).build().map_err(err)?
         }
     };
     let _ = w.show();
@@ -101,19 +91,17 @@ pub fn show_settings_on(app: &AppHandle, page: &str) -> Result<(), String> {
             let _ = w.emit("settings:page", page);
             w
         }
-        None => WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App("index.html".into()))
-            .initialization_script(format!("window.__GRABTHAT_PAGE__ = {page:?};"))
-            .title("GrabThat Settings")
-            .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(20.0, 21.0)) // as in the editor
-            .background_color(tauri::window::Color(30, 30, 32, 255))
-            .inner_size(780.0, 600.0)
-            .min_inner_size(700.0, 480.0)
-            .maximizable(false)
-            .center()
-            .build()
-            .map_err(err)?,
+        None => {
+            let w = WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App("index.html".into()))
+                .initialization_script(format!("window.__GRABTHAT_PAGE__ = {page:?};"))
+                .title("GrabThat Settings")
+                .background_color(tauri::window::Color(30, 30, 32, 255))
+                .inner_size(780.0, 600.0)
+                .min_inner_size(700.0, 480.0)
+                .maximizable(false)
+                .center();
+            title_bar(w, TitleBar::Strip).build().map_err(err)?
+        }
     };
     let _ = w.unminimize();
     let _ = w.show();
@@ -129,15 +117,9 @@ pub fn show_settings_on(app: &AppHandle, page: &str) -> Result<(), String> {
 pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
     make_overlay(app.handle())?;
 
-    #[cfg(target_os = "macos")]
-    let page = !crate::rust_card::on();
-    #[cfg(not(target_os = "macos"))]
-    let page = true;
-    if page {
-        make_card(app.handle())?;
-    } else {
-        #[cfg(target_os = "macos")]
-        crate::rust_card::make(app.handle());
+    // The page's card is made when it's needed. This is the one the system draws.
+    if platform::card::on() {
+        platform::card::make(app.handle());
     }
 
     // The panel under the menu bar icon.
@@ -149,7 +131,8 @@ pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
 /// After-capture card: transparent so it can be a rounded glass panel. The blur of what's
 /// behind it is macOS's (popover material, light or dark with the app), since a web page
 /// can only blur its own content. Another app is usually active when it comes up, so its
-/// buttons take the first click, which macOS would otherwise spend on waking the window.
+/// buttons take the first click, which macOS would otherwise spend on waking the window, and
+/// that app stays in front.
 fn make_card(app: &AppHandle) -> tauri::Result<()> {
     let card = floating_panel(app, CARD_LABEL, capture::CARD_WINDOW, |b| {
         b.accept_first_mouse(true).effects(
@@ -160,18 +143,83 @@ fn make_card(app: &AppHandle) -> tauri::Result<()> {
                 .build(),
         )
     })?;
+    platform::card::stay_back(app, &card)?;
     // Only the card itself is glass; its window is bigger, for the pile that stands out of it.
-    #[cfg(target_os = "macos")]
-    {
-        let ns = card.ns_window()? as usize;
-        app.run_on_main_thread(move || macos::place_glass(ns as *mut _, capture::CARD_AT))?;
+    platform::card::glass(app, &card, capture::CARD_AT)
+}
+
+/// Held while the card is made or closed. Never on the main thread: that's where both really happen.
+static CARD: Mutex<()> = Mutex::new(());
+/// Changes when the card has been needed, so that only the last one to need it closes it.
+static CARD_TURN: AtomicU64 = AtomicU64::new(0);
+/// How long the card stays after it was last needed: captures often come a few at a time, and it's
+/// quickly made again.
+const CARD_KEPT_FOR: Duration = Duration::from_secs(15);
+
+/// Whether the card is there and its page is listening.
+pub fn card_there(app: &AppHandle) -> bool {
+    LISTENING.0.lock().unwrap().as_ref().is_some_and(|on| on.contains(CARD_LABEL)) && app.get_webview_window(CARD_LABEL).is_some()
+}
+
+/// Makes sure the card is there and listening: its page takes over 20 MB for as long as it exists,
+/// so it's made for a capture and closed a while after. Blocks: call it off the main thread.
+pub fn need_card(app: &AppHandle) -> bool {
+    let _held = CARD.lock().unwrap();
+    if card_there(app) {
+        return true;
     }
-    let _ = card;
-    Ok(())
+    let started = Instant::now();
+    if app.get_webview_window(CARD_LABEL).is_none() {
+        gone(CARD_LABEL);
+        if let Err(e) = make_card(app) {
+            log::error!("the card couldn't be made: {e}");
+            return false;
+        }
+    }
+    let ready = wait_until_listening(&[CARD_LABEL]);
+    log::info!("the card was made in {} ms", started.elapsed().as_millis());
+    ready
+}
+
+/// Has the card ready for a capture that's being chosen, if that's where it will go.
+pub fn prepare_card(app: &AppHandle) {
+    if platform::card::on() || app.state::<crate::settings::SettingsState>().get().after_capture != crate::settings::AfterCapture::Card {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        need_card(&app);
+        rest_card(&app); // the capture may be called off
+    });
+}
+
+/// Closes the card once it has been left alone for a while.
+pub fn rest_card(app: &AppHandle) {
+    let turn = CARD_TURN.fetch_add(1, Ordering::Relaxed) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(CARD_KEPT_FOR);
+            let _held = CARD.lock().unwrap();
+            if CARD_TURN.load(Ordering::Relaxed) != turn {
+                return; // needed since: whoever did closes it
+            }
+            if capture::capturing(&app) || !capture::let_card_go(&app) {
+                continue;
+            }
+            if let Some(card) = app.get_webview_window(CARD_LABEL) {
+                let _ = card.destroy();
+                wait_until_gone(&app, &[CARD_LABEL]);
+                log::info!("the card was let go of");
+            }
+            return;
+        }
+    });
 }
 
 /// Swaps the card for a new one, when its page has stopped answering. Off the main thread.
 pub fn fresh_card(app: &AppHandle) -> bool {
+    let _held = CARD.lock().unwrap();
     if let Some(c) = app.get_webview_window(CARD_LABEL) {
         let _ = c.destroy();
     }
@@ -198,14 +246,7 @@ fn make_overlay(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .focused(false)
         .build()?;
-    #[cfg(target_os = "macos")]
-    {
-        let ns = overlay.ns_window()? as usize;
-        app.run_on_main_thread(move || macos::make_overlay_window(ns as *mut _))?;
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = overlay;
-    Ok(())
+    desktop::cover_screen(app, &overlay)
 }
 
 /// Held while a capture opens on the overlay, and while it's being replaced. Whether it has been
@@ -273,11 +314,7 @@ fn floating_panel<'a>(
         .focused(false)
         .inner_size(w, h)
         .build()?;
-    #[cfg(target_os = "macos")]
-    {
-        let ns = window.ns_window()? as usize;
-        app.run_on_main_thread(move || macos::make_floating_panel(ns as *mut _))?;
-    }
+    desktop::float(app, &window)?;
     Ok(window)
 }
 
@@ -291,7 +328,6 @@ fn floating_panel<'a>(
 /// The countdown and its frame.
 pub const TIMED: &[&str] = &[capture::COUNTDOWN_LABEL, capture::FRAME_LABEL];
 /// The scrolling capture's panel and its frame.
-#[cfg(target_os = "macos")]
 pub const SCROLLING: &[&str] = &[scroll::SCROLL_LABEL, capture::FRAME_LABEL];
 
 /// How long they stay after they were last needed, for the next capture like it.
@@ -398,7 +434,6 @@ fn make(app: &AppHandle, label: &str) -> tauri::Result<()> {
         // A small panel, shown while a countdown runs.
         capture::COUNTDOWN_LABEL => floating_panel(app, label, (capture::COUNTDOWN_SIZE, capture::COUNTDOWN_SIZE), |b| b)?,
         // Its buttons work on the first click, while another app is active.
-        #[cfg(target_os = "macos")]
         scroll::SCROLL_LABEL => floating_panel(app, label, (scroll::PANEL_W, scroll::PANEL_H), |b| b.accept_first_mouse(true))?,
         // Around the chosen area: click-through.
         _ => {
@@ -421,7 +456,7 @@ fn close_later(app: &AppHandle, turn: u64) {
         if capture::capturing(app) {
             continue; // something is being chosen, which may be for them
         }
-        let labels = [capture::COUNTDOWN_LABEL, capture::FRAME_LABEL, #[cfg(target_os = "macos")] scroll::SCROLL_LABEL];
+        let labels = [capture::COUNTDOWN_LABEL, capture::FRAME_LABEL, scroll::SCROLL_LABEL];
         for w in labels.iter().filter_map(|l| app.get_webview_window(l)) {
             let _ = w.destroy();
         }

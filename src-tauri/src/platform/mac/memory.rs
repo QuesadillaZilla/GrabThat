@@ -9,7 +9,6 @@ pub struct Returning;
 /// From this size on, a block gets pages of its own. Smaller ones are the system's.
 const BIG: usize = 1 << 20;
 
-#[cfg(target_os = "macos")]
 mod pages {
     use std::ffi::{c_int, c_void};
 
@@ -39,14 +38,12 @@ mod pages {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn own_pages(l: &Layout) -> bool {
     l.size() >= BIG && l.align() <= pages::ALIGNED
 }
 
 // SAFETY: which of the two a block came from follows from its layout alone, so it always goes
 // back to the same one. `realloc` that crosses or stays above the line makes a new block.
-#[cfg(target_os = "macos")]
 unsafe impl GlobalAlloc for Returning {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         if own_pages(&l) { pages::get(l.size()) } else { unsafe { System.alloc(l) } }
@@ -76,17 +73,7 @@ unsafe impl GlobalAlloc for Returning {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-unsafe impl GlobalAlloc for Returning {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn dealloc(&self, at: *mut u8, l: Layout) {
-        unsafe { System.dealloc(at, l) }
-    }
-}
-
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::capture::Source;
+use crate::platform::files::when_made;
 use crate::util::err;
 
 /// Sharp on a Retina screen at the Library's largest cards.
@@ -615,7 +616,7 @@ impl Library {
     /// Undoes a move to the Trash: files, annotations, tags and all. (The Trash keeps its own
     /// copy, which macOS doesn't let apps take out again.)
     pub fn untrash(&self, token: u64) -> Result<(), String> {
-        let t = self.last_trash.lock().unwrap().take_if(|t| t.token == token).ok_or("it's too late to undo. Look in the Trash")?;
+        let t = self.last_trash.lock().unwrap().take_if(|t| t.token == token).ok_or_else(|| format!("it's too late to undo. Look in the {}", crate::platform::words::TRASH))?;
         let dir = self.undo.join(token.to_string());
         for k in &t.captures {
             if let Err(e) = self.put_back(k, &dir) {
@@ -849,7 +850,7 @@ pub fn file_name(name: &str) -> String {
         }
         out.push(c);
     }
-    let out = out.trim().to_string();
+    let out = crate::platform::files::allowed_name(out.trim().to_string());
     if out.is_empty() { "Capture".into() } else { out }
 }
 
@@ -1353,7 +1354,7 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
                 continue;
             }
             let Ok((w, h)) = image::image_dimensions(&path) else { continue };
-            let made = std::fs::metadata(&path).and_then(|m| m.created()).map(chrono::DateTime::<chrono::Local>::from);
+            let made = std::fs::metadata(&path).and_then(|m| when_made(&m)).map(chrono::DateTime::<chrono::Local>::from);
             if let Some(id) = made.ok().and_then(|t| renamed_from(&lost, t.timestamp_millis(), w, h)) {
                 relink(&lib.conn.lock().unwrap(), id, &path)?;
                 lost.retain(|l| l.id != id);
@@ -1397,22 +1398,11 @@ pub fn needs_converting(p: &Path) -> bool {
     CONVERTED.contains(&ext_of(p).as_str())
 }
 
-/// Converts an image to a PNG with macOS's `sips`.
-pub fn convert(src: &Path, dest: &Path) -> bool {
-    std::process::Command::new("/usr/bin/sips")
-        .args(["-s", "format", "png"])
-        .arg(src)
-        .arg("--out")
-        .arg(dest)
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
 /// When an image was made: from a GrabThat-style name, else the file's creation time.
 fn file_time(path: &Path) -> chrono::DateTime<chrono::Local> {
     taken_from_name(path).unwrap_or_else(|| {
         std::fs::metadata(path)
-            .and_then(|m| m.created().or_else(|_| m.modified()))
+            .and_then(|m| when_made(&m).or_else(|_| m.modified()))
             .map(chrono::DateTime::<chrono::Local>::from)
             .unwrap_or_else(|_| chrono::Local::now())
     })
@@ -1498,7 +1488,7 @@ pub fn import(app: &AppHandle, paths: &[PathBuf]) -> Result<Imported, String> {
             dest
         } else {
             let dest = free_name(&dir, &stem, "png");
-            if !convert(&src, &dest) {
+            if !crate::platform::files::convert(&src, &dest) {
                 log::warn!("library: could not convert {}", src.display());
                 let _ = std::fs::remove_file(&dest);
                 out.skipped += 1;

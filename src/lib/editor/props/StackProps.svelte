@@ -8,7 +8,7 @@
   import Bar from "./Bar.svelte";
   import ColorLine from "./ColorLine.svelte";
   import { colorOf } from "./colors";
-  import { colorPics, GAPS, MATHS } from "./stackPics";
+  import { colorPics, GAPS, MATHS, palettePic } from "./stackPics";
   import StackTable from "./StackTable.svelte";
   import SwitchLine from "./SwitchLine.svelte";
 
@@ -27,7 +27,8 @@
   );
   const setGap = (id: string) => stack.pickGap(id as Says | "none");
   const setMath = (id: string) => stack.setHow(id === "off" ? { math: false } : { math: true, way: id as Way });
-  const setColors = (id: string) => (id === "order") !== stack.set.colors && stack.flipColors();
+  const colored = $derived(stack.palette ? stack.palette.id : "one");
+  const setColors = (id: string) => id !== colored && stack.pickPalette(id === "one" ? null : id);
 </script>
 
 {#snippet color()}<ColorLine item={colorOf(ed, "color", "Color")} />{/snippet}
@@ -64,7 +65,7 @@
 {:else if part === "math"}
   <Segments named label="Math" value={stack.mathNow} options={MATHS} cols={4} onpick={setMath} />
 {:else if part === "color"}
-  <Segments named label="Colors" value={stack.set.colors ? "order" : "one"} options={colors} cols={2} onpick={setColors} />
+  <Segments named label="Colors" value={colored} options={colors} cols={3} onpick={setColors} />
   {#if !stack.set.colors}{@render color()}{/if}
 {:else if part === "sizes"}
   {#if math}{@render sizes()}{:else}<p class="note">Pick a kind of math first, and the sizes go here.</p>{/if}
@@ -73,7 +74,7 @@
   <div class="tl" style:--n={3}>
     <PictureMenu tile label="Gap" value={stack.gapSays} options={GAPS} onpick={setGap} />
     <PictureMenu tile label="Math" value={stack.mathNow} options={MATHS} onpick={setMath} />
-    <PictureMenu tile label="Colors" value={stack.set.colors ? "order" : "one"} options={colors} onpick={setColors} />
+    <PictureMenu tile label="Colors" value={colored} options={colors} other={stack.palette ? palettePic(stack.palette) : undefined} onpick={setColors} />
   </div>
   {#if !stack.set.colors}{@render color()}{/if}
   {@render dashes()}

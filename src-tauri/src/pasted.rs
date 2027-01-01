@@ -84,18 +84,10 @@ fn open_any(app: &AppHandle, path: &Path) -> Result<RgbaImage, String> {
         return open(path);
     }
     let tmp = dir(app)?.join(format!("{}.tmp.png", new_id()));
-    let done = library::convert(path, &tmp);
+    let done = crate::platform::files::convert(path, &tmp);
     let img = if done { open(&tmp) } else { Err("it couldn't be converted".into()) };
     let _ = std::fs::remove_file(&tmp);
     img
-}
-
-/// Image files copied in Finder. Without this, pasting one would give its icon.
-fn copied_files() -> Vec<PathBuf> {
-    #[cfg(target_os = "macos")]
-    return crate::macos::copied_files();
-    #[cfg(not(target_os = "macos"))]
-    Vec::new()
 }
 
 fn clipboard_image(app: &AppHandle) -> Result<RgbaImage, String> {
@@ -114,7 +106,7 @@ pub fn read_files(app: &AppHandle, files: &[PathBuf]) -> Vec<RgbaImage> {
 
 /// What's on the clipboard: one image or several copied files.
 pub fn from_clipboard(app: &AppHandle) -> Result<Vec<RgbaImage>, String> {
-    let files = copied_files();
+    let files = crate::platform::clipboard::copied_files();
     if files.is_empty() {
         return Ok(vec![clipboard_image(app)?]);
     }
@@ -167,7 +159,7 @@ pub fn keep(app: &AppHandle, id: &str, img: &RgbaImage) -> Result<(), String> {
 
 /// Adds what's on the clipboard to the library as captures of its own.
 pub fn paste_new(app: &AppHandle) -> Result<library::Imported, String> {
-    let files = copied_files();
+    let files = crate::platform::clipboard::copied_files();
     if !files.is_empty() {
         return library::import(app, &files);
     }

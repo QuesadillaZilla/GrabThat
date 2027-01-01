@@ -1,6 +1,6 @@
 [package]
 name = "grabthat"
-version = "0.5.0"
+version = "0.5.1"
 description = "Screen capture and annotation"
 authors = ["QuesadillaZilla"]
 license = "GPL-3.0-only"
@@ -43,7 +43,6 @@ trash = "5"
 regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl"] }
 libwebp-sys = "0.14.5"
 sha2 = "0.11"
-libc = "0.2.192"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -53,6 +52,12 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.192"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

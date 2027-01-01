@@ -1,6 +1,8 @@
 <script lang="ts">
   // The Library page in Settings: the whole library out to one file, or in from one (PRD LB-17).
   // The welcome has it too, as a card for someone coming from another Mac (`welcome`).
+  import { fileName } from "./paths";
+  import { names } from "./names";
   import { invoke } from "@tauri-apps/api/core";
   import { onEvent } from "./events";
   import { fileSize } from "./library";
@@ -20,7 +22,6 @@
 
   const n = (x: number, one = "capture") => `${x.toLocaleString("en-US")} ${one}${x === 1 ? "" : "s"}`;
   const day = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
-  const nameOf = (path: string) => path.split("/").pop();
   const short = $derived(step.at === "found" && step.look.needs * 1.1 + 2e8 > step.look.free);
   const nothing = $derived(step.at === "found" && step.look.captures === step.look.same && !move.setup);
 
@@ -43,10 +44,10 @@
 {:else if step.at === "saved"}
   <div class="box" role="status">
     <strong>Library exported</strong>
-    <p class="note path" title={step.got.path}>{nameOf(step.got.path)} · {n(step.got.captures)} · {fileSize(step.got.bytes)}</p>
+    <p class="note path" title={step.got.path}>{fileName(step.got.path)} · {n(step.got.captures)} · {fileSize(step.got.bytes)}</p>
     {#if step.got.missing}<p class="note">{n(step.got.missing)} had already lost {step.got.missing === 1 ? "its picture" : "their pictures"}. The rest of {step.got.missing === 1 ? "it" : "them"} is in the file.</p>{/if}
-    <p class="note">On the other Mac, open GrabThat and choose Import Library.</p>
-    <div class="buttons"><button class="pill" onclick={() => move.reset()}>Done</button><button class="pill primary" onclick={() => invoke("transfer_reveal").catch((e) => (move.problem = String(e)))}>Show in Finder</button></div>
+    <p class="note">On {names.other}, open GrabThat and choose Import Library.</p>
+    <div class="buttons"><button class="pill" onclick={() => move.reset()}>Done</button><button class="pill primary" onclick={() => invoke("transfer_reveal").catch((e) => (move.problem = String(e)))}>{names.reveal}</button></div>
   </div>
 {:else if step.at === "found"}
   {const l = $derived(step.look)}
@@ -60,10 +61,10 @@
       {#if l.new}<div><dt>Room they take</dt><dd>{fileSize(l.needs)}</dd></div>{/if}
     </dl>
     <label class="line set">
-      <span>Bring its settings too<span class="note">Shortcuts, looks, colors, stamps and toolbar. They replace the ones on this Mac.</span></span>
+      <span>Bring its settings too<span class="note">Shortcuts, looks, colors, stamps and toolbar. They replace the ones on this {names.computer}.</span></span>
       <input class="switch" type="checkbox" role="switch" bind:checked={move.setup} />
     </label>
-    {#if short}<p class="problem" role="alert">There isn't enough room on this Mac: {fileSize(l.free)} is free.</p>{/if}
+    {#if short}<p class="problem" role="alert">There isn't enough room on this {names.computer}: {fileSize(l.free)} is free.</p>{/if}
     <div class="buttons"><button class="pill" onclick={() => move.reset()}>Cancel</button><button class="pill primary" disabled={short || nothing} onclick={() => move.bring()}>{nothing ? "Nothing New" : "Import"}</button></div>
   </div>
 {:else if step.at === "in"}
@@ -81,7 +82,7 @@
   </div>
 {:else if welcome}
   <div class="box card">
-    <span>Coming from another Mac?<span class="note">Bring your whole library, just as it was.</span></span>
+    <span>Coming from {names.another}?<span class="note">Bring your whole library, just as it was.</span></span>
     <button class="pill" disabled={step.at === "working"} onclick={() => move.look(mine?.count ?? 0)}>Import Library…</button>
   </div>
 {:else}

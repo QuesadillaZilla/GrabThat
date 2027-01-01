@@ -2,6 +2,7 @@
 
 import { SEAMS } from "../cutout";
 import { HEADS } from "../doc";
+import { keys } from "../../platform";
 import { blurSvg, cutSvg, dashSvg, edgeSvg, headSvg, highlightSvg, labelSvg, lens, modeSvg, selectSvg, pointSvg, seamSvg, softShape, softSvg, solidShape, spaceSvg, spotShape, waySvg, whereSvg, type Choice } from "../panel/icons";
 import type { Ed } from "../ed.svelte";
 
@@ -38,7 +39,7 @@ export const WAYS = pics([["cut", "Cut out", "Cut Out"], ["add", "Add space", "A
 export const spaces = (axis: string) => pics([["stretch", "Stretch the picture beside it", "Stretch"], ["band", "A band with its own fill, outline and edge", "Band"]], (id) => spaceSvg(id, axis));
 export const AREA_SHAPES = pics([["rect", "Rectangle"], ["ellipse", "Ellipse"], ["free", "Freehand"], ["polygon", "Polygon"], ["wand", "Magic Wand"]], selectSvg);
 /** What the next selection does. */
-export const MODES = pics([["new", "Start a new selection", "New"], ["add", "Add to the selection (⇧)", "Add"], ["cut", "Subtract from the selection (⌥)", "Subtract"]], modeSvg);
+export const MODES = pics([["new", "Start a new selection", "New"], ["add", keys("Add to the selection (⇧)"), "Add"], ["cut", keys("Subtract from the selection (⌥)"), "Subtract"]], modeSvg);
 /** How far a click with Fill or the magic wand reaches. */
 export const WHERE = pics([["one", "Only the area you click, up to where the color changes", "Connected Area"], ["all", "That color wherever it is in the picture", "All Matching Colors"]], whereSvg);
 export const AREA_FILLS: Choice[] = [

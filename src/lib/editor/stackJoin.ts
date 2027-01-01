@@ -1,7 +1,7 @@
 // Arrows that are already there going into a tolerance stack (stack.ts) and out of it, from the
 // right-click menu.
 import type { Ann, LineAnn } from "./doc";
-import { inOrder, inStack, joined, level, levels, marked, square, stacked, type Ends } from "./stack";
+import { STANDARD, inOrder, inStack, joined, level, levels, marked, square, stacked, type Ends, type Palette } from "./stack";
 import { cellsOf, isGap, sized } from "./stackGap";
 import type { LineStyle } from "./styles";
 
@@ -15,7 +15,7 @@ export function joins(a: Ann, anns: Ann[]): a is LineAnn {
 /** Makes it the next arrow, as if it had been drawn there: straight, in the stack's own look (`style`,
  *  in image pixels), and starting in line with the last one's tip. A size on its label stays there,
  *  and other words become its description. */
-export function join(a: LineAnn, anns: Ann[], style: LineStyle, colors = true) {
+export function join(a: LineAnn, anns: Ann[], style: LineStyle, colors: Palette | false = STANDARD) {
   const flat = levels(anns);
   const last = inOrder(anns).at(-1);
   // One with its head at the start points that way.

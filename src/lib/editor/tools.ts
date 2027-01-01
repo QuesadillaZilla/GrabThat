@@ -1,6 +1,7 @@
 // The editor's tools and the tables that describe them: names, shortcuts, icons and tips for
 // the top bar, and which tool's styles go with an annotation. Plain data, no DOM.
 
+import { names } from "../names.ts";
 import type { Ann, Tool } from "./doc";
 import type { StyledTool } from "./styles";
 
@@ -72,7 +73,7 @@ export const stackHint = (flat: boolean | null) =>
 export const GAP_HINT = "Draw the next arrow, or click or drag the gap to keep it";
 /** Shown while the dropper is in hand. */
 export const DROP_HINT = "Click to pick a color · ⌥-click copies its code · esc cancels";
-export const PAN_HINT = "Scroll with two fingers to move around, or hold Space and drag";
+export const PAN_HINT = `${names.pan}, or hold Space and drag`;
 
 export const toolLabel = (t: Tool) => TOOLS.find((x) => x.id === t)?.label ?? (t === "words" ? "Grab Text" : "");
 

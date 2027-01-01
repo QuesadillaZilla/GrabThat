@@ -127,15 +127,57 @@ export const signed = (text: string | undefined, ends: Ends) => (text && MARK.te
 
 /** The gap's color and its edge, which shows it on a white picture. It's what a stack is for, so no
  *  arrow comes near its yellow. */
-export const GAP = { color: "#FFD60A", edge: "#1C1C1E" };
-/** The colors in order, the same for every stack: a dull one, then around the color wheel from
- *  green. The first is the tool's too (styles.ts): none of the arrow's own looks has it. */
-export const COLORS = ["#7C8AA0", "#30D158", "#30B0C7", "#0A84FF", "#BF5AF2", "#FF6FD8", "#FF3B30", "#A2734C"];
+export const GAP = { color: "#FFE600", edge: "#1C1C1E" };
+/** The usual colors, in order. The first is the tool's too (styles.ts): none of the arrow's own
+ *  looks has it. */
+export const COLORS = ["#E8323C", "#2F7BFF", "#FF7A1A", "#A04DFF", "#35B24A", "#F857A6", "#B06F42", "#1CC4DC"];
 /** What's thrown when the tool is found. */
-export const PARTY = [GAP.color, ...COLORS.slice(1)];
+export const PARTY = [GAP.color, ...COLORS];
 
-/** The color that goes with the `n`th letter (from 1). */
-export const colorOf = (n: number) => COLORS[(n - 1) % COLORS.length];
+/** Colors a stack can have: one for each letter, then from the first again, and the gap's yellow if
+ *  it isn't the usual one. Only the gap has an edge. */
+export type Palette = { id: string; name: string; label: string; colors: string[]; gap?: string };
+export const STANDARD: Palette = { id: "standard", name: "Standard", label: "Strong colors, mixed so that the ones next to each other look different", colors: COLORS };
+/** All of them, for the side menu. None comes near the gap's yellow, and no two have the same color for a letter. */
+export const PALETTES: Palette[] = [
+  STANDARD,
+  {
+    id: "prism", name: "Prism", label: "Lighter colors in the order of a rainbow",
+    colors: ["#FF5A52", "#FFA24D", "#74D066", "#10AFA4", "#7CCBFF", "#4A7DFF", "#B45CFF", "#FF92CF"],
+  },
+];
+/** What every stack had up to 0.5.0. It can't be picked anymore, but a stack drawn in it goes on in it. */
+export const CLASSIC: Palette = {
+  id: "classic", name: "Classic", label: "The colors from before 0.5.1", gap: "#FFD60A",
+  colors: ["#7C8AA0", "#30D158", "#30B0C7", "#0A84FF", "#BF5AF2", "#FF6FD8", "#FF3B30", "#A2734C"],
+};
+const KNOWN = [...PALETTES, CLASSIC];
+
+const shade = (n: number, { colors }: Palette) => colors[(n - 1) % colors.length];
+/** The color that goes with the `n`th letter (from 1), usually. */
+export const colorOf = (n: number) => shade(n, STANDARD);
+/** How the `n`th arrow looks with a palette, which takes off an edge it `had`. Nothing changes without one. */
+export const dressed = (n: number, p: Palette | false, had?: string) => (p ? { color: shade(n, p), ...(had ? { edge: undefined } : {}) } : {});
+/** The palette an arrow's color is from, if it's from any. */
+const from = (a: LineAnn) => KNOWN.find((p) => shade(Number(a.stack), p).toLowerCase() === a.color.toLowerCase());
+/** The palette a picture's stack was drawn with: that of its first arrow that still has one. */
+export function paletteIn(anns: Ann[]): Palette | undefined {
+  for (const a of inOrder(anns)) {
+    const p = from(a);
+    if (p) return p;
+  }
+}
+/** The gap's yellow beside the stack's palette. */
+export const gapColor = (p?: Palette) => p?.gap ?? GAP.color;
+/** Gives the stack and its gap another palette. A color you gave one stays, unless `all` change, as
+ *  they do when none has a palette's color. */
+export function repaint(anns: Ann[], p: Palette, all = !paletteIn(anns)) {
+  for (const a of anns) if (a.type === "line" && a.gap && KNOWN.some((was) => gapColor(was) === a.color)) a.color = gapColor(p);
+  for (const a of inOrder(anns)) {
+    const look = dressed(Number(a.stack), p, a.edge);
+    Object.assign(a, all || from(a) ? look : { ...look, color: a.color });
+  }
+}
 /** One to go beside `color`: the second arrow's, or the first's if they'd look alike. */
 export function partner(color: string) {
   const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
@@ -158,12 +200,12 @@ export function inOrder(anns: Ann[]) {
 /** Goes over the stack in order: with one gone, the later ones take the letters and colors before
  *  theirs. A color you gave one stays until its letter changes, or for good without `colors`. Says
  *  whether anything changed. */
-export function markStack(anns: Ann[], colors = true): boolean {
+export function markStack(anns: Ann[], colors: Palette | false = STANDARD): boolean {
   let changed = false;
   for (const [i, a] of inOrder(anns).entries()) {
     const n = i + 1;
     if (a.stack !== n) {
-      Object.assign(a, { stack: n, ...(colors ? { color: colorOf(n) } : {}) });
+      Object.assign(a, { stack: n, ...dressed(n, colors, a.edge) });
       changed = true;
     }
     if (!a.label || a.label === "none") continue; // its label was taken off
@@ -180,7 +222,7 @@ export function markStack(anns: Ann[], colors = true): boolean {
 export const isSize = (key: string) => ["width", "startSize", "headSize", "size"].includes(key);
 
 /** Makes an arrow just drawn the next of the stack, in the next color or (without `colors`) its own. */
-export function stacked(a: LineAnn, anns: Ann[], colors = true): LineAnn {
+export function stacked(a: LineAnn, anns: Ann[], colors: Palette | false = STANDARD): LineAnn {
   const n = anns.filter(inStack).length + 1;
-  return { ...a, stack: n, color: colors ? colorOf(n) : a.color, text: marked("", a, n) };
+  return { ...a, stack: n, ...dressed(n, colors, a.edge), text: marked("", a, n) };
 }

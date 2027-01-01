@@ -6,6 +6,7 @@
   import { cubicOut } from "svelte/easing";
   import { menuScale } from "../menuSize";
   import { still } from "../motion";
+  import { cmd } from "../platform";
   import { ARROW, arrowAt, popoverPath } from "../popover";
   import PopoverSkin from "../PopoverSkin.svelte";
   import { clamp, parseColor, solid, toHex, toHsva, toRgba, type Hsva } from "./color";
@@ -72,7 +73,7 @@
   function step(e: KeyboardEvent) {
     const n = e.shiftKey ? 0.1 : 0.01;
     const [ds, dv] = { ArrowLeft: [-n, 0], ArrowRight: [n, 0], ArrowUp: [0, n], ArrowDown: [0, -n] }[e.key] ?? [0, 0];
-    if ((!ds && !dv) || e.metaKey) return;
+    if ((!ds && !dv) || cmd(e)) return;
     e.preventDefault();
     e.stopPropagation();
     put({ s: clamp(hsv.s + ds, 0, 1), v: clamp(hsv.v + dv, 0, 1) });

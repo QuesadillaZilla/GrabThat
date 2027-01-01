@@ -1,6 +1,7 @@
 <script lang="ts">
   // The footer's Tags button: the open capture's tags, and a popover to add or remove them, using
   // the same tags as the Library. Shown only for captures in the library.
+  import { keys } from "../platform";
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
   import { onEvent } from "../events";
@@ -132,7 +133,7 @@
             <span>{r.add ? `Add “${r.tag}”` : r.tag}</span>
           </button>
         {/each}
-        {#if !rows.length}<p class="empty">Type a name and press Return to add a tag.</p>{/if}
+        {#if !rows.length}<p class="empty">{keys("Type a name and press Return to add a tag.")}</p>{/if}
       </div>
       {#if error}<p class="err" role="alert">{error}</p>{/if}
     </div>

@@ -7,9 +7,9 @@ export type KeyPress = Pick<KeyboardEvent, "key" | "code" | "repeat" | "shiftKey
 /** Modifier keys on their own don't finish a shortcut; they only show as held. */
 const MODIFIERS = ["Control", "Alt", "Shift", "Meta", "CapsLock", "Fn"];
 
-/** The modifiers held, as the Mac draws them, in its order: ⌃⌥⇧⌘. */
-export function heldKeys(e: Pick<KeyPress, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">): string[] {
-  return [e.ctrlKey && "⌃", e.altKey && "⌥", e.shiftKey && "⇧", e.metaKey && "⌘"].filter((k): k is string => k !== false);
+/** The modifiers held, as the system names them, in the Mac's order: ⌃⌥⇧⌘. */
+export function heldKeys(e: Pick<KeyPress, "shiftKey" | "ctrlKey" | "altKey" | "metaKey">, as = { control: "⌃", alt: "⌥", shift: "⇧", meta: "⌘" }): string[] {
+  return [e.ctrlKey && as.control, e.altKey && as.alt, e.shiftKey && as.shift, e.metaKey && as.meta].filter((k): k is string => k !== false);
 }
 
 export type Recorded =

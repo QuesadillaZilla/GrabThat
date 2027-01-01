@@ -70,7 +70,7 @@
         {#if thumb || !scanning}<div class={["pic", { peel: thumb }]} style={poseStyle(0, CARD_POSES)} onanimationend={scanned}><Slip text={info.text ?? ""} /></div>{/if}
       {:else}
         <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: mouse gestures; Edit and Save do the same by button -->
-        <div class={["pic", "grab", { dragging }]} style={poseStyle(0, CARD_POSES)} title="Click to edit, or drag into another app or a folder" onpointerdown={drag} onclick={click}>
+        <div class={["pic", "grab", { dragging }]} style={poseStyle(0, CARD_POSES)} data-tip="Click to edit, or drag into another app or a folder" onpointerdown={drag} onclick={click}>
           {#if thumb}<PilePicture src={thumb} w={info.width} h={info.height} perPoint={info.scale} cardW={168} cardH={104} seed={info.id} alt="Capture preview" />{/if}
         </div>
         {#if info.problem && !savedAs}<span class="badge">{@render icon("M12 6v7M12 17v.01", 18)}</span>{/if}
@@ -79,11 +79,11 @@
   {/if}
 
   <div class="words" role="status">
-    <b>{#if isText && info.text && !scanning && !savedAs && !wrong}{@render icon("M5 12.5l5 5L19.5 7")}{/if}{title}</b>
+    <b class={{ long: nothing }}>{#if isText && info.text && !scanning && !savedAs && !wrong}{@render icon("M5 12.5l5 5L19.5 7")}{/if}{title}</b>
     {#if wrong}
-      <span class="problem" title={wrong}>{wrong}</span>
+      <span class="problem" data-tip={wrong}>{wrong}</span>
     {:else if savedAs}
-      <span class="file" title={savedAs}>{savedAs}</span>
+      <span class="file" data-tip={savedAs}>{savedAs}</span>
     {:else if isText && !info.text}
       <span class="file">Nothing to read here</span>
     {:else if isText && !scanning}
@@ -92,7 +92,7 @@
   </div>
 </div>
 
-<button class="close" aria-label="Dismiss" title="Dismiss" onclick={() => act("dismiss")}><CloseX /></button>
+<button class="close" aria-label="Dismiss" data-tip="Dismiss" onclick={() => act("dismiss")}><CloseX /></button>
 <div class="actions">
   {#if nothing}
     {#if info.kind === "failed"}<button class="primary" disabled={busy} onclick={() => act("again")}>{@render icon("M19 12a7 7 0 1 1-2.1-5M19 4v4h-4")}Try Again</button>{/if}
@@ -178,8 +178,9 @@
   .wide .spot {
     width: 84px;
   }
-  .note .words b {
-    white-space: normal;
+  /* "Nothing grabbed" is a little too long for the room beside the close button. */
+  .note:not(.wide) .words b.long {
+    font-size: 12px;
   }
   .note.wide .words {
     left: 112px;

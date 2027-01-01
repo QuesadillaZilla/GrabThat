@@ -29,6 +29,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::library::{self, Library};
 use crate::pasted;
+use crate::platform::files::{free, made as made_at, when_made};
 use crate::util::err;
 use crate::webp;
 
@@ -232,7 +233,7 @@ impl Pixels {
         let mut out = Vec::new();
         let to = PngEncoder::new_with_quality(&mut out, CompressionType::Default, FilterType::Adaptive);
         if self.channels == 3 {
-            let rgb: Vec<u8> = self.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+            let rgb: Vec<u8> = self.rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
             to.write_image(&rgb, self.w, self.h, ExtendedColorType::Rgb8).map_err(err)?;
         } else {
             to.write_image(&self.rgba, self.w, self.h, ExtendedColorType::Rgba8).map_err(err)?;
@@ -375,7 +376,7 @@ fn write(lib: &Library, at: &Places, setup: Setup, to: &Path, watch: &Watch) -> 
             file: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             picture: None,
             preview: None,
-            times: meta.as_ref().and_then(|m| Some((ms(m.created())?, ms(m.modified())?))),
+            times: meta.as_ref().and_then(|m| Some((ms(when_made(m))?, ms(m.modified())?))),
         });
         if meta.is_some() {
             files.push((path.clone(), For::Capture(i), pixels_of(&path)));
@@ -622,15 +623,6 @@ fn needs(contents: &Contents, fates: &[Fate]) -> u64 {
     captures + contents.pasted.values().map(size).sum::<u64>()
 }
 
-/// Free room on the disk a folder is on.
-fn free(at: &Path) -> u64 {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(path) = std::ffi::CString::new(at.as_os_str().as_bytes()) else { return 0 };
-    let mut s = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
-    // SAFETY: the path ends in a zero and `s` is large enough for the answer.
-    unsafe { if libc::statvfs(path.as_ptr(), s.as_mut_ptr()) == 0 { let s = s.assume_init(); s.f_bavail as u64 * s.f_frsize } else { 0 } }
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Imported {
@@ -648,7 +640,7 @@ pub fn import(lib: &Library, at: &Places, path: &Path, watch: &Watch) -> Result<
     let fates = fates(lib, &contents, &still)?;
     let need = needs(&contents, &fates);
     if free(&at.data) < need + need / 10 + 200_000_000 {
-        return Err(format!("There isn't enough room on this Mac. It needs about {} MB more than is free", (need + need / 10 + 200_000_000 - free(&at.data)) / 1_000_000 + 1));
+        return Err(format!("There isn't enough room on this {}. It needs about {} MB more than is free", crate::platform::words::COMPUTER, (need + need / 10 + 200_000_000 - free(&at.data)) / 1_000_000 + 1));
     }
     let staged = at.incoming();
     let _ = std::fs::remove_dir_all(&staged);
@@ -744,14 +736,8 @@ fn settle(lib: &Library, staged: &Path, coming: &[(&Capture, &Fate, PathBuf)]) -
             std::fs::copy(staged.join(id), to).map_err(|e| format!("The pictures couldn't be put in place: {e}"))?;
             if let Some((made, changed)) = c.times {
                 let at = |ms: i64| UNIX_EPOCH + Duration::from_millis(ms.max(0) as u64);
-                #[allow(unused_mut)]
-                let mut t = std::fs::FileTimes::new().set_modified(at(changed));
-                #[cfg(target_os = "macos")]
-                {
-                    use std::os::macos::fs::FileTimesExt;
-                    // A renamed file is found again by when it was made (library.rs).
-                    t = t.set_created(at(made));
-                }
+                // A renamed file is found again by when it was made (library.rs).
+                let t = made_at(std::fs::FileTimes::new().set_modified(at(changed)), at(made));
                 let _ = File::options().write(true).open(to).and_then(|f| f.set_times(t));
             }
         }
@@ -797,7 +783,10 @@ mod tests {
     use crate::library::tests::scratch;
     use image::{Rgba, RgbaImage};
 
-    const GO: AtomicBool = AtomicBool::new(false);
+    /// A capture's details, its picture's pixels, and those of its edited preview.
+    type Whole = (library::Row, Option<Vec<u8>>, Option<Vec<u8>>);
+
+    static GO: AtomicBool = AtomicBool::new(false);
 
     fn quiet(stop: &AtomicBool) -> Watch<'_> {
         Watch { stop, said: &|_, _| {} }
@@ -832,6 +821,8 @@ mod tests {
         fn add(&self, name: &str, img: &RgbaImage, taken: i64) -> i64 {
             let path = self.at.pictures.join(name);
             img.save(&path).unwrap();
+            let then = UNIX_EPOCH + Duration::from_millis(taken as u64);
+            File::options().write(true).open(&path).unwrap().set_times(made_at(std::fs::FileTimes::new().set_modified(then), then)).unwrap();
             let when = chrono::DateTime::from_timestamp_millis(taken).unwrap().into();
             self.lib.add(&path, &Source::new("Safari", "Q3 Budget"), when, img.width(), img.height(), 2.0).unwrap()
         }
@@ -848,7 +839,7 @@ mod tests {
         }
 
         /// Each capture without its place on disk, and its picture's pixels.
-        fn whole(&self) -> Vec<(library::Row, Option<Vec<u8>>, Option<Vec<u8>>)> {
+        fn whole(&self) -> Vec<Whole> {
             let px = |p: &Path| image::open(p).ok().map(|i| i.to_rgba8().into_raw()).or_else(|| std::fs::read(p).ok());
             let mut rows = self.lib.rows().unwrap();
             rows.iter_mut()
@@ -903,8 +894,8 @@ mod tests {
             assert_eq!(image::open(old.at.kept(id)).unwrap(), image::open(new.at.kept(id)).unwrap(), "{id}");
         }
         assert_eq!(std::fs::read(old.at.pictures.join("photo.jpg")).unwrap(), std::fs::read(new.at.pictures.join("photo.jpg")).unwrap());
-        let made = |m: &Mac| ms(std::fs::metadata(m.at.pictures.join("GrabThat 1.png")).unwrap().created()).unwrap();
-        assert!((made(&old) - made(&new)).abs() < 5, "files keep when they were made");
+        let made = |m: &Mac| ms(when_made(&std::fs::metadata(m.at.pictures.join("GrabThat 1.png")).unwrap())).unwrap();
+        assert_eq!((made(&old), made(&new)), (1_000, 1_000), "files keep when they were made");
         assert!(!new.at.incoming().exists());
         // A new capture comes after them all.
         assert_eq!(new.add("next.png", &picture(1, 5, 5), 9_000), 7);

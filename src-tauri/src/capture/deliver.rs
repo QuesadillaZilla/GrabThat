@@ -249,10 +249,8 @@ fn keep_times(f: &std::fs::File, was: &std::fs::Metadata) {
     if let Ok(t) = was.modified() {
         times = times.set_modified(t);
     }
-    #[cfg(target_os = "macos")]
     if let Ok(t) = was.created() {
-        use std::os::macos::fs::FileTimesExt;
-        times = times.set_created(t);
+        times = crate::platform::files::made(times, t);
     }
     let _ = f.set_times(times);
 }
@@ -387,13 +385,15 @@ mod tests {
         save_now(&path, &img).unwrap();
         assert_eq!(names(&dir), [NAME]);
         assert_eq!(image::open(&path).unwrap().to_rgba8(), img);
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let dates = crate::platform::files::made(std::fs::FileTimes::new().set_modified(old), old);
+        std::fs::File::options().write(true).open(&path).unwrap().set_times(dates).unwrap();
         let first = std::fs::metadata(&path).unwrap();
         shrink(&path, &img).unwrap();
         let then = std::fs::metadata(&path).unwrap();
         assert!(then.len() < first.len(), "{} < {}", then.len(), first.len());
-        assert_eq!(then.modified().unwrap(), first.modified().unwrap());
-        #[cfg(target_os = "macos")]
-        assert_eq!(then.created().unwrap(), first.created().unwrap());
+        assert_eq!(then.modified().unwrap(), old);
+        assert_eq!(crate::platform::files::when_made(&then).unwrap(), old);
         assert_eq!(names(&dir), [NAME]);
         assert_eq!(image::open(&path).unwrap().to_rgba8(), img);
         std::fs::remove_dir_all(&dir).unwrap();

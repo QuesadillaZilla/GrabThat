@@ -10,8 +10,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::capture::{self, CaptureState, OVERLAY_LABEL};
 use crate::util::err;
 use crate::{dragout, editor};
-#[cfg(target_os = "macos")]
-use crate::scroll;
+use crate::{platform, scroll};
 
 /// The frozen display as raw RGBA (8-byte width/height header), for the overlay to draw.
 #[tauri::command]
@@ -37,11 +36,11 @@ pub fn overlay_ready(app: AppHandle, state: State<'_, CaptureState>) -> Result<(
     let window = app.get_webview_window(OVERLAY_LABEL).ok_or("overlay window missing")?;
     window.show().map_err(err)?;
     window.set_focus().map_err(err)?;
-    #[cfg(target_os = "macos")]
-    crate::macos::still_done(&app);
+    platform::desktop::still_done(&app);
     if let Some(f) = state.frozen.lock().unwrap().as_ref() {
         log::info!("overlay visible {} ms after hotkey", f.started.elapsed().as_millis());
     }
+    crate::windows::prepare_card(&app);
     Ok(())
 }
 
@@ -77,16 +76,9 @@ pub fn overlay_windows(app: AppHandle) -> Vec<capture::OverlayWindow> {
 
 /// How round a window's corners are, in points, clockwise from the top left. Off the main thread:
 /// it takes a picture of the window.
-#[cfg(target_os = "macos")]
 #[tauri::command(async)]
 pub fn window_corners(id: u32) -> Result<[f64; 4], String> {
-    crate::sck::window_corners(id)
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-pub fn window_corners(_id: u32) -> Result<[f64; 4], String> {
-    Err("not on this system".into())
+    platform::capture::window_corners(id)
 }
 
 #[tauri::command]
@@ -106,7 +98,6 @@ pub fn capture_in_app(app: AppHandle, kind: String) {
             "full" => capture::capture_fullscreen(app),
             "text" => capture::start_text_capture(app),
             "repeat" => capture::repeat_last_region(app),
-            #[cfg(target_os = "macos")]
             "scroll" => scroll::start_or_finish(app),
             _ => capture::start_region_capture(app),
         }
@@ -155,10 +146,7 @@ pub fn overlay_prepare(app: AppHandle, mode: capture::Mode, timed: bool) {
 /// The scrolling capture panel's buttons; see `scroll::control`.
 #[tauri::command]
 pub fn scroll_control(app: AppHandle, action: String) {
-    #[cfg(target_os = "macos")]
     scroll::control(&app, &action);
-    #[cfg(not(target_os = "macos"))]
-    let _ = (app, action);
 }
 
 #[tauri::command]
@@ -187,10 +175,7 @@ pub async fn card_drag(app: AppHandle, ids: Vec<u64>) -> Result<Vec<String>, Str
 /// "Copy all": every capture on the card at once. The next capture starts a new pile.
 #[tauri::command]
 pub async fn card_copy_all(app: AppHandle, ids: Vec<u64>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
     dragout::copy_files(dragout::prepare_from_card(&app, &ids)?)?;
-    #[cfg(not(target_os = "macos"))]
-    return Err("copying several pictures is only on the Mac".into());
     capture::end_burst(&app);
     Ok(())
 }
@@ -201,29 +186,28 @@ pub fn card_keys(app: AppHandle, on: bool) {
     capture::card_keys(&app, on);
 }
 
-/// Closes the card, unless something newer than `shown` has come up on it meanwhile.
+/// Closes the card, unless something newer than `shown` has come up on it meanwhile. `ran_out`: by
+/// itself, so the next capture may still join what was on it.
 #[tauri::command]
-pub fn card_dismiss(app: AppHandle, shown: u64) {
-    capture::dismiss_card(&app, shown);
+pub fn card_dismiss(app: AppHandle, shown: u64, ran_out: Option<bool>) {
+    if ran_out == Some(true) {
+        capture::card_ran_out(&app, shown);
+    } else {
+        capture::dismiss_card(&app, shown);
+    }
 }
 
 /// Whether panels are solid instead of see-through (Settings), for the Rust card. The choice is
 /// kept by the pages, which each say so as they load.
 #[tauri::command]
 pub fn panels_solid(on: bool) {
-    #[cfg(target_os = "macos")]
-    crate::rust_card::solid(on);
-    #[cfg(not(target_os = "macos"))]
-    let _ = on;
+    crate::platform::card::solid(on);
 }
 
 /// Animations are off (Settings), for what isn't a page: the corner card and how it comes and goes.
 #[tauri::command]
 pub fn motion_off(off: bool) {
-    #[cfg(target_os = "macos")]
-    crate::macos::MOTION_OFF.store(off, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(target_os = "macos"))]
-    let _ = off;
+    crate::platform::card::motion_off(off);
 }
 
 /// Try Again on a failed capture.
@@ -238,28 +222,16 @@ pub async fn drag_begin(app: AppHandle, window: tauri::WebviewWindow, files: Vec
     dragout::begin(&app, window, files)
 }
 
-/// Opens the Mac's share menu for prepared files, beside something on the page.
+/// Opens the system's share menu for prepared files, beside something on the page.
 #[tauri::command]
 pub async fn share_files(window: tauri::WebviewWindow, files: Vec<String>, at: [f64; 4]) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    return dragout::share(&window, files, at);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (window, files, at);
-        Err("sharing is only on the Mac".into())
-    }
+    dragout::share(&window, files, at)
 }
 
-/// Opens the Mac's print window for prepared files.
+/// Opens the system's print window for prepared files.
 #[tauri::command]
 pub async fn print_files(window: tauri::WebviewWindow, files: Vec<String>) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    return dragout::print(&window, files);
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (window, files);
-        Err("printing is only on the Mac".into())
-    }
+    dragout::print(&window, files)
 }
 
 /// The corner card's buttons, on one of its captures. The card takes it off the pile, or

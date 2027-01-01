@@ -4,10 +4,13 @@ export const os: "mac" | "windows" | "linux" = /Mac/.test(navigator.userAgent) ?
 /** The main shortcut key is held: ⌘ on a Mac, Ctrl elsewhere. */
 export const cmd = (e: KeyboardEvent | MouseEvent) => (os === "mac" ? e.metaKey : e.ctrlKey);
 
+/** A press that means a right-click: ⌃-click, on a Mac only. */
+export const rightish = (e: MouseEvent) => os === "mac" && e.ctrlKey;
+
 /** A click that adds to a selection, or takes out of it. */
 export const adds = (e: MouseEvent) => e.shiftKey || cmd(e);
 
-const NAMES: [string, string][] = [
+const MODIFIERS: [string, string][] = [
   ["⌘", "Ctrl"],
   ["⌃", "Ctrl"],
   ["⌥", "Alt"],
@@ -18,8 +21,11 @@ const NAMES: [string, string][] = [
 export function keys(text: string, on = os): string {
   if (on === "mac") return text;
   return text
-    .replace(/([⌃⌥⇧⌘]+)(\S?)/g, (_, mods: string, key: string) =>
-      [...NAMES.filter(([s]) => mods.includes(s)).map(([, n]) => n), ...(key ? [key === "⌫" ? "Backspace" : key] : [])].join("+"),
+    .replaceAll("⌘⌫", "Delete")
+    .replace(/([⌃⌥⇧⌘]+)(-(?=\p{L})|[^\s)]?)/gu, (_, mods: string, key: string) =>
+      // "⇧-click" is "Shift+click".
+      [...MODIFIERS.filter(([s]) => mods.includes(s)).map(([, n]) => n), ...(key ? [key === "-" ? "" : key] : [])].join("+"),
     )
-    .replaceAll("⌫", "Backspace");
+    .replaceAll("⌫", "Backspace")
+    .replace(/↩|\bReturn\b/g, "Enter");
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
   // How the Stack tool works (stack.ts): opens by itself when it's first found, with confetti, and
   // again from How It Works in its settings.
+  import { keys } from "../platform";
   import { still as noMotion } from "$lib/motion";
   import Confetti from "./Confetti.svelte";
   import { colorOf, GAP as LOOK, PARTY, STACK_NAME } from "./stack";
@@ -16,7 +17,7 @@
   /** The arrows: from, to, how high, label, and when it's drawn. */
   const ARROWS = [
     { from: 41, to: 339, y: 30, text: "+A", ink: "#fff", at: 0.6, till: 1.5 },
-    { from: 339, to: 215, y: 84, text: "−B", ink: "#1d1d1f", at: 2.1, till: 2.8 },
+    { from: 339, to: 215, y: 84, text: "−B", ink: "#fff", at: 2.1, till: 2.8 },
     { from: 213, to: 111, y: 84, text: "−C", ink: "#fff", at: 3.3, till: 3.9 },
   ].map((a, i) => ({ ...a, color: colorOf(i + 1), way: Math.sign(a.to - a.from) }));
   const GAP = { from: 43, to: 109, y: 84, offered: 4.0, kept: 5.2 };
@@ -105,7 +106,7 @@
 
     <ol>
       <li><b>Start at one side of the gap</b> and drag along each size in turn, until you reach the other side. The first arrow sets the way, across or up and down, and each one lines up with the last one's tip. Right and up are +, left and down are −.</li>
-      <li><b>Letters and colors go in order.</b> Move an arrow and the ones attached to it follow. Hold ⌘ to drop it on another joint. Turn one around and its sign flips. Delete one and the rest close up.</li>
+      <li><b>Letters and colors go in order.</b> Move an arrow and the ones attached to it follow. Hold {keys("⌘")} to drop it on another joint. Turn one around and its sign flips. Delete one and the rest close up.</li>
       <li><b>The gap draws itself.</b> Click it to keep it, or drag it out of the way.</li>
       <li><b>Show where they meet.</b> Turn on Extension lines in the side menu. Right-click where two arrows meet to hide or show just that one.</li>
       <li><b>Work out the gap.</b> Under Math in the side menu, choose Worst, RSS or RSS². Then fill in the table there, or type each size on its label, like <span class="eg">+A 12.5 ±0.1</span>.</li>

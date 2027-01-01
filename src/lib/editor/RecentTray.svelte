@@ -1,6 +1,7 @@
 <script lang="ts">
   // The recent captures along the bottom: the latest few (the backend sends at most 20), then a
   // card that opens the Library for the rest.
+  import { names } from "../names";
   import { quintOut } from "svelte/easing";
   import { fade } from "svelte/transition";
   import { still } from "$lib/motion";
@@ -49,7 +50,7 @@
         />
       {/if}
       {#if r.id < 2 ** 40}
-        <button class="thumb-x" onclick={() => recent.trash(r)} title="Move to the Trash" aria-label="Move to the Trash">
+        <button class="thumb-x" onclick={() => recent.trash(r)} title="Move to the {names.trash}" aria-label="Move to the {names.trash}">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" /></svg>
         </button>
       {/if}

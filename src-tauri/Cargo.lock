@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "grabthat"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "block2",
  "chrono",
@@ -1734,6 +1734,7 @@ dependencies = [
  "tauri-plugin-log",
  "tauri-plugin-opener",
  "trash",
+ "windows-sys 0.61.2",
  "xcap",
  "zip",
 ]

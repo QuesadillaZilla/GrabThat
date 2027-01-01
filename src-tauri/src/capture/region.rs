@@ -12,7 +12,8 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 use xcap::Monitor;
 
 use super::*;
-use crate::util::err;
+use crate::platform::{self, desktop};
+use crate::util::{err, opaque_box};
 
 /// What the overlay is told when it opens.
 #[derive(Clone, Serialize)]
@@ -127,12 +128,8 @@ pub(super) fn start_region_with(app: &AppHandle, mode: Mode, delay: Option<u32>,
     // mostly above the screen on the first capture after launch.
     overlay.set_size(LogicalSize::new(display.w, display.h)).map_err(err)?;
     overlay.set_position(LogicalPosition::new(display.x, display.y)).map_err(err)?;
-    #[cfg(target_os = "macos")]
-    {
-        // Queued after the move and resize above, so it pins the new size.
-        let ns = overlay.ns_window().map_err(err)? as usize;
-        let _ = app.run_on_main_thread(move || crate::macos::lock_overlay_frame(ns as *mut _));
-    }
+    // Queued after the move and resize above, so it pins the new size.
+    desktop::hold_still(app, &overlay).map_err(err)?;
     let page = crate::windows::page_of(OVERLAY_LABEL);
     overlay.emit("overlay:frozen", start.clone()).map_err(err)?;
     let app = app.clone();
@@ -234,7 +231,6 @@ pub(super) fn set_esc(app: &AppHandle, on: bool) {
     if !on && counting_down(app) {
         return;
     }
-    #[cfg(target_os = "macos")]
     if app.state::<CaptureState>().scroll.lock().unwrap().is_some() {
         return; // it's the scrolling capture's now
     }
@@ -268,7 +264,6 @@ fn show_anyway(app: &AppHandle, started: Instant) {
 /// Has the windows a scrolling or timed capture uses made, or text recognition loaded, while its
 /// area is being chosen.
 pub fn get_ready(app: &AppHandle, mode: Option<Mode>, timed: bool) {
-    #[cfg(target_os = "macos")]
     if mode == Some(Mode::Scroll) {
         return crate::windows::prepare(app, crate::windows::SCROLLING);
     }
@@ -386,7 +381,6 @@ fn finish_crop(
     if mode == Mode::Text {
         return grab_text(app, cropped, started, d, from);
     }
-    #[cfg(target_os = "macos")]
     if mode == Mode::Scroll {
         return crate::scroll::run(app, d, rect, from);
     }
@@ -412,8 +406,7 @@ pub fn repeat_last_region(app: &AppHandle) -> Result<(), String> {
         .unwrap()
         .ok_or("No region to repeat yet. Capture a region first.")?;
     make_way(app);
-    #[cfg(target_os = "macos")]
-    crate::macos::end_flash(app); // the last one's, so it isn't in the picture
+    desktop::end_flash(app); // the last one's, so it isn't in the picture
     let (app_name, _) = front_app();
     capture_rect(app, id, (x, y, w, h), started, &app_name, text, true)
 }
@@ -438,12 +431,9 @@ fn capture_rect(
         .ok_or("That display is no longer connected.")?;
     let pointer = Pointer::wanted(app);
     let image = grab(&display, &monitor)?;
-    #[cfg(target_os = "macos")]
     if flash {
-        crate::macos::flash(app, (x, y, w, h), (display.x, display.y, display.w, display.h));
+        desktop::flash(app, (x, y, w, h), (display.x, display.y, display.w, display.h));
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = flash;
     let from = Source::in_rect(&windows_on(&display), &display, (x, y, w, h), front);
     let (px, py, pw, ph) = crop_px(&image, display.w, (x - display.x, y - display.y, w, h));
     let cropped = image::imageops::crop_imm(&image, px, py, pw, ph).to_image();
@@ -550,10 +540,9 @@ pub fn finish_window(app: &AppHandle, id: u32, delay: Option<u32>) -> Result<(),
     let win = frozen.windows.iter().find(|w| w.id == id).cloned().ok_or("that window is not on this screen")?;
     let d = frozen.display;
     let rect = (d.x + win.x, d.y + win.y, win.w, win.h);
-    #[cfg(target_os = "macos")]
-    let clear = win.clear && !crate::macos::under_dock(rect);
+    let clear = win.clear && !desktop::under_dock(rect);
     let app = app.clone();
-    // ScreenCaptureKit blocks while it works: keep it off the main thread.
+    // Capturing blocks while it works: keep it off the main thread.
     std::thread::spawn(move || {
         if let Some(secs) = delay {
             // Timed: count down first, then capture the window as it is then.
@@ -568,21 +557,15 @@ pub fn finish_window(app: &AppHandle, id: u32, delay: Option<u32>) -> Result<(),
         }
         // As it was when the screen froze, or as it is now after a countdown.
         let pointer = if delay.is_some() { Pointer::wanted(&app) } else { frozen.pointer.filter(|_| super::pointer::show(&app)) };
-        #[cfg(target_os = "macos")]
-        let live = {
-            let shadow = !app.state::<crate::settings::SettingsState>().get().window_shadow_off;
-            crate::sck::capture_window(id, shadow)
-        };
-        #[cfg(not(target_os = "macos"))]
-        let live: Result<RgbaImage, String> = Err("not supported".into());
+        let shadow = !app.state::<crate::settings::SettingsState>().get().window_shadow_off;
+        let live = platform::capture::capture_window(id, shadow);
         let alone = live.is_ok();
         // Without a countdown it's the window as it was when the screen froze: that has what shows
         // of it, and the live picture its shape and shadow. If something was over it, it's live.
-        #[cfg(target_os = "macos")]
         let live = live.map(|mut img| {
             if delay.is_none() && clear {
                 let s = frozen.image.width() as f64 / d.w;
-                let whole = crate::macos::list_windows().iter().find(|w| w.id == id).map(|w| (w.x - d.x, w.y - d.y, w.w, w.h));
+                let whole = desktop::list_windows().iter().find(|w| w.id == id).map(|w| (w.x - d.x, w.y - d.y, w.w, w.h));
                 let done = whole.is_some_and(|at| as_frozen(&mut img, &frozen.image, at, s));
                 log::info!("the window is {}", if done { "as it was when the screen froze" } else { "live: its frozen picture doesn't match" });
             }
@@ -619,7 +602,7 @@ fn as_frozen(img: &mut RgbaImage, screen: &RgbaImage, at: (f64, f64, f64, f64), 
     if x < 0.0 || y < 0.0 || x + w > screen.width() as f64 || y + h > screen.height() as f64 {
         return false;
     }
-    let Some((ox, oy, ow, oh)) = crate::sck::opaque_box(img) else { return false };
+    let Some((ox, oy, ow, oh)) = opaque_box(img) else { return false };
     if (ow as f64 - w).abs() > 2.0 || (oh as f64 - h).abs() > 2.0 {
         return false;
     }
@@ -637,21 +620,14 @@ fn as_frozen(img: &mut RgbaImage, screen: &RgbaImage, at: (f64, f64, f64, f64), 
 /// The pointer on a window captured alone. The window sits inside the picture with its shadow
 /// around it, and may hang off the display or have moved since it was picked (`rect`).
 fn on_window(p: &Pointer, id: u32, rect: (f64, f64, f64, f64), img: &RgbaImage, scale: f64) -> Option<Placed> {
-    #[cfg(target_os = "macos")]
-    let area = crate::macos::list_windows().iter().find(|w| w.id == id).map_or(rect, |w| (w.x, w.y, w.w, w.h));
-    #[cfg(not(target_os = "macos"))]
-    let area = {
-        let _ = id;
-        rect
-    };
+    let area = desktop::list_windows().iter().find(|w| w.id == id).map_or(rect, |w| (w.x, w.y, w.w, w.h));
     p.on(area, scale, window_origin(img, area.2 * scale, area.3 * scale))
 }
 
 /// Where a `w`×`h` px window starts within a picture of it and its shadow: the solid part of
 /// the picture, or the middle if the window is too see-through to tell.
 fn window_origin(img: &RgbaImage, w: f64, h: f64) -> (f64, f64) {
-    #[cfg(target_os = "macos")]
-    if let Some((x, y, ow, oh)) = crate::sck::opaque_box(img)
+    if let Some((x, y, ow, oh)) = opaque_box(img)
         && (ow as f64 - w).abs() <= 4.0
         && (oh as f64 - h).abs() <= 4.0
     {
@@ -675,8 +651,7 @@ pub fn cancel_region(app: &AppHandle) {
 pub(super) fn hide_overlay(app: &AppHandle) {
     if let Some(o) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = o.hide();
-        #[cfg(target_os = "macos")]
-        let _ = app.run_on_main_thread(crate::macos::take_down_still);
+        desktop::take_down_still(app);
         // It can let go of the frozen screen now.
         let _ = o.emit("overlay:hidden", ());
         super::idle::swap_later(app);
@@ -735,11 +710,11 @@ mod tests {
         let (d, m) = display_under_cursor().unwrap();
         let screen = grab(&d, &m).unwrap();
         let s = screen.width() as f64 / d.w;
-        let all = crate::macos::list_windows();
+        let all = desktop::list_windows();
         for w in windows_on(&d).iter().take(8) {
             let at = all.iter().find(|a| a.id == w.id).map(|a| (a.x - d.x, a.y - d.y, a.w, a.h)).unwrap();
             for shadow in [true, false] {
-                let Ok(live) = crate::sck::capture_window(w.id, shadow) else { continue };
+                let Ok(live) = platform::capture::capture_window(w.id, shadow) else { continue };
                 // How much differs in place, and a pixel off each way, which should be worse.
                 let differs = |dx: f64, dy: f64| {
                     let mut img = live.clone();

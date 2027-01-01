@@ -4,6 +4,7 @@
   // works before that.
   import { invoke } from "@tauri-apps/api/core";
   import { rangeFill } from "$lib/range";
+  import { savedSide, setSide, type Side } from "./titleSide";
   import { savedAppearance, savedGlass, setAppearance, setGlass, type Appearance } from "$lib/appearance";
   import { CURSOR_STYLES, cursorPicture, savedCursors, setCursors, type CursorName } from "$lib/cursors";
   import About from "$lib/About.svelte";
@@ -19,6 +20,9 @@
   import { cubicOut } from "svelte/easing";
   import { onEvent } from "$lib/events";
   import { pngUrl } from "$lib/blobUrl";
+  import { can } from "$lib/can";
+  import { first, names } from "$lib/names";
+  import { folders } from "$lib/paths";
   import { keys } from "$lib/platform";
   import { captureTips, editorTips } from "$lib/tips";
   import { MODES } from "$lib/captureModes";
@@ -66,6 +70,11 @@
     { id: "dark", label: "Dark" },
   ];
   let look = $state<Appearance>(savedAppearance());
+  const SIDES: { id: Side; label: string }[] = [
+    { id: "left", label: "Left" },
+    { id: "right", label: "Right" },
+  ];
+  let side = $state(savedSide());
   let cursors = $state(savedCursors());
   const SAMPLES: CursorName[] = ["arrow", "text", "step", "item"];
   const FORMATS: { id: Format; label: string; note: string }[] = [
@@ -356,7 +365,7 @@
     if (!id) return;
     e.preventDefault();
     e.stopPropagation();
-    held = heldKeys(e);
+    held = heldKeys(e, names.held);
     const r = recordKey(e);
     if (r.kind === "cancel") return stopRecording();
     if (r.kind === "clear") return setShortcut(id, "");
@@ -437,14 +446,7 @@
     });
   }
 
-  // Home as ~, with › between folders, the way Finder's path reads.
-  const niceFolder = $derived(
-    folderShown
-      .replace(/^\/Users\/[^/]+\/?/, "")
-      .split("/")
-      .filter(Boolean)
-      .join(" › ") || "Home",
-  );
+  const niceFolder = $derived(folders(folderShown) || "Home");
 
   onMount(() => {
     watchShortcuts();
@@ -486,7 +488,7 @@
       else if (about && e.key === "Escape") leaveAbout();
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (recording) held = heldKeys(e);
+      if (recording) held = heldKeys(e, names.held);
     };
     // Clicking away or leaving the window gives up on the new shortcut.
     const onDown = (e: PointerEvent) => {
@@ -643,14 +645,14 @@
         <div class="coming"><MoveLibrary welcome done={finishWelcome} /></div>
       {:else}
         <p>{keys("It's already copied, so ⌘V pastes it anywhere, and it's kept in your Library.")}</p>
-        <p>{after === "card" ? "The card in the corner lets you edit, save or pin it. " : ""}GrabThat waits in the menu bar for the next one.</p>
+        <p>{after === "card" ? "The card in the corner lets you edit, save or pin it. " : ""}GrabThat waits {names.waits} for the next one.</p>
         <div class="actions">
           <button class="pill primary big" onclick={finishWelcome}>Open the Library</button>
         </div>
         {@render problem("welcome")}
       {/if}
     {:else}
-      <p>To take captures, GrabThat needs permission to see your screen. Your captures stay on this Mac.</p>
+      <p>To take captures, GrabThat needs permission to see your screen. Your captures stay on this {names.computer}.</p>
       <ol>
         <li class={{ done: asked }}><b>{#if asked}{@render icon("check", 13)}{:else}1{/if}</b><span>Turn on <strong>GrabThat</strong> under Screen Recording</span></li>
         <li><b>2</b><span>Reopen GrabThat, so macOS applies the change</span></li>
@@ -754,15 +756,17 @@
                 </div>
                 <input class="switch" type="checkbox" role="switch" checked={pointer} onchange={(e) => togglePointer(e.currentTarget)} />
               </label>
-              <label class="row">
-                <div class="label">
-                  <span>Save the website</span>
-                  <p class="note">Keeps the page's address with captures of a browser, so you can search by site and go back to the page. Addresses can hold private details; they stay in your Library on this Mac. Private windows are skipped when the browser marks them.</p>
-                  {@render problem("websites")}
-                </div>
-                <input class="switch" type="checkbox" role="switch" checked={websites} onchange={(e) => toggleWebsites(e.currentTarget)} />
-              </label>
-              {#if websites && !readable}
+              {#if can.readWebsites}
+                <label class="row">
+                  <div class="label">
+                    <span>Save the website</span>
+                    <p class="note">Keeps the page's address with captures of a browser, so you can search by site and go back to the page. Addresses can hold private details; they stay in your Library on this {names.computer}. Private windows are skipped when the browser marks them.</p>
+                    {@render problem("websites")}
+                  </div>
+                  <input class="switch" type="checkbox" role="switch" checked={websites} onchange={(e) => toggleWebsites(e.currentTarget)} />
+                </label>
+              {/if}
+              {#if can.asksToControl && websites && !readable}
                 <div class="row need" role="status">
                   <div class="label">
                     <span>Allow Accessibility to finish</span>
@@ -777,14 +781,16 @@
           <section aria-labelledby="app-h">
             <h2 id="app-h">App</h2>
             <div class="group">
-              <label class="row">
-                <div class="label">
-                  <span>Open at login</span>
-                  <p class="note">Starts quietly in the menu bar, ready for your shortcuts.</p>
-                  {@render problem("login")}
-                </div>
-                <input class="switch" type="checkbox" role="switch" checked={atLogin} onchange={(e) => toggleLogin(e.currentTarget)} />
-              </label>
+              {#if can.openAtLogin}
+                <label class="row">
+                  <div class="label">
+                    <span>Open at login</span>
+                    <p class="note">Starts quietly {names.waits}, ready for your shortcuts.</p>
+                    {@render problem("login")}
+                  </div>
+                  <input class="switch" type="checkbox" role="switch" checked={atLogin} onchange={(e) => toggleLogin(e.currentTarget)} />
+                </label>
+              {/if}
               <div class="row">
                 <div class="label">
                   <span id="updates">Look for updates</span>
@@ -801,9 +807,9 @@
                   <p class="note">Pictures › GrabThat</p>
                   {@render problem("reveal")}
                 </div>
-                <button class="pill" onclick={() => attempt("reveal", () => invoke("reveal_library_folder"))}>Show in Finder</button>
+                <button class="pill" onclick={() => attempt("reveal", () => invoke("reveal_library_folder"))}>{names.reveal}</button>
               </div>
-              {#if permitted}
+              {#if can.asksToSee && permitted}
                 <div class="row">
                   <div class="label"><span>Screen Recording</span></div>
                   <span class="ok">{@render icon("check", 14)}Allowed</span>
@@ -823,6 +829,14 @@
                   {/each}
                 </div>
               </div>
+              <div class="row">
+                <div class="label"><span id="side">Title bar buttons</span><p class="note">Where Settings, Report a Bug and updates are in the editor and Library.</p></div>
+                <div class="seg" role="radiogroup" aria-labelledby="side">
+                  {#each SIDES as s (s.id)}
+                    <label class={{ on: side === s.id }}><input type="radio" name="side" value={s.id} bind:group={side} onchange={() => setSide(side)} />{s.label}</label>
+                  {/each}
+                </div>
+              </div>
               <label class="row">
                 <div class="label">
                   <span>Transparency</span>
@@ -833,7 +847,7 @@
               <label class="row">
                 <div class="label">
                   <span>Animations</span>
-                  <p class="note">{macStill() ? "Already off: Reduce Motion is on in your Mac's settings." : "Things slide, fade and settle into place. Off, they're just there."}</p>
+                  <p class="note">{macStill() ? `Already off: ${names.still}.` : "Things slide, fade and settle into place. Off, they're just there."}</p>
                 </div>
                 <input class="switch" type="checkbox" role="switch" checked={savedMotion()} onchange={(e) => setMotion(e.currentTarget.checked)} />
               </label>
@@ -859,7 +873,7 @@
                     {/if}
                   </span>
                   <span class="name">{c.label}</span>
-                  <span class="note">{c.note}</span>
+                  {#if c.note}<span class="note">{c.note}</span>{/if}
                 </label>
               {/each}
             </div>
@@ -900,13 +914,13 @@
             <h2 id="screen-h">On the capture screen</h2>
             <div class="group">
               {#each SCREEN_KEYS as [what, on] (what)}
-                <div class="row"><div class="label">{what}</div><span class="combo">{#each on as k (k)}<kbd>{k}</kbd>{/each}</span></div>
+                <div class="row"><div class="label">{what}</div><span class="combo">{#each on as k (k)}<kbd>{keys(k)}</kbd>{/each}</span></div>
               {/each}
             </div>
           </section>
         {:else if pane === "library"}
           <section aria-labelledby="move-h">
-            <h2 id="move-h">Another Mac, or a backup</h2>
+            <h2 id="move-h">{first(names.another)}, or a backup</h2>
             <MoveLibrary />
           </section>
         {:else if pane === "dev"}
@@ -915,7 +929,7 @@
             <h2 id="play-h">Play again</h2>
             <div class="group">
               <div class="row">
-                <div class="label"><span>Opening</span><p class="note">The first welcome, as on a new Mac. Not now brings you back.</p></div>
+                <div class="label"><span>Opening</span><p class="note">The first welcome, as on a new {names.computer}. Not now brings you back.</p></div>
                 <button class="pill" onclick={replayOpening}>Play</button>
               </div>
               <div class="row">
@@ -948,11 +962,11 @@
             <div class="group">
               <div class="row">
                 <div class="label"><span>Log</span><p class="note">What GrabThat wrote down as it ran.</p></div>
-                <button class="pill" onclick={() => attempt("folders", () => invoke("open_app_folder", { log: true }))}>Show in Finder</button>
+                <button class="pill" onclick={() => attempt("folders", () => invoke("open_app_folder", { log: true }))}>{names.reveal}</button>
               </div>
               <div class="row">
                 <div class="label"><span>Settings and looks</span><p class="note">The files your choices are kept in.</p></div>
-                <button class="pill" onclick={() => attempt("folders", () => invoke("open_app_folder", { log: false }))}>Show in Finder</button>
+                <button class="pill" onclick={() => attempt("folders", () => invoke("open_app_folder", { log: false }))}>{names.reveal}</button>
               </div>
             </div>
             {@render problem("folders")}

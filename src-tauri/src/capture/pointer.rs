@@ -30,14 +30,10 @@ pub struct Placed {
 }
 
 impl Pointer {
-    /// The pointer right now. None if macOS doesn't say.
+    /// The pointer right now. None if the system doesn't say.
     pub fn now() -> Option<Pointer> {
-        #[cfg(target_os = "macos")]
-        let (image, (x, y), (hx, hy), (w, h)) = crate::macos::pointer()?;
-        #[cfg(target_os = "macos")]
-        return Some(Pointer { image: Arc::new(image), tip: (x, y), rect: (x - hx, y - hy, w, h) });
-        #[cfg(not(target_os = "macos"))]
-        None
+        let p = crate::platform::capture::pointer()?;
+        Some(Pointer { image: Arc::new(p.image), tip: p.at, rect: (p.at.0 - p.hot.0, p.at.1 - p.hot.1, p.size.0, p.size.1) })
     }
 
     /// The pointer right now, if the user wants it in captures.

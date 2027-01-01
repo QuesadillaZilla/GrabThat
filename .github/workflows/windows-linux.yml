@@ -1,0 +1,76 @@
+# Tests every change on Windows and Linux, so a version for each stays within reach.
+# What's shared is tested for real. What only the system can do, such as capturing, says "not yet"
+# there, and there's no app to download.
+name: Windows and Linux
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+# It only ever reads the code.
+permissions:
+  contents: read
+
+# A newer push replaces a run that's still going.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same as in mac.yml.
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      # One failing still shows how the other does.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest }
+          - { name: Linux, os: ubuntu-24.04 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install what the app is built on # the web view, the tray icon and screen capture
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev libpipewire-0.3-dev libclang-dev libdbus-1-dev libgbm-dev \
+            libegl-dev libwayland-dev libxcb1-dev libxcb-randr0-dev
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Test the interface
+        run: npm test
+      - name: Build the interface # the Rust code won't compile without it
+        run: npm run build
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: test-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+      # Warnings are allowed: some code has nothing to use it outside a Mac yet.
+      - name: Check the app
+        working-directory: src-tauri
+        run: cargo check --locked
+      - name: Test the app
+        working-directory: src-tauri
+        run: cargo test --locked --lib

@@ -3,7 +3,7 @@
 // like others that follows the arrows. Its label says how it's worked out, or what it comes to.
 
 import type { Ann, LineAnn } from "./doc";
-import { GAP, inOrder, level, MARK, signOf } from "./stack";
+import { GAP, gapColor, inOrder, level, MARK, paletteIn, signOf } from "./stack";
 import { stepLabel } from "./render";
 import { tailLen, tight } from "./tight";
 
@@ -197,7 +197,7 @@ export function gapOf(anns: Ann[], id: string, how: How = HOW): LineAnn | null {
   const like = inOrder(anns).at(-1)!;
   return {
     ...like, id, ...ends(p, p.at), cx: null, cy: null, lx: null, ly: null,
-    stack: undefined, joint: undefined, ...GAP, ...bigger(like), size: (like.size ?? 15) * 1.2, fill: null, textColor: null, start: "arrow", end: "arrow", startSize: bigger(like).headSize, dash: "solid", taper: false,
+    stack: undefined, joint: undefined, ...GAP, color: gapColor(paletteIn(anns)), ...bigger(like), size: (like.size ?? 15) * 1.2, fill: null, textColor: null, start: "arrow", end: "arrow", startSize: bigger(like).headSize, dash: "solid", taper: false,
     label: !like.label || like.label === "none" ? "rounded" : like.label, text: gapText(p.terms, how),
     gap: { from: p.from, to: p.to, flat: p.flat, at: p.at, off: 0, ...how },
   } as LineAnn;

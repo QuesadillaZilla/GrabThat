@@ -1,6 +1,8 @@
 <script lang="ts">
   // Copy in the top bar with the menu beside it, then Share: every way to get the picture out.
-  import { keys, os } from "../platform";
+  import { can } from "../can";
+  import { names } from "../names";
+  import { keys } from "../platform";
   import { printFiles, shareFiles } from "../share";
   import { ws } from "../viewState.svelte";
   import type { Ed } from "./ed.svelte";
@@ -96,10 +98,10 @@
     <div class="outputs" role="group" aria-label="Copy, export and save">
       {@render out("Copy image", "With everything you drew on it", "⌘C", COPY, () => ed.io.exportAs("copy"))}
       {@render out("Export image…", "PNG, JPEG, WebP or PDF", "⌘E", "M12 4v11M7 10l5 5 5-5M5 20h14", () => ed.io.exportAs("save"))}
-      {#if os === "mac" && tucked}
-        {@render out("Share…", "AirDrop, Messages, Mail and more", "", SHARE, share)}
+      {#if can.share && tucked}
+        {@render out("Share…", names.shares, "", SHARE, share)}
       {/if}
-      {#if os === "mac"}
+      {#if can.print}
         {@render out("Print…", "On paper, or as a PDF", "⌘P", "M7 9V3h10v6M7 17H4v-8h16v8h-3M7 14h10v7H7z", print)}
       {/if}
       <hr />
@@ -110,8 +112,8 @@
     </div>
   {/if}
 </div>
-{#if os === "mac" && !tucked}
-  <button class="share" bind:this={shareButton} disabled={!info} aria-label="Share" title="Share with AirDrop, Messages, Mail and more" onclick={share}>
+{#if can.share && !tucked}
+  <button class="share" bind:this={shareButton} disabled={!info} aria-label="Share" title={`Share with ${names.shares}`} onclick={share}>
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={SHARE} /></svg>
   </button>
 {/if}

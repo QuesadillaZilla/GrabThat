@@ -19,11 +19,7 @@ pub fn open_library(app: AppHandle) -> Result<(), String> {
 /// The icon of the app with this name, as a PNG; empty if there's none here now.
 #[tauri::command]
 pub async fn app_icon(name: String) -> Response {
-    #[cfg(target_os = "macos")]
-    let png = crate::macos::app_icon(&name);
-    #[cfg(not(target_os = "macos"))]
-    let png: Option<Vec<u8>> = { let _ = name; None };
-    Response::new(png.unwrap_or_default())
+    Response::new(crate::platform::desktop::app_icon(&name).unwrap_or_default())
 }
 
 #[tauri::command]

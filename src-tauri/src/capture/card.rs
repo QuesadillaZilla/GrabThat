@@ -11,10 +11,11 @@ use std::time::Duration;
 
 use image::RgbaImage;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 
 use super::*;
+use crate::platform::card as drawn;
 use crate::util::fit;
 
 /// The card, and the room its window leaves around it: above for the pile that stands out of
@@ -32,18 +33,26 @@ const PILE_AT: (f64, f64, f64, f64) = (LEFT + 14.0, 0.0, 180.0, ABOVE);
 /// The whole pile, down to the front picture's tilted corner: left of the words, above the buttons.
 const PILE: (f64, f64, f64, f64) = (LEFT + 8.0, 0.0, 182.0, ABOVE + 82.0);
 
+/// How long after a capture the next one still joins it, though the card has left the screen: it comes
+/// back with the pile. Choosing what to capture doesn't count.
+const JOINS_FOR: Duration = Duration::from_secs(10);
+
 /// The captures on the card, oldest first.
 #[derive(Default)]
 pub struct Burst {
     items: Vec<Last>,
-    /// The card is up and the next capture joins it.
+    /// The card is up, or was until just now, and the next capture joins it.
     open: bool,
+    /// When the last one came.
+    added: Option<Instant>,
     /// What the card shows now; bumped each time something comes up on it.
     shown: u64,
     /// What its page was told to show, and where its window goes, until it closes.
     showing: Option<(Show, (f64, f64))>,
     /// The last `shown` its page has taken.
     taken: u64,
+    /// What its page will be told once it's there: it's only made when it's needed.
+    waiting: Vec<Show>,
 }
 
 impl Burst {
@@ -63,6 +72,7 @@ impl Burst {
         self.items.retain(|i| i.id != kept.id);
         self.items.push(kept);
         self.open = true;
+        self.added = Some(Instant::now());
         joins
     }
 
@@ -83,10 +93,24 @@ impl Burst {
         self.items.len() < had
     }
 
+    /// The card's time is up. Until when the next capture still joins what was on it, or None if
+    /// that's over already.
+    fn ran_out(&mut self, now: Instant) -> Option<Instant> {
+        let until = self.added? + JOINS_FOR;
+        if !self.open || self.items.is_empty() || until <= now {
+            return None;
+        }
+        self.showing = None;
+        self.waiting.clear();
+        Some(until)
+    }
+
     fn end(&mut self) {
+        self.added = None;
         self.items.clear();
         self.open = false;
         self.showing = None;
+        self.waiting.clear();
     }
 }
 
@@ -244,7 +268,7 @@ pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone, 
     let (x, y, w, h) = work_area(app, display);
     let at = (x + w - CARD_WINDOW.0, y + h - CARD_WINDOW.1);
     let state = app.state::<CaptureState>();
-    let (joins, shown) = {
+    let (there, shown) = {
         let mut burst = state.burst.lock().unwrap();
         // Text, and a capture with a problem, have the card to themselves.
         let joins = match last {
@@ -258,45 +282,63 @@ pub(super) fn show_card(app: &AppHandle, display: &Display, done: &CaptureDone, 
         burst.shown += 1;
         // Told before the next one can be: two captures may finish at the same moment.
         let show = Show { done: done.clone(), joins, shown: burst.shown };
-        #[cfg(target_os = "macos")]
-        if crate::rust_card::on() {
-            return crate::rust_card::show(app, show.done, joins, show.shown, at);
+        if drawn::on() {
+            return drawn::show(app, show.done, joins, show.shown, at);
         }
-        let _ = app.emit_to(CARD_LABEL, "card:show", show.clone());
-        burst.showing = Some((show, at));
-        (joins, burst.shown)
+        // Joining a pile that had left the screen brings it back.
+        let there = joins && burst.showing.is_some();
+        burst.showing = Some((show.clone(), at));
+        // In the order they came, so behind any that still wait.
+        if !burst.waiting.is_empty() || !crate::windows::card_there(app) {
+            burst.waiting.push(show);
+            let app = app.clone();
+            std::thread::spawn(move || show_waiting(&app));
+            return;
+        }
+        let _ = app.emit_to(CARD_LABEL, "card:show", show);
+        (there, burst.shown)
     };
-    place(app, at, joins);
+    place(app, at, there);
     watch_card(app, shown, !matches!(done.kind, "failed" | "error"));
+}
+
+/// Makes the card's page if it isn't there, and shows what came meanwhile. Off the main thread.
+fn show_waiting(app: &AppHandle) {
+    if !crate::windows::need_card(app) {
+        log::error!("the card isn't listening");
+    }
+    let state = app.state::<CaptureState>();
+    let (show, at, there) = {
+        let mut burst = state.burst.lock().unwrap();
+        let waiting = std::mem::take(&mut burst.waiting);
+        let Some(there) = waiting.first().map(|s| s.joins) else { return }; // shown by another, or closed
+        for show in waiting {
+            let _ = app.emit_to(CARD_LABEL, "card:show", show);
+        }
+        let Some((show, at)) = burst.showing.clone() else { return };
+        (show, at, there)
+    };
+    place(app, at, there);
+    watch_card(app, show.shown, !matches!(show.done.kind, "failed" | "error"));
+}
+
+/// Whether the card has nothing to show, and its window may go. From then on a capture has it made
+/// again.
+pub fn let_card_go(app: &AppHandle) -> bool {
+    let state = app.state::<CaptureState>();
+    let burst = state.burst.lock().unwrap();
+    let free = burst.showing.is_none() && burst.items.is_empty();
+    if free {
+        crate::windows::gone(CARD_LABEL); // while `burst` is held, as `show_card` asks with it
+    }
+    free
 }
 
 /// Puts the card's window on screen. `there`: it's up already, so it doesn't slide in.
 fn place(app: &AppHandle, at: (f64, f64), there: bool) {
     // If it's just being replaced, `replace` places the new one.
     let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
-    #[cfg(target_os = "macos")]
-    {
-        let on = card.clone();
-        let _ = app.run_on_main_thread(move || {
-            if on.set_position(LogicalPosition::new(at.0, at.1)).is_ok()
-                && let Ok(ns) = on.ns_window()
-            {
-                crate::macos::slide_in(ns, !there);
-                crate::sck::leave_out(crate::macos::window_number(ns));
-            }
-            let _ = on.show();
-        });
-        // So the next capture's list of windows has the card in it, to leave out.
-        std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(400));
-            crate::sck::prefetch();
-        });
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = card.set_position(LogicalPosition::new(at.0, at.1));
-        let _ = card.show();
-    }
+    drawn::page_in(app, &card, at, there);
 }
 
 /// The card's page has what it was told to show.
@@ -382,7 +424,7 @@ fn replace(app: &AppHandle) {
 /// The newest watcher; older ones stop.
 static WATCHING: AtomicU64 = AtomicU64::new(0);
 
-/// Tells the card when the pointer is over it (`card:hover`), and when another capture is being
+/// Tells the card when the pointer is over it (`card:hover`) and where (`card:pointer`), and when another capture is being
 /// taken (`card:busy`): both hold its countdown. `card:pile` is for the arrow keys. The card's own
 /// mouse events only come while GrabThat is the active app, and after a capture another app
 /// usually is. Clicks beside the card, in the rest of its window, go to what's behind. `pile`:
@@ -391,7 +433,7 @@ fn watch_card(app: &AppHandle, shown: u64, pile: bool) {
     WATCHING.fetch_max(shown, Ordering::Relaxed);
     let app = app.clone();
     std::thread::spawn(move || {
-        let (mut was_over, mut was_busy, mut was_pile) = (None, None, None);
+        let (mut was_over, mut was_busy, mut was_pile, mut was_at) = (None, None, None, None);
         // `show` above may still be waiting for the main thread.
         std::thread::sleep(Duration::from_millis(60));
         let (mut health, mut look) = (Health::default(), Instant::now() + Duration::from_millis(400));
@@ -407,14 +449,17 @@ fn watch_card(app: &AppHandle, shown: u64, pile: bool) {
                 let _ = card.emit("card:pile", on_pile);
                 was_pile = Some(on_pile);
             }
-            #[cfg(target_os = "macos")]
-            let held = crate::macos::left_button_down();
-            #[cfg(not(target_os = "macos"))]
-            let held = false;
+            let held = crate::platform::desktop::left_button_down() == Some(true);
             if was_over != Some(over) && !(held && was_over == Some(true)) {
                 let _ = card.set_ignore_cursor_events(!over);
                 let _ = card.emit("card:hover", over);
                 was_over = Some(over);
+            }
+            // For what lights up under it, and tooltips.
+            let on = at.filter(|_| over);
+            if was_at != on {
+                let _ = card.emit_to(CARD_LABEL, "card:pointer", on);
+                was_at = on;
             }
             let busy = capturing(&app);
             if was_busy != Some(busy) {
@@ -455,16 +500,45 @@ fn inside((x, y, w, h): (f64, f64, f64, f64), (px, py): (f64, f64)) -> bool {
 /// A selection, a countdown or a scrolling capture is under way.
 pub fn capturing(app: &AppHandle) -> bool {
     let counting = app.get_webview_window(COUNTDOWN_LABEL).is_some_and(|w| w.is_visible().unwrap_or(false));
-    #[cfg(target_os = "macos")]
     let scrolling = app.state::<CaptureState>().scroll.lock().unwrap().is_some();
-    #[cfg(not(target_os = "macos"))]
-    let scrolling = false;
     let folding = app.state::<CaptureState>().folding.lock().unwrap().is_some();
     counting || folding || scrolling || in_progress(app, None)
 }
 
+/// The card's countdown ran out: it closes, but the next capture may still join what was on it.
+pub fn card_ran_out(app: &AppHandle, shown: u64) {
+    let until = {
+        let state = app.state::<CaptureState>();
+        let mut burst = state.burst.lock().unwrap();
+        if burst.shown != shown || burst.showing.is_none() {
+            return;
+        }
+        burst.ran_out(Instant::now())
+    };
+    let Some(until) = until else { return dismiss_card(app, shown) };
+    card_keys(app, false);
+    page_leaves(app, shown);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(until.saturating_duration_since(Instant::now()));
+        // One being taken still joins, once it's here: that's a moment after it was chosen.
+        while capturing(&app) {
+            while capturing(&app) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        let state = app.state::<CaptureState>();
+        let mut burst = state.burst.lock().unwrap();
+        if burst.shown == shown && burst.showing.is_none() {
+            burst.end();
+            let _ = app.emit_to(CARD_LABEL, "card:gone", shown);
+        }
+    });
+}
+
 /// Closes the card, unless something newer than `shown` is on it: its countdown may run out
-/// just as a capture arrives.
+/// just as a capture arrives. The next capture starts afresh.
 pub fn dismiss_card(app: &AppHandle, shown: u64) {
     {
         let state = app.state::<CaptureState>();
@@ -475,35 +549,27 @@ pub fn dismiss_card(app: &AppHandle, shown: u64) {
         burst.end();
     }
     card_keys(app, false);
-    #[cfg(target_os = "macos")]
-    if crate::rust_card::on() {
-        return crate::rust_card::dismiss(app, shown);
+    if drawn::on() {
+        return drawn::dismiss(app, shown);
     }
+    page_leaves(app, shown);
+}
+
+/// The page's card leaves the screen, and lets go of its captures if nothing can join them.
+fn page_leaves(app: &AppHandle, shown: u64) {
     let Some(card) = app.get_webview_window(CARD_LABEL) else { return };
-    #[cfg(target_os = "macos")]
-    {
-        let app = app.clone();
-        let on = card.clone();
-        let _ = app.run_on_main_thread(move || {
-            // Asked for here: the window may just have been replaced.
-            if let Ok(ns) = on.ns_window() {
-                crate::macos::slide_out(ns);
-            }
-        });
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(270));
-            let on = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                // Unless a new capture brought it back while it was leaving.
-                if on.state::<CaptureState>().burst.lock().unwrap().shown == shown {
-                    let _ = card.hide();
-                    crate::sck::leave_out(0); // not before: it's still there as it fades
-                }
-            });
-        });
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = card.hide();
+    // Unless a new capture brought it back while it was leaving.
+    drawn::page_out(app, card, move |app| {
+        let state = app.state::<CaptureState>();
+        let burst = state.burst.lock().unwrap();
+        let gone = burst.shown == shown;
+        if gone && burst.items.is_empty() {
+            // So it lets go of the pictures. While `burst` is held, or something newer may be told first.
+            let _ = app.emit_to(CARD_LABEL, "card:gone", shown);
+        }
+        gone
+    });
+    crate::windows::rest_card(app);
 }
 
 /// The next capture starts a new pile, though this one is still on screen.
@@ -519,9 +585,8 @@ pub fn dealt_with(app: &AppHandle, id: u64) {
 /// been hidden since, so it leaves the card.
 pub fn edited(app: &AppHandle, id: u64) {
     if app.state::<CaptureState>().burst.lock().unwrap().edited(id) {
-        #[cfg(target_os = "macos")]
-        if crate::rust_card::on() {
-            return crate::rust_card::edited(app, id);
+        if drawn::on() {
+            return drawn::edited(app, id);
         }
         let _ = app.emit_to(CARD_LABEL, "card:edited", id);
     }
@@ -565,9 +630,8 @@ pub fn card_keys(app: &AppHandle, on: bool) {
 /// Passes on an arrow key pressed while the card has them.
 pub fn card_key(app: &AppHandle, pressed: &Shortcut) -> bool {
     let Some((_, name)) = ARROWS.iter().find(|(code, _)| *pressed == Shortcut::new(None, *code)) else { return false };
-    #[cfg(target_os = "macos")]
-    if crate::rust_card::on() {
-        crate::rust_card::key(app, name);
+    if drawn::on() {
+        drawn::key(app, name);
         return true;
     }
     let _ = app.emit_to(CARD_LABEL, "card:key", name);
@@ -648,6 +712,32 @@ mod tests {
         b.end();
         assert!(!b.add(capture(7, true)));
         assert_eq!(ids(&b), [7]);
+    }
+
+    #[test]
+    fn a_pile_is_joined_for_a_while_after_its_card_has_left() {
+        let (mut b, now) = (Burst::default(), Instant::now());
+        b.add(capture(1, true));
+        let until = b.ran_out(now + Duration::from_secs(6)).unwrap();
+        assert!(until >= now + JOINS_FOR && until <= Instant::now() + JOINS_FOR);
+        assert!(b.add(capture(2, true)));
+        assert_eq!(ids(&b), [1, 2]);
+        // Held on screen by the pointer for longer than that.
+        assert!(b.ran_out(Instant::now() + JOINS_FOR).is_none());
+        // Saved, or all copied: the next one starts over.
+        b.open = false;
+        assert!(b.ran_out(Instant::now()).is_none());
+    }
+
+    #[test]
+    fn a_card_thats_closed_has_nothing_left_to_be_told() {
+        let mut b = Burst::default();
+        let done = CaptureDone { width: 0, height: 0, app: String::new(), total_ms: 0, kind: "error", text: None, lines: 0, marks: vec![], id: 0, scale: 1.0, problem: None };
+        let show = Show { done, joins: false, shown: 1 };
+        b.showing = Some((show.clone(), (0.0, 0.0)));
+        b.waiting.push(show);
+        b.end();
+        assert!(b.showing.is_none() && b.waiting.is_empty());
     }
 
     #[test]

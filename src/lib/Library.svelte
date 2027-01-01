@@ -14,12 +14,13 @@
   import { onEvent } from "./events";
   import { pillScroll } from "./pillScroll";
   import { cardRow, dayAt, dayKey, dayLabel, fileSize, givenName, groupByDay, nameOf, ordered, snippetParts, type Sort } from "./library";
+  import { can } from "./can";
+  import { names } from "./names";
   import { cmd, keys, os } from "./platform";
   import { pngUrl } from "./blobUrl";
   import { printFiles, shareFiles } from "./share";
   import { ws } from "./viewState.svelte";
   import BarStart from "./BarStart.svelte";
-  import WindowButtons from "./WindowButtons.svelte";
   import TitleStrip from "./TitleStrip.svelte";
   import Glyph from "./Glyph.svelte";
   import Slip from "./Slip.svelte";
@@ -621,7 +622,7 @@
       refreshSoon(0); // some may have gone
       return;
     }
-    say(ids.length === 1 ? "Moved to the Trash" : `Moved ${ids.length} captures to the Trash`, token === null ? null : () => untrash(token, ids));
+    say(ids.length === 1 ? `Moved to the ${names.trash}` : `Moved ${ids.length} captures to the ${names.trash}`, token === null ? null : () => untrash(token, ids));
     const rest = items.filter((i) => !ids.includes(i.id));
     const next = rest[Math.min(idx, rest.length - 1)];
     selected = next ? [next.id] : [];
@@ -906,13 +907,14 @@
     const menu = await Menu.new({
       items: [
         ...(it.slip === null ? [{ id: "edit", text: "Open in Editor", enabled: single, action: () => edit(it.id) }] : []),
-        { id: "look", text: "Quick Look", enabled: single, action: () => (looking = it.id) },
+        { id: "look", text: names.look, enabled: single, action: () => (looking = it.id) },
         { id: "info", text: "Get Info", enabled: single, action: () => (ws.info = it.id) },
         { id: "rename", text: "Rename", enabled: single, action: () => startName(it.id) },
         await sep(),
         { id: "copy", text: it.slip === null ? "Copy Image" : "Copy Text", enabled: single, action: () => copy(it.id) },
-        ...(os === "mac" ? [{ id: "share", text: "Share…", action: () => share(ids) }, { id: "print", text: "Print…", action: () => print(ids) }] : []),
-        { id: "reveal", text: "Show in Finder", action: () => reveal(it.id) },
+        ...(can.share ? [{ id: "share", text: "Share…", action: () => share(ids) }] : []),
+        ...(can.print ? [{ id: "print", text: "Print…", action: () => print(ids) }] : []),
+        { id: "reveal", text: names.reveal, action: () => reveal(it.id) },
         {
           id: "path",
           text: "Copy File Path",
@@ -923,7 +925,7 @@
         { id: "fav", text: allFav ? "Remove from Favorites" : "Add to Favorites", action: () => favourite(ids) },
         { id: "tags", text: "Tags…", action: () => openTags(ids) },
         await sep(),
-        { id: "trash", text: single ? "Move to Trash" : `Move ${ids.length} Captures to Trash`, action: () => trash(ids) },
+        { id: "trash", text: single ? `Move to ${names.trash}` : `Move ${ids.length} Captures to ${names.trash}`, action: () => trash(ids) },
       ],
     });
     await menu.popup();
@@ -998,7 +1000,7 @@
     } else if (e.key.toLowerCase() === "t" && !cmd(e) && selected.length) {
       e.preventDefault();
       openTags(selected);
-    } else if ((e.key === "Backspace" || e.key === "Delete") && cmd(e)) {
+    } else if ((e.key === "Delete" && os !== "mac") || ((e.key === "Backspace" || e.key === "Delete") && cmd(e))) {
       e.preventDefault();
       trash(selected);
     } else if (cmd(e) && !e.shiftKey && e.key.toLowerCase() === "z" && toastUndo) {
@@ -1124,19 +1126,19 @@
   {#if one && one.slip !== null}
     <button class="primary" onclick={() => copy(one.id)} title={keys("⌘C")}>{@render icon("copy")}<span class="lbl">Copy Text</span></button>
   {:else if one}
-    <button class="primary" onclick={() => edit(one.id)} title="Return">{@render icon("edit")}<span class="lbl">Open in Editor</span></button>
+    <button class="primary" onclick={() => edit(one.id)} title={keys("Return")}>{@render icon("edit")}<span class="lbl">Open in Editor</span></button>
   {:else}
     <span class="count">{selItems.length} selected</span>
   {/if}
   {#if one}
-    {#if !inLook}<button onclick={() => (looking = one.id)} title="Quick Look  Space" aria-label="Quick Look">{@render icon("look")}<span class="lbl">Quick Look</span></button>{/if}
+    {#if !inLook}<button onclick={() => (looking = one.id)} title={`${names.look}  Space`} aria-label={names.look}>{@render icon("look")}<span class="lbl">{names.look}</span></button>{/if}
     <button class={{ on: inLook && infoBeside && roomBeside }} onclick={() => showInfo(one.id)} title={keys("Info  ⌘I")} aria-label="Info" aria-pressed={inLook && roomBeside ? infoBeside : undefined}>{@render icon("info")}<span class="lbl">Info</span></button>
-    <button onclick={() => reveal(one.id)} title="Show in Finder" aria-label="Show in Finder">{@render icon("finder")}<span class="lbl">Show in Finder</span></button>
+    <button onclick={() => reveal(one.id)} title={names.reveal} aria-label={names.reveal}>{@render icon("finder")}<span class="lbl">{names.reveal}</span></button>
     {#if one.slip === null}
       <button onclick={() => copy(one.id)} title={keys("Copy  ⌘C")} aria-label="Copy">{@render icon("copy")}<span class="lbl">Copy</span></button>
     {/if}
   {/if}
-  {#if os === "mac"}
+  {#if can.share}
     <button bind:this={shareButton} onclick={() => share(selected)} title="Share" aria-label="Share">{@render icon("share")}<span class="lbl">Share</span></button>
   {/if}
   <button class={{ fav: favLabel === "Unfavorite" }} onclick={() => favourite(selected)} title={favLabel} aria-label={favLabel}>
@@ -1145,7 +1147,7 @@
   <button class={{ on: tagging !== null }} onclick={() => (tagging ? (tagging = null) : openTags(selected))} title="Tags  T" aria-label="Tags">
     {@render icon("tag")}<span class="lbl">Tags</span>
   </button>
-  <button class="danger" onclick={() => trash(selected)} title={keys("Move to the Trash  ⌘⌫")} aria-label="Move to Trash">{@render icon("trash")}<span class="lbl">Move to Trash</span></button>
+  <button class="danger" onclick={() => trash(selected)} title={keys(`Move to the ${names.trash}  ⌘⌫`)} aria-label="Move to {names.trash}">{@render icon("trash")}<span class="lbl">Move to {names.trash}</span></button>
 {/snippet}
 
 <div class={["library", { hidden }]} aria-hidden={hidden}>
@@ -1168,12 +1170,11 @@
     </label>
     <div class="end" data-tauri-drag-region>
       {#if importing || facets.pending > 0}
-        <span class="status" title={importing ? undefined : "Text is read on this Mac, in the background"}>
+        <span class="status" title={importing ? undefined : `Text is read on this ${names.computer}, in the background`}>
           <span class="spin" aria-hidden="true"></span>
           {#if importing}Importing…{:else}Reading text in {facets.pending} {facets.pending === 1 ? "capture" : "captures"}{/if}
         </span>
       {/if}
-      <WindowButtons />
     </div>
   </header>
 
@@ -1346,7 +1347,7 @@
                     aria-label={it.favourite ? "Remove from favorites" : "Add to favorites"}
                     onclick={(e) => { e.stopPropagation(); favourite([it.id]); }}
                   >{@render icon("star")}</button>
-                  <button class="tile-x" aria-label="Move to the Trash" title="Move to the Trash" onclick={(e) => { e.stopPropagation(); trash([it.id]); }}>
+                  <button class="tile-x" aria-label="Move to the {names.trash}" title="Move to the {names.trash}" onclick={(e) => { e.stopPropagation(); trash([it.id]); }}>
                     {@render icon("trash")}
                   </button>
                 </div>
@@ -1427,7 +1428,7 @@
           {/if}
         {/each}
         {#if !tagRows.length}
-          <p class="tp-empty">Type a name and press Return to add a tag.</p>
+          <p class="tp-empty">{keys("Type a name and press Return to add a tag.")}</p>
         {/if}
       </div>
     </div>
@@ -1440,7 +1441,7 @@
   {/if}
 
   {#if lookItem}
-    <div class="look" role="dialog" aria-label="Quick Look" aria-modal="true" tabindex="-1" bind:this={lookEl} onkeydown={trapTab}>
+    <div class="look" role="dialog" aria-label={names.look} aria-modal="true" tabindex="-1" bind:this={lookEl} onkeydown={trapTab}>
       <div class="look-top">
         <button class="round" aria-label="Close" onclick={() => (looking = null)}>{@render icon("close")}</button>
         <div class="look-title">

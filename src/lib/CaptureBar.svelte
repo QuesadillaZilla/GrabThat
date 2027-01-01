@@ -12,6 +12,7 @@
   // way of what's being captured. After one, `at` puts the capture button and settings on the
   // selection, to take it once it's right. When a menu already said what to capture, there's no bar.
   // Keys: Overlay.svelte.
+  import { keys } from "./platform";
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
   import { cubicOut } from "svelte/easing";
@@ -226,7 +227,7 @@
         return { name: "Start over", key: "esc" };
       case "capture":
         if (!ready) return { name: how };
-        return { name: at && mode === "text" ? "Copy the text" : at && mode === "scroll" ? "Start scrolling" : "Capture", key: "↩" };
+        return { name: at && mode === "text" ? "Copy the text" : at && mode === "scroll" ? "Start scrolling" : "Capture", key: keys("↩") };
       default:
         return MODES.map((m) => ({ id: m.id, name: m.label, key: m.key })).find((m) => m.id === tip!.on)!;
     }

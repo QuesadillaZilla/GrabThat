@@ -38,7 +38,7 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 It lives in your menu bar, works offline, and needs no account.
 
 > [!NOTE]
-> GrabThat is in active development (version 0.5.0). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.5.1). It runs on macOS today, and you can [download an early release](#install).
 
 ## New in 0.5
 
@@ -70,6 +70,8 @@ Click a color to select it, add more with <kbd>⇧</kbd>, then move it, copy it,
 
 - **Flatten, and change your mind later.** Make anything you've drawn part of the picture, so Fill and Select can reach it. **Unflatten** brings it back, even after you've quit, as long as nothing was painted over it.
 - **Take your library with you.** Export all of it as one file, with edits you can still change, names and tags, and import it on another Mac. Nothing is doubled, and no picture loses quality.
+- **Smart Redact finds more emails** (0.5.1), such as ones with an accent, an apostrophe or a stray space in them.
+- **Small things** (0.5.1). The title bar's Settings and updates can be on the left or the right, Return finishes a scrolling capture, and captures up to 10 seconds apart share a pile.
 
 ## New in 0.4
 
@@ -512,7 +514,7 @@ GrabThat is a [Tauri 2](https://tauri.app) app: a Rust core for capturing, stora
 | Where | What |
 |---|---|
 | [`src/`](src) | The interface: editor, library, settings and capture overlay |
-| [`src-tauri/`](src-tauri) | The Rust core, and the corner card |
+| [`src-tauri/`](src-tauri) | The Rust core |
 | [`tests/`](tests) | Interface tests (the Rust tests sit beside the code) |
 | [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | How to run, check and find your way around the code |
 

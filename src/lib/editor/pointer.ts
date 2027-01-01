@@ -12,7 +12,7 @@ import { inStack, joined, levels, square, stacked } from "./stack";
 import { isGap } from "./stackGap";
 import { freeSelection, inMask, snapRect } from "./selection";
 import { itemMenu, pictureMenu } from "./itemMenu";
-import { adds, cmd, os } from "../platform";
+import { adds, cmd, rightish } from "../platform";
 import type { Sel } from "./state.svelte";
 import type { Ed } from "./ed.svelte";
 
@@ -63,7 +63,7 @@ export class Pointer {
     if (next) p = square({ x: x0, y: y0 }, p, levels(st.doc.anns));
     const a = draft(kind, x0, y0, p, shift && !next, points, { styles: st.styles, px: st.px, frame: st.frame, clamp: this.clampRect, strips });
     if (!next || a?.type !== "line") return a;
-    const arrow = stacked(a, st.doc.anns, stack.set.colors);
+    const arrow = stacked(a, st.doc.anns, stack.palette);
     return stack.set.dashes ? { ...arrow, joint: stack.last } : arrow;
   }
 
@@ -247,7 +247,7 @@ export class Pointer {
     queueMicrotask(() => this.ghost(this.drawing ? null : this.pointer()));
     const { st, s, scene, areaTool, text } = this.ed;
     this.held = this.#grip = null;
-    if (e.evt.button !== 0 || (os === "mac" && e.evt.ctrlKey) || !st.info || st.textEdit || st.spaceHeld) return;
+    if (e.evt.button !== 0 || rightish(e.evt) || !st.info || st.textEdit || st.spaceHeld) return;
     // Handles and the transformer handle their own drags.
     if (e.target !== scene.stage && e.target.getLayer() === scene.uiLayer) return;
     const p = this.pointer();

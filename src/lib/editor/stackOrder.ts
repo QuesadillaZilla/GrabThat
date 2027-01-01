@@ -1,7 +1,7 @@
 // Where a tolerance stack's arrows (stack.ts) meet, and putting one in another place in the order:
 // dropped on a joint with ⌘, by its row in the table, or with Move Earlier and Move Later.
 import { moveAnn, type Ann } from "./doc";
-import { colorOf, inOrder, inStack, levels, type Ends } from "./stack";
+import { STANDARD, dressed, inOrder, inStack, levels, type Ends, type Palette } from "./stack";
 
 type Line = ReturnType<typeof inOrder>[number];
 type P = { x: number; y: number };
@@ -103,13 +103,13 @@ export function holdJoints(anns: Ann[]): boolean {
 
 /** Puts it there, and lines the others up around it. Each letter's color goes with it, as in
  *  `markStack`, which does the labels. */
-export function setPlace(anns: Ann[], id: string, to: number, colors = true) {
+export function setPlace(anns: Ann[], id: string, to: number, colors: Palette | false = STANDARD) {
   const was = inOrder(anns);
   const flat = levels(anns)!;
   const order = ordered(was, id, to);
   const by = shifts(was, order, flat);
   for (const [i, a] of order.entries()) {
     if (by[i]) Object.assign(a, moveAnn(a, flat ? by[i] : 0, flat ? 0 : by[i]));
-    if (a.stack !== i + 1) Object.assign(a, { stack: i + 1, ...(colors ? { color: colorOf(i + 1) } : {}) });
+    if (a.stack !== i + 1) Object.assign(a, { stack: i + 1, ...dressed(i + 1, colors, a.edge) });
   }
 }

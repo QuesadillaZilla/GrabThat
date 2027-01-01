@@ -19,7 +19,8 @@
   import MoonButton from "./MoonButton.svelte";
   import NewGlow from "./NewGlow.svelte";
   import { MENU_POSES, poseStyle } from "./pile";
-  import { keys } from "./platform";
+  import { stayUnder } from "./pillStay";
+  import { cmd, keys } from "./platform";
   import PilePicture from "./PilePicture.svelte";
   import PopoverSkin from "./PopoverSkin.svelte";
   import { ARROW, arrowAt, popoverPath } from "./popover";
@@ -145,6 +146,8 @@
   /** How far the word on the right icon reaches past it: Library steps that far aside. It's the
       word, and the 6 more its pill has beside the icon. */
   let reach = $state(0);
+  /** How far aside Library stays while it's pointed at, so its pill is under the pointer. */
+  let held = $state(0);
   $effect(() => {
     void update; // another word
     reach = (settingsWord?.scrollWidth ?? 0) + 6;
@@ -507,8 +510,14 @@
 
   /** Pointing at an icon, or reaching it with the keyboard, slides its word out. */
   const wordy = (id: "library" | "settings") => ({
-    onpointerenter: () => (word = id),
-    onpointerleave: () => (word = null),
+    onpointerenter: (e: PointerEvent) => {
+      held = id === "library" ? stayUnder(e, reach) : 0;
+      word = id;
+    },
+    onpointerleave: () => {
+      held = 0;
+      word = null;
+    },
     onfocus: (e: FocusEvent) => (e.currentTarget as HTMLElement).matches(":focus-visible") && (word = id),
     onblur: () => (word = null),
   });
@@ -562,7 +571,7 @@
       invoke("panel_close", { back: true });
       return;
     }
-    if (e.metaKey && e.key === ",") {
+    if (cmd(e) && e.key === ",") {
       e.preventDefault();
       leave("open_settings");
       return;
@@ -633,7 +642,7 @@
       <b class={["what", { long: line.text.length > 24 }]} aria-live="polite" title={say.length > 24 ? say : null}>
         {#if line.d && line.text.length <= 24}{@render icon(line.d, 16)}{/if}<span>{line.text}</span>
       </b>
-      <div class="tools" style:--reach="{reach}px">
+      <div class="tools" style:--reach="{reach}px" style:--held="{held}px">
         <button class={["opens", { on: word === "library", aside: word === "settings" }]} aria-label="Library" {...wordy("library")} onclick={() => leave("open_library")}>
           {@render icon(ICONS.library, 15)}
           <span class="words"><span>Library</span></span>
@@ -918,7 +927,8 @@
   }
 
   /* Library and Settings are icons whose words slide out to the left, like Settings and Report a
-     Bug in the title strip (TitleActions). What's to their left moves over by as much. */
+     Bug in the title strip (TitleActions), and stay out over the whole pill. What's to their left
+     moves over by as much. */
   .tools {
     position: absolute;
     right: -6px; /* the last icon itself ends at the padding */
@@ -951,6 +961,9 @@
   .tools .aside {
     transform: translateX(calc(-1 * var(--reach)));
   }
+  .tools .on:first-child {
+    transform: translateX(calc(-1 * var(--held)));
+  }
   .tools .on {
     z-index: 1;
     transition-delay: 0s;
@@ -981,6 +994,13 @@
   .on .words {
     grid-template-columns: 1fr;
     opacity: 1;
+    pointer-events: auto;
+  }
+  /* The gap up to the icon that stepped aside, so the pointer goes straight from one to the other. */
+  .opens + .opens .words::before {
+    content: "";
+    position: absolute;
+    inset: 0 100% 0 -6px;
   }
   /* Reached by Tab with its word out: the ring goes around the whole pill. */
   .tools .on:focus-visible {

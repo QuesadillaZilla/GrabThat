@@ -7,7 +7,6 @@ mod dragout;
 mod editor;
 mod library;
 mod login;
-mod memory;
 mod redact;
 mod rename;
 mod settings;
@@ -23,19 +22,11 @@ mod util;
 mod webp;
 mod website;
 mod windows;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
 mod menu;
 mod ocr;
 mod pasted;
-#[cfg(target_os = "macos")]
+mod platform;
 mod print;
-#[cfg(target_os = "macos")]
-mod rust_card;
-#[cfg(target_os = "macos")]
-mod sck;
-#[cfg(target_os = "macos")]
 mod scroll;
 
 use capture::CaptureState;
@@ -46,7 +37,7 @@ use tauri_plugin_global_shortcut::ShortcutState;
 use windows::{update_dock, ABOUT_LABEL, SETTINGS_LABEL, UPDATE_LABEL};
 
 #[global_allocator]
-static MEMORY: memory::Returning = memory::Returning;
+static MEMORY: platform::memory::Returning = platform::memory::Returning;
 
 pub use ocr::helper::{ARG as READ_TEXT, serve as read_text};
 
@@ -54,6 +45,8 @@ pub use ocr::helper::{ARG as READ_TEXT, serve as read_text};
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build())
+        // Tells every page what this system can do, before anything on it runs.
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("can").js_init_script(platform::CAN.script()).build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -73,8 +66,12 @@ pub fn run() {
                     }
                     // Esc, registered only while a scrolling capture or a countdown runs, or while
                     // the capture screen can't hear it.
-                    #[cfg(target_os = "macos")]
                     if shortcut == &scroll::cancel_key() && scroll::control(app, "cancel") {
+                        return;
+                    }
+                    // Return, registered only while a scrolling capture films.
+                    if scroll::is_finish_key(shortcut) {
+                        scroll::control(app, "done");
                         return;
                     }
                     capture::esc_pressed(app, shortcut);
@@ -163,11 +160,8 @@ pub fn run() {
             commands::settings::login_set,
             commands::library::reveal_library_folder,
             commands::library::open_app_folder,
-            #[cfg(target_os = "macos")]
             commands::editor::font_families,
-            #[cfg(target_os = "macos")]
             commands::editor::menu_state,
-            #[cfg(target_os = "macos")]
             commands::editor::edit_native,
             commands::settings::shortcuts_get,
             commands::settings::shortcuts_recording,
@@ -242,19 +236,16 @@ pub fn run() {
             rename::migrate(app.handle());
 
             // Menu bar app: no Dock icon.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            platform::app::start_quietly(app);
 
             // The capture windows (overlay, card, menu panel), made hidden now.
             windows::create_hidden(app)?;
 
-            // Fetch ScreenCaptureKit's display list now, so the first capture doesn't wait on it.
-            #[cfg(target_os = "macos")]
-            if macos::has_screen_capture_access() {
-                std::thread::spawn(sck::prefetch);
+            // On a Mac, fetch the list of displays now, so the first capture doesn't wait on it.
+            if platform::capture::has_screen_capture_access() {
+                std::thread::spawn(platform::capture::prefetch);
             }
 
-            #[cfg(target_os = "macos")]
             app.manage(menu::MenuState::default());
             app.manage(settings::SettingsState::load(app.handle()));
             // The library: open the database, then catch up with the captures folder in the
@@ -280,8 +271,7 @@ pub fn run() {
             }
 
             // ⌘Q, the Dock's Quit and logging out ask here first.
-            #[cfg(target_os = "macos")]
-            macos::ask_before_quitting(app.handle());
+            platform::app::ask_before_quitting(app.handle());
 
             tray::build(app)?;
             update::watch(app.handle());
@@ -319,13 +309,11 @@ pub fn run() {
                 tauri::WindowEvent::Destroyed if window.label() == editor::EDITOR_LABEL => {
                     capture::rest_later(window.app_handle());
                     editor::set_unsaved(window.app_handle(), false);
-                    #[cfg(target_os = "macos")]
                     menu::closed(window.app_handle());
                     update_dock(window.app_handle(), Some(editor::EDITOR_LABEL));
                 }
                 tauri::WindowEvent::Destroyed => windows::gone(window.label()),
                 tauri::WindowEvent::Focused(false) if window.label() == panel::LABEL => panel::lost_keyboard(window.app_handle()),
-                #[cfg(target_os = "macos")]
                 tauri::WindowEvent::Focused(on) if window.label() == editor::EDITOR_LABEL => menu::set_front(window.app_handle(), *on),
                 _ => {}
             }
@@ -340,8 +328,7 @@ pub fn run() {
                 }
             }
             // Opening the app again (Finder, Dock) while it's only in the menu bar.
-            #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { .. } => {
+            ref event if platform::app::reopened(event) => {
                 let open = [SETTINGS_LABEL, editor::EDITOR_LABEL].iter().any(|l| app.get_webview_window(l).is_some());
                 if !open {
                     actions::perform(app, Action::Library);
