@@ -117,6 +117,9 @@ if (Running) {
   Ask 'library'; Start-Sleep 5
   Look '2-library'
   Check ((Running) -eq 1) 'a second copy hands over and quits'
+  Check (Choose 'Menu') 'the menu button opens'; Start-Sleep 1
+  Look '2b-menu-button'
+  Press '{ESC}'; Start-Sleep 1
 
   $x = $screen.Width - 6; $y = [int](($screen.Height + 8 - 56) / 2)
   Point-At $x $y; Start-Sleep 1
@@ -153,6 +156,7 @@ if (Running) {
     Press '{ESC}'; Start-Sleep 1
   } else { Write-Host "its taskbar button wasn't found" }
   if (Point-AtClock) {
+    Start-Sleep 1; Look '7c-clock-icon'
     Right-Click; Start-Sleep 2
     Look '7c-clock-menu'
     Press '{END}{UP}{UP}{UP}{RIGHT}'; Start-Sleep 1

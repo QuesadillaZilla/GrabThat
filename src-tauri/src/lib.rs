@@ -170,6 +170,7 @@ pub fn run() {
             commands::settings::settings_get,
             commands::settings::open_settings,
             commands::settings::open_settings_page,
+            commands::settings::open_about,
             commands::settings::settings_after_capture,
             commands::settings::login_get,
             commands::settings::login_set,

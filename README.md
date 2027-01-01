@@ -7,22 +7,21 @@
 
 <br>
 
-**Open-source screenshot and annotation software for the Mac.**<br>
+**Open-source screenshot and annotation software for Mac and Windows.**<br>
 Capture anything on your screen, mark it up in seconds, and find it again by any word in it.
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-EC5E17)](LICENSE)
-![Platform: macOS 14.5+](https://img.shields.io/badge/platform-macOS%2014.5%2B-1D1D1F)
+![Mac: macOS 14.5 or later](https://img.shields.io/badge/Mac-macOS%2014.5%2B-1D1D1F)
+![Windows: Windows 11](https://img.shields.io/badge/Windows-11-0067C0)
 ![Built with Tauri, Rust and Svelte](https://img.shields.io/badge/built%20with-Tauri%20%C2%B7%20Rust%20%C2%B7%20Svelte-1E8CFF)
 
-[New in 0.5](#new-in-05) · [Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
+[New in 0.6](#new-in-06) · [Features](#features) · [Shortcuts](#shortcuts) · [Install](#install) · [Privacy](#privacy) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 </div>
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/grab-dark.png">
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/grab-light.png">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/grab-dark.webp">
-  <img src="docs/images/grab-light.webp" alt="Animation: the shortcut opens the capture screen, a chart is selected and adjusted, and the orange button copies it. A card in the corner says Copied, ready to paste" width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/both-dark.png">
+  <img src="docs/images/both-light.png" alt="GrabThat's editor in a Mac window, with arrows and numbered steps on a capture, and in front of it the Library in a Windows window" width="100%">
 </picture>
 
 ## What is GrabThat?
@@ -35,10 +34,36 @@ The screenshot tools built into a computer are fine for a plain picture. GrabTha
 - **Mark it up.** Add arrows, callouts, numbered steps and highlights, and hide what's private. Everything you add stays editable.
 - **Find it later.** Every capture goes into a library you can search by the words in the picture.
 
-It lives in your menu bar, works offline, and needs no account.
+It waits in the Mac's menu bar or by the Windows clock, works offline, and needs no account.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/grab-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/grab-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/grab-dark.webp">
+  <img src="docs/images/grab-light.webp" alt="Animation: the shortcut opens the capture screen, a chart is selected and adjusted, and the orange button copies it. A card in the corner says Copied, ready to paste" width="100%">
+</picture>
 
 > [!NOTE]
-> GrabThat is in active development (version 0.5.1). It runs on macOS today, and you can [download an early release](#install).
+> GrabThat is in active development (version 0.6.0). It runs on Macs with Apple silicon and on Windows 11, and you can [download an early release](#install). Most pictures here are of the Mac. On Windows it looks much the same.
+
+## New in 0.6
+
+**GrabThat is now on Windows 11**, with everything the Mac app does: every kind of capture, the whole editor, and a Library you can search by any word in a picture.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png">
+  <img src="docs/images/windows-light.png" alt="GrabThat on Windows: the Library, a sidebar at the edge of the screen with the newest captures and a capture button, and an orange icon by the clock" width="100%">
+</picture>
+
+### Made for Windows
+
+- **A small tab at the side of the screen.** Click it for your newest captures and every kind of capture. Drag it up, down or to the other side, or turn it off.
+- **An icon by the clock**, and a **taskbar button** you can right-click, both with a quick way to start a capture.
+- **Shortcuts that feel at home.** <kbd>Ctrl</kbd> takes the place of <kbd>⌘</kbd>, with the same letters.
+
+### Use both
+
+Export your whole library on a Mac and import it on a PC, or the other way. Your edits can still be changed, and names and tags come along.
 
 ## New in 0.5
 
@@ -69,11 +94,14 @@ Click a color to select it, add more with <kbd>⇧</kbd>, then move it, copy it,
 ### More in 0.5
 
 - **Flatten, and change your mind later.** Make anything you've drawn part of the picture, so Fill and Select can reach it. **Unflatten** brings it back, even after you've quit, as long as nothing was painted over it.
-- **Take your library with you.** Export all of it as one file, with edits you can still change, names and tags, and import it on another Mac. Nothing is doubled, and no picture loses quality.
+- **Take your library with you.** Export all of it as one file, with edits you can still change, names and tags, and import it on another computer. Nothing is doubled, and no picture loses quality.
 - **Smart Redact finds more emails** (0.5.1), such as ones with an accent, an apostrophe or a stray space in them.
 - **Small things** (0.5.1). The title bar's Settings and updates can be on the left or the right, Return finishes a scrolling capture, and captures up to 10 seconds apart share a pile.
 
-## New in 0.4
+<details>
+<summary><b>What was new in 0.4</b>: simpler side menus, more than 170 stamps, guides that line things up, and more</summary>
+
+<br>
 
 The biggest update to the editor so far. These are the highlights, and [the rest is below](#more-in-04).
 
@@ -268,6 +296,8 @@ Make the cards larger or smaller, and sort by date, name, picture size or file s
 - **New on the empty editor** (0.4.6), beside Open, Paste and Library, for a blank picture to draw on.
 - **A secret** (0.4.4), for mechanical engineers. It's all in what you name your look.
 
+</details>
+
 <details>
 <summary><b>What was new in 0.3</b></summary>
 
@@ -306,7 +336,7 @@ Make the cards larger or smaller, and sort by date, name, picture size or file s
 
 While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd>D</kbd> for a delay, or <kbd>P</kbd> to include the mouse pointer, which you can move or delete afterwards in the editor.
 
-**One capture screen.** Press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> and every kind of capture is on one bar, with the pointer, delay and exact size beside it.
+**One capture screen.** Press <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> (<kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>1</kbd> on Windows) and every kind of capture is on one bar, with the pointer, delay and exact size beside it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/capture-dark.png">
@@ -324,7 +354,7 @@ While you choose, press <kbd>Z</kbd> for an exact size such as 1280 × 720, <kbd
   <img src="docs/images/countdown-light.webp" alt="Animation: a selection with a 3 second delay. The controls fold into the orange button, which counts down while a menu is opened, and the capture includes the open menu" width="100%">
 </picture>
 
-**Your menu bar.** Click the GrabThat icon to choose what to capture, set the pointer and delay, and get to your newest captures, ready to edit, copy, pin or drag out. [See it move](#a-new-menu-bar-panel). Right-click it for the full menu.
+**Always close by.** Click the GrabThat icon in the Mac's menu bar, or the small tab at the side of the screen on Windows, to choose what to capture, set the pointer and delay, and get to your newest captures, ready to edit, copy, pin or drag out. Right-click the icon for a menu.
 
 After a capture, a small card appears in the corner with **Edit**, **Save** and **Pin**. Click the picture to open it in the editor, drag it straight into another app, or pin it so it floats on top while you work.
 
@@ -337,7 +367,7 @@ After a capture, a small card appears in the corner with **Edit**, **Save** and 
   <img src="docs/images/pile-light.webp" alt="Animation: three windows are captured one after another and land on the card as a pile, which is scrolled through and then copied with Copy all" width="100%">
 </picture>
 
-**Grab Text.** Drag over text in a picture, a video or an app. It's read on your Mac and copied as real text, and a copy is kept in your Library.
+**Grab Text.** Drag over text in a picture, a video or an app. It's read on your computer and copied as real text, and a copy is kept in your Library.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/text-dark.png">
@@ -410,23 +440,25 @@ Press <kbd>space</kbd> to see a capture large, with where it came from, its text
 
 ### Share it
 
-- **Copy** the finished image, **drag** it into another app, or use the Mac's **Share** menu.
+- **Copy** the finished image, **drag** it into another app, or use your system's **Share** menu.
 - **Print** one capture or several.
 - **Export** as PNG, JPEG, WebP or PDF, at full or standard resolution, with file names that follow your own pattern.
-- **Move your whole library** to another Mac, or keep a copy of it, as one file. The file has no password, so keep it somewhere safe.
-- **Save a project** (`.grabthat`) to keep everything editable or move it to another Mac.
+- **Move your whole library** to another computer, Mac or Windows, or keep a copy of it, as one file. The file has no password, so keep it somewhere safe.
+- **Save a project** (`.grabthat`) to keep everything editable or open it on another computer, Mac or Windows.
 - **No watermarks.** Nothing is ever added to your images.
 
-GrabThat follows the Mac's light and dark modes, or you can choose one in Settings.
+GrabThat follows your computer's light and dark modes, or you can choose one in Settings.
 
 ## Shortcuts
 
 These work from any app, and you can change or turn off each one in Settings.
 
-| Shortcut | Action |
-|---|---|
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> | Open the capture screen |
-| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>R</kbd> | Repeat the last region |
+| Mac | Windows | Action |
+|---|---|---|
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>1</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>1</kbd> | Open the capture screen |
+| <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>R</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>R</kbd> | Repeat the last region |
+
+Elsewhere on this page, <kbd>⌘</kbd> is <kbd>Ctrl</kbd> on Windows, <kbd>⇧</kbd> is <kbd>Shift</kbd> and <kbd>⌥</kbd> is <kbd>Alt</kbd>.
 
 On the capture screen, choose what to grab from the bar or with a key:
 
@@ -462,6 +494,8 @@ After you drag, your selection stays put: pull its edges or corners to resize it
 
 ## Install
 
+### On a Mac
+
 GrabThat needs a Mac with Apple silicon (M1 or later) and macOS 14.5 or later. On an Intel Mac, [0.3.1](../../releases/tag/v0.3.1) is the last version that runs.
 
 1. Download the `.dmg` file from the [latest release](../../releases/latest).
@@ -472,44 +506,63 @@ GrabThat needs a Mac with Apple silicon (M1 or later) and macOS 14.5 or later. O
 > [!NOTE]
 > macOS shows that warning because these early releases aren't registered with Apple. You only need to allow the app once for each version you download. If you'd rather not, you can [build it from the source](#build-it-yourself).
 
-**First launch**
+**The first time you open it,** GrabThat asks for permission to see your screen. Turn it on under **System Settings → Privacy & Security → Screen Recording**, then reopen the app. Automatic scrolling, and saving the web address with a capture (off unless you turn it on), also need the **Accessibility** permission. GrabThat asks for it only when you first use one of them.
 
-GrabThat asks for permission to see your screen. Turn it on under **System Settings → Privacy & Security → Screen Recording**, then reopen the app. Automatic scrolling, and saving the web address with a capture (off unless you turn it on), also need the **Accessibility** permission. GrabThat asks for it only when you first use one of them.
+### On Windows
+
+GrabThat needs Windows 11 on a PC with an Intel or AMD processor.
+
+1. Download the `.exe` file from the [latest release](../../releases/latest) and open it.
+2. Windows may say it protected your PC. Click **More info**, then **Run anyway**.
+3. Look for a small gray tab at the right edge of your screen. That's GrabThat. Its icon by the clock may be behind the small arrow there.
+
+Windows needs no permissions for this. The warning is there because GrabThat isn't registered with Microsoft yet.
 
 ### Build it yourself
 
-You need the Xcode Command Line Tools (`xcode-select --install`), [Rust](https://rustup.rs) 1.94 or later, and [Node.js](https://nodejs.org) 22.6 or later. Clone or download this repository, open its folder in Terminal, and run:
+You need [Rust](https://rustup.rs) 1.94 or later and [Node.js](https://nodejs.org) 22.6 or later. On a Mac, add the Xcode Command Line Tools (`xcode-select --install`), and on Windows, the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Clone or download this repository, open its folder in a terminal, and run:
 
 ```bash
 npm install
+```
+
+Then, on a Mac:
+
+```bash
 npx tauri build --bundles app
 ```
 
-The finished app is in `src-tauri/target/release/bundle/macos`. If you rebuild it later, macOS may treat it as a new app and ask for Screen Recording again.
+Or on Windows:
+
+```bash
+npx tauri build --bundles nsis
+```
+
+The finished app is in `src-tauri/target/release/bundle`. On a Mac, if you rebuild it later, macOS may treat it as a new app and ask for Screen Recording again.
 
 ## Privacy
 
-Screenshots often show private things, so GrabThat keeps them on your Mac.
+Screenshots often show private things, so GrabThat keeps them on your computer.
 
 - **No account, no cloud, no tracking.** The app has no upload feature and collects no usage data.
 - **One small question to GitHub** (from 0.1.3). When it opens and once a day, GrabThat asks GitHub for the latest version number, so it can tell you about updates. Your captures and how you use the app are never sent. Switch it off in **Settings → General → Look for updates**.
-- **Text is read on your Mac**, using Apple's own text recognition.
+- **Text is read on your computer**, by the text recognition built into macOS or Windows.
 - **Where a capture came from stays in your Library** (from 0.2.0). Window titles, and web addresses if you turn those on, are never added to exported pictures or project files. Only a library you export whole has them.
-- **Your captures are ordinary files** in `Pictures/GrabThat`. You can move, back up or delete them like any others.
+- **Your captures are ordinary files** in the `GrabThat` folder in your Pictures. You can move, back up or delete them like any others.
 - **The code is open**, so you can check all of this for yourself.
 
 ## Roadmap
 
 These are planned. There are no dates yet, and plans can change.
 
-- [ ] A Mac download that opens without the warning, with automatic updates
+- [x] Windows version (0.6)
+- [ ] Downloads that open without a warning, with automatic updates
 - [ ] Screen recording, with trimming and GIF export
-- [ ] Windows version
 - [ ] Linux version
 
 ## How it's built
 
-GrabThat is a [Tauri 2](https://tauri.app) app: a Rust core for capturing, storage and text recognition, with an interface in [Svelte 5](https://svelte.dev) and [Konva](https://konvajs.org) for drawing. It uses Apple's ScreenCaptureKit to capture and Vision to read text. The library is a local SQLite database with full-text search.
+GrabThat is a [Tauri 2](https://tauri.app) app: a Rust core for capturing, storage and text recognition, with an interface in [Svelte 5](https://svelte.dev) and [Konva](https://konvajs.org) for drawing. On a Mac it uses Apple's ScreenCaptureKit to capture and Vision to read text, and on Windows it uses Windows' own text recognition. The library is a local SQLite database with full-text search.
 
 | Where | What |
 |---|---|
@@ -522,7 +575,7 @@ GrabThat is a [Tauri 2](https://tauri.app) app: a Rust core for capturing, stora
 
 Bug reports, ideas and pull requests are welcome.
 
-- **Found a bug?** Open an issue with your macOS version, what you did, and what happened. A screenshot helps, of course.
+- **Found a bug?** Open an issue with your macOS or Windows version, what you did, and what happened. A screenshot helps, of course.
 - **Have an idea?** Open an issue before you write a large change, so we can agree on the approach first.
 - **Ready to code?** Start with the [developer guide](docs/DEVELOPMENT.md), and run its checks before you open a pull request.
 

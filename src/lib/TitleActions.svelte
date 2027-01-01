@@ -4,11 +4,13 @@
   // words slide out to the left when pointed at, and stay out over the whole pill. Settings slides
   // aside for the other's. In a narrow window (TitleStrip is the container) the version and the
   // new version's number go. At the left end the order is the version, the update button,
-  // Settings, then Report a Bug, and the words slide out to the right.
+  // Settings, then Report a Bug, and the words slide out to the right. Where there's no menu bar, the
+  // menu button comes last (TitleMenu), and steps aside for the words too.
   import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import { stayUnder } from "./pillStay";
-  import { keys } from "./platform";
+  import { keys, os } from "./platform";
+  import TitleMenu from "./TitleMenu.svelte";
   import type { Side } from "./titleSide";
   import { updates, watchUpdates } from "./updates.svelte";
 
@@ -31,11 +33,16 @@
     onpointerenter: (e: PointerEvent) => (held = stayUnder(e, most(), atLeft)),
     onpointerleave: () => (held = 0),
   });
+  /** The menu is open. Its button goes back beside the others then, and the menu with it. */
+  let menu = $state(false);
+  $effect(() => {
+    if (menu) held = 0;
+  });
   const ask = (cmd: string) => invoke(cmd).catch((e) => console.error(`${cmd} failed`, e));
   const next = $derived(updates.skipped ? null : updates.release);
 </script>
 
-<div class={["actions", { atLeft }]} style:--reach="{reach}px" style:--first="{first}px" style:--held="{held}px">
+<div class={["actions", { atLeft, menu }]} style:--reach="{reach}px" style:--first="{first}px" style:--held="{held}px">
   <button class="opens" {...atLeft ? {} : stays(() => reach)} onclick={() => ask("open_settings")} title={keys("Settings  ⌘,")} aria-label="Settings">
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6.6" /><circle cx="12" cy="12" r="2.4" /><path stroke-width="3" d="M19.0 12.0L21.6 12.0M16.9 16.9L18.8 18.8M12.0 19.0L12.0 21.6M7.1 16.9L5.2 18.8M5.0 12.0L2.4 12.0M7.1 7.1L5.2 5.2M12.0 5.0L12.0 2.4M16.9 7.1L18.8 5.2" /></svg>
     <span class="words"><span bind:this={firstWords}>Settings</span></span>
@@ -52,6 +59,19 @@
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10M7.5 10L12 14.5 16.5 10M5 19.5h14" /></svg>
       Update<span>&nbsp;to v{next.version}</span>
     </button>
+  {/if}
+  {#if os !== "mac"}
+    <!-- svelte-ignore a11y_no_static_element_interactions: only keeps it under the pointer -->
+    <div
+      class="last"
+      onpointerenter={(e) => {
+        // Wherever it has stepped to, it waits there.
+        if (!menu) held = new DOMMatrix(getComputedStyle(e.currentTarget).transform).m41;
+      }}
+      onpointerleave={() => (held = 0)}
+    >
+      <TitleMenu {side} bind:open={menu} />
+    </div>
   {/if}
 </div>
 
@@ -193,6 +213,29 @@
   }
   .atLeft .opens + .opens:hover {
     transform: translateX(var(--held));
+  }
+  /* The menu button is past them both, and moves by all that's out. */
+  .last {
+    transition: transform 0.22s ease;
+  }
+  .atLeft .opens:first-child:is(:hover, :focus-visible) ~ .last {
+    transform: translateX(var(--first));
+  }
+  .atLeft .opens + .opens:is(:hover, :focus-visible) ~ .last {
+    transform: translateX(calc(var(--held) + var(--reach)));
+  }
+  .atLeft .last:hover,
+  .atLeft.menu .last {
+    transform: translateX(var(--held));
+  }
+  .atLeft .opens + .opens .words::after {
+    content: "";
+    position: absolute;
+    inset: 0 -6px 0 100%;
+  }
+  /* Nothing slides under an open menu. */
+  .menu .opens {
+    pointer-events: none;
   }
   @container strip (max-width: 700px) {
     .version,

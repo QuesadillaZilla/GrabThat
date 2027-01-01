@@ -1,6 +1,5 @@
-//! GrabThat on the Windows taskbar: the icon by the clock, in a color that shows on a light and a dark
-//! taskbar, and the menu of the taskbar button, with the newest captures and every
-//! kind of capture. Windows draws that menu, and each item in it opens GrabThat again with words that
+//! GrabThat on the Windows taskbar: the icon by the clock, in colors that show on a light and a dark
+//! taskbar, and the menu of the taskbar button, with the newest captures and every kind of capture. Windows draws that menu, and each item in it opens GrabThat again with words that
 //! say which it was (`launch.rs`).
 
 use image::RgbaImage;
@@ -12,6 +11,29 @@ pub fn tinted(mut glyph: RgbaImage, light: bool) -> RgbaImage {
         (p[0], p[1], p[2]) = (c, c, c);
     }
     glyph
+}
+
+/// The logo by the clock: its card is orange, and the dashed lines go with the other icons there. The
+/// orange is darker on a light taskbar, to be as easy to see.
+pub fn mark(glyph: RgbaImage, light: bool) -> RgbaImage {
+    let orange = if light { [0xe0, 0x54, 0x0f] } else { [0xff, 0x7a, 0x35] };
+    let units = 18.0 / glyph.width() as f32;
+    let mut out = tinted(glyph, light);
+    for (x, y, p) in out.enumerate_pixels_mut() {
+        if on_card((x as f32 + 0.5) * units, (y as f32 + 0.5) * units) {
+            (p[0], p[1], p[2]) = (orange[0], orange[1], orange[2]);
+        }
+    }
+    out
+}
+
+/// Whether a point of the logo is its card, where the logo is 18 wide (as in `Glyph.svelte`): a tilted
+/// box, and a little around it for its soft edge, which ends before the lines do.
+fn on_card(x: f32, y: f32) -> bool {
+    const EDGE: f32 = 0.3;
+    let (sin, cos) = 9f32.to_radians().sin_cos();
+    let (x, y) = (x - 10.625, y - 6.5);
+    (x * cos - y * sin).abs() <= 11.25 / 2.0 + EDGE && (x * sin + y * cos).abs() <= 8.5 / 2.0 + EDGE
 }
 
 /// A Windows icon file holding one picture, as a PNG. At most 256 pixels a side.
@@ -43,7 +65,7 @@ mod on_windows {
     use tauri::image::Image;
     use tauri::{AppHandle, Listener, Manager};
 
-    use super::{ico, tinted};
+    use super::{ico, mark, tinted};
     use crate::platform::taskbar::{self, Entry};
     use crate::shortcuts::Action;
     use crate::util::err;
@@ -60,7 +82,7 @@ mod on_windows {
     /// Colors the icon by the clock.
     fn color(app: &AppHandle) {
         let in_color = |i: Image, light| {
-            let p = tinted(picture(&i)?, light);
+            let p = mark(picture(&i)?, light);
             let (w, h) = p.dimensions();
             Some(Image::new_owned(p.into_raw(), w, h))
         };
@@ -190,6 +212,20 @@ mod tests {
         for (light, c) in [(true, 0x1b), (false, 0xff)] {
             let t = tinted(glyph.clone(), light);
             assert_eq!((t.get_pixel(0, 0), t.get_pixel(3, 0)), (&Rgba([c, c, c, 200]), &Rgba([c, c, c, 0])));
+        }
+    }
+
+    #[test]
+    fn the_logo_by_the_clock_has_an_orange_card_and_plain_lines() {
+        let logo = image::load_from_memory(include_bytes!("../icons/tray.png")).unwrap().to_rgba8();
+        for (light, line, card) in [(true, [0x1b; 3], [0xe0, 0x54, 0x0f]), (false, [0xff; 3], [0xff, 0x7a, 0x35])] {
+            let m = mark(logo.clone(), light);
+            assert!(m.pixels().zip(logo.pixels()).all(|(a, b)| a[3] == b[3]), "the same shape");
+            let of = |c: [u8; 3]| m.enumerate_pixels().filter(|(.., p)| p[3] > 40 && p.0[..3] == c).map(|(x, y, _)| (x, y)).collect::<Vec<_>>();
+            let (cards, lines) = (of(card), of(line));
+            // The card is the top of the logo, and the lines go round the rest, down to the bottom.
+            assert!(cards.len() > 300 && lines.len() > 60, "{} and {}", cards.len(), lines.len());
+            assert!(cards.iter().all(|(x, y)| *x >= 9 && *y <= 23) && lines.iter().all(|(_, y)| *y >= 13));
         }
     }
 
