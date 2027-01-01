@@ -114,6 +114,9 @@ pub fn show_view(app: &AppHandle, view: View) -> Result<(), String> {
         .inner_size(1440.0, 900.0)
         .min_inner_size(520.0, 420.0)
         .center();
+    // A Mac keeps a new window on the screen by itself. Many PC laptops have less room than this.
+    #[cfg(windows)]
+    let w = w.prevent_overflow();
     // The page draws its own title strip (TitleStrip.svelte, 38 px), and a Mac puts its window
     // buttons in it, 20 px in and centred; elsewhere the page draws them (WindowButtons.svelte).
     let w = crate::platform::app::title_bar(w, crate::platform::TitleBar::Drawn);

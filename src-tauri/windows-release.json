@@ -1,0 +1,6 @@
+{
+  "bundle": {
+    "copyright": "Copyright © 2026 QuesadillaZilla. GPL-3.0.",
+    "resources": { "../LICENSE": "LICENSE.txt", "../dist/THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt" }
+  }
+}

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 
 use crate::capture::{self, CaptureState, Display, FRAME_LABEL};
@@ -173,7 +173,7 @@ fn film(
     let _ = panel.emit("scroll:status", status.clone());
     capture::place_frame(app, display, (x, y, w, h));
     let (px, py) = panel_place(display, (x, y, w, h));
-    let _ = panel.set_position(LogicalPosition::new(px, py));
+    let _ = crate::platform::desktop::place(&panel, (px, py), None);
     let _ = panel.show();
     // Let the overlay leave the screen, and the panel and frame reach it: the grabber leaves
     // out the GrabThat windows it finds.

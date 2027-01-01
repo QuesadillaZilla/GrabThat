@@ -124,6 +124,8 @@ pub struct Settings {
     pub menu_delay: u32,
     /// The panel has been opened before: its dots have shown what they are.
     pub menu_seen: bool,
+    /// The side tab, on Windows (side.rs).
+    pub side_tab: crate::side::SideTab,
 }
 
 /// Written beside the file, then swapped in, so a failed save can't lose the old one.

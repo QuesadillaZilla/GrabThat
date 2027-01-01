@@ -128,6 +128,11 @@ pub fn create_hidden(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The side tab (side.rs). A click on it leaves the keyboard where it is, and captures don't show it.
+pub fn make_tab(app: &AppHandle, label: &str) -> tauri::Result<()> {
+    floating_panel(app, label, crate::side::TAB, |b| b.accept_first_mouse(true).focusable(false).content_protected(unseen_by_captures())).map(|_| ())
+}
+
 /// After-capture card: transparent so it can be a rounded glass panel. The blur of what's
 /// behind it is macOS's (popover material, light or dark with the app), since a web page
 /// can only blur its own content. Another app is usually active when it comes up, so its
@@ -293,6 +298,11 @@ pub fn fresh_overlay(app: &AppHandle) {
     }
 }
 
+/// Yes, but for a debug build started with `GRABTHAT_SEEN`, to take pictures of these windows.
+fn unseen_by_captures() -> bool {
+    !(cfg!(debug_assertions) && std::env::var_os("GRABTHAT_SEEN").is_some())
+}
+
 /// A hidden, transparent, borderless window that floats above other apps without taking
 /// focus (a non-activating panel on macOS). `extra` adds what's particular to one of them.
 fn floating_panel<'a>(
@@ -305,6 +315,10 @@ fn floating_panel<'a>(
         .title("GrabThat")
         .decorations(false)
         .transparent(true);
+    // So the card isn't in the next capture, nor the panel in the one it films. A Mac leaves them out
+    // as it captures instead.
+    #[cfg(windows)]
+    let builder = builder.content_protected(unseen_by_captures());
     let window = extra(builder)
         .resizable(false)
         .shadow(false)

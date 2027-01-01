@@ -15,12 +15,16 @@
   import { onEvent } from "./events";
   import { fades, refuse } from "./fades.svelte";
   import Glyph from "./Glyph.svelte";
-  import { DELAYS, dotAt, inBand, inBloom, isNews, kindAt, nextDelay, OPENED, polar, RESTING, RIPPLES, waits, type Kind } from "./menuPanel";
+  import { DELAYS, dotAt, inBand, inBloom, isNews, kindAt, nextDelay, OPENED, polar, RESTING, RIPPLES, turnedOver, waits, type Kind } from "./menuPanel";
   import MoonButton from "./MoonButton.svelte";
   import NewGlow from "./NewGlow.svelte";
   import { MENU_POSES, poseStyle } from "./pile";
   import { stayUnder } from "./pillStay";
   import { cmd, keys } from "./platform";
+  import CaptureList from "./CaptureList.svelte";
+  import ClockMenu from "./ClockMenu.svelte";
+  import { can } from "./can";
+  import { drags, loosePath, sidePath, SIDEBAR, type Edge, type Opened, type SideTab } from "./side";
   import PilePicture from "./PilePicture.svelte";
   import PopoverSkin from "./PopoverSkin.svelte";
   import { ARROW, arrowAt, popoverPath } from "./popover";
@@ -50,10 +54,20 @@
     library: "M3 3h7.5v7.5H3zM13.5 3H21v7.5h-7.5zM3 13.5h7.5V21H3zM13.5 13.5H21V21h-7.5z",
     back: "M9 5L4.5 9.5L9 14M5 9.5H14.5a5 5 0 0 1 0 10H9",
     power: "M12 3v8M7 6a8 8 0 1 0 10 0",
+    right: "M9 6l6 6-6 6",
+    left: "M15 6l-6 6 6 6",
   };
-  /** The panel's size, as in panel.rs. */
-  const W = 384;
-  const H = 202;
+  /** With a side tab it's the sidebar: the same parts, standing up against the screen's edge, with the
+      pile on top and the ring below, and drawn bigger. */
+  const tall = can.sideTab;
+  const USUAL = tall ? 1.35 : 1;
+  /** As it's drawn now: Settings has a slider for it. */
+  let bigger = $state(USUAL);
+  /** The panel's size, as in panel.rs and side.rs. */
+  const W = tall ? SIDEBAR[0] / USUAL : 384;
+  const H = tall ? SIDEBAR[1] / USUAL : 202;
+  /** The capture button's middle. */
+  const MID = tall ? [W / 2, 258] : [86, 116];
   /** A card in the pile, before the pile is drawn smaller (.pile). */
   const CARD_W = 174;
   const CARD_H = 108;
@@ -86,7 +100,7 @@
   /** The keyboard is on the orbit. */
   let keyed = $state(false);
   /** What's pointed at: its icon and name take the logo's place. */
-  let over = $state<Kind | "pointer" | "delay" | "repeat" | "copy" | "edit" | "pin" | null>(null);
+  let over = $state<Kind | "pointer" | "delay" | "repeat" | "copy" | "edit" | "pin" | "library" | "settings" | "keep" | "tuck" | null>(null);
   /** The front card is changing: its buttons tuck in behind it, and come out on the next one. */
   let tucked = $state(false);
   /** Just scrolled the pile: dots say how far along it is. */
@@ -107,7 +121,17 @@
   let panel = $state<HTMLElement>();
   /** Where the menu bar icon's middle is, along the panel's top edge: the arrow points there. */
   let iconAt = $state(W / 2);
-  const outline = $derived(popoverPath(W, H, iconAt));
+  /** The sidebar: its side, whether it's being dragged, and whether it has just come under the pointer,
+      which may be about to click what was there before. */
+  let side = $state<Edge>("right");
+  let loose = $state(false);
+  let settling = $state(false);
+  const outline = $derived(!tall ? popoverPath(W, H, iconAt) : loose ? loosePath(W, H, 20) : sidePath(W, H, 20, side));
+  let settled: ReturnType<typeof setTimeout> | undefined;
+  /** The side tab's settings. Its pin is one of them. */
+  let sideTab = $state<SideTab | null>(null);
+  /** The capture menu is open in its place. */
+  let listing = $state<"capture" | "clock" | null>(null);
   /** Hidden between openings, so the last one never flashes before the next comes in. */
   let ready = $state(false);
   let petals = $state<HTMLElement>();
@@ -131,6 +155,14 @@
         return { text: "Edit", d: ICONS.edit };
       case "pin":
         return { text: "Pin to Screen", d: ICONS.pin };
+      case "library":
+        return { text: "Library", d: null };
+      case "settings":
+        return { text: update ? `Update to v${update}` : "Settings", d: null };
+      case "keep":
+        return { text: sideTab?.keepOpen ? "Stays Open" : "Keep Open", d: null };
+      case "tuck":
+        return { text: "Tuck Away", d: null };
     }
     const k = KINDS.find((k) => k.id === over) ?? chosen;
     return { text: k.name, d: k.d };
@@ -194,6 +226,8 @@
   /** The cards behind the front one are a little faded, so it's clear which one the buttons are for. */
   const veil = (i: number) => (0.42 * Math.max(0, Math.min(1, i - browse.pos))).toFixed(3);
 
+  /** Where on the dial, as it stands in the sidebar. */
+  const angle = tall ? turnedOver : (a: number) => a;
   const nameOf = (c: Capture) => c.given || c.title || c.app || c.name;
   const moving = () => !still();
 
@@ -259,11 +293,12 @@
   let introduced = true;
   async function loadSettings() {
     try {
-      const s = await invoke<{ menuKind: string | null; menuDelay: number; showPointer: boolean; menuSeen: boolean }>("settings_get");
+      const s = await invoke<{ menuKind: string | null; menuDelay: number; showPointer: boolean; menuSeen: boolean; sideTab: SideTab }>("settings_get");
       kind = KINDS.find((k) => k.id === s.menuKind)?.id ?? "region";
       delay = DELAYS.includes(s.menuDelay) ? s.menuDelay : 0;
       pointer = s.showPointer;
       introduced = s.menuSeen;
+      sideTab = s.sideTab;
     } catch (e) {
       console.error("settings not read", e);
     }
@@ -299,9 +334,15 @@
     const spring = "cubic-bezier(0.3, 1.5, 0.5, 1)";
     const run = (what: string, frames: Keyframe[], duration: number, delay: number, easing: string) =>
       panel!.querySelectorAll(what).forEach((el) => el.animate(frames, { duration, delay, easing, fill: "backwards" }));
-    panel.style.transformOrigin = `${arrowAt(iconAt, W)}px ${-ARROW}px`; // the arrow's tip stays put
     panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 130, easing: "ease-out" });
-    panel.animate([{ transform: "scale(0.86, 0.72)" }, { transform: "none" }], { duration: 340, easing: "cubic-bezier(0.2, 1.25, 0.35, 1)" });
+    if (tall) {
+      // Out of the tab. It doesn't spring past its place, which would show a gap at the screen's edge.
+      panel.style.transformOrigin = `${side === "right" ? W : 0}px ${iconAt}px`;
+      panel.animate([{ transform: "scale(0.3, 0.5)" }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+    } else {
+      panel.style.transformOrigin = `${arrowAt(iconAt, W)}px ${-ARROW}px`; // the arrow's tip stays put
+      panel.animate([{ transform: "scale(0.86, 0.72)" }, { transform: "none" }], { duration: 340, easing: "cubic-bezier(0.2, 1.25, 0.35, 1)" });
+    }
     run(".shut", [{ transform: "none" }, { transform: "scale(0.92)", offset: 0.3, easing: spring }, { transform: "none" }], 460, 0, "ease-out");
     // One ring: the line, the dots and the moons share a start, a pace and a path from the middle.
     const ring = (what: string, from: string, extra: Keyframe = {}) => run(what, [{ ...extra, transform: from }, extra], 480, 130, "cubic-bezier(0.3, 1.45, 0.5, 1)");
@@ -310,9 +351,11 @@
     // The ripples follow it outward, one after another.
     panel.querySelectorAll(".ripple").forEach((el, i) => el.animate([{ transform: "scale(0.7)", opacity: 0 }, { transform: "none" }], { duration: 520, delay: 190 + i * 70, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)", fill: "backwards" }));
     run(".act", [{ transform: "translate(var(--x), calc(var(--y) - 12px)) scale(0)" }, {}], 300, 560, spring);
-    // Behind the capture button until they're out. Its middle is 50 across and 43 down or up from theirs.
-    ring(".moon.top", "translate(35px, 30px) scale(0.35)", { zIndex: 5 });
-    ring(".moon.low", "translate(35px, -30px) scale(0.35)", { zIndex: 5 });
+    // Behind the capture button until they're out. Its middle is 50 across and 43 down or up from theirs,
+    // or the other way about in the sidebar.
+    ring(".moon.top", tall ? "translate(30px, 35px) scale(0.35)" : "translate(35px, 30px) scale(0.35)", { zIndex: 5 });
+    ring(".moon.low", tall ? "translate(-30px, 35px) scale(0.35)" : "translate(35px, -30px) scale(0.35)", { zIndex: 5 });
+    const away = tall ? "translate(0px, 24px)" : "translate(-32px, 0px)";
     // The pile waits as a neat stack by the orbit. As the ring arrives it nudges the whole pile over, and
     // the cards fan out on the way.
     // The wait is part of the animation: WebKit drops a few frames when one starts after a delay.
@@ -322,11 +365,11 @@
       if (i > 3) return;
       // Both ends spelled out, and its own layer throughout, or WebKit draws every step on the page and stalls.
       el.style.willChange = "transform";
-      const a = el.animate(nudge(`translate(-32px, 0px) rotate(0deg) scale(${MENU_POSES[i + 1][3] * 0.92})`, el.style.transform), 735);
+      const a = el.animate(nudge(`${away} rotate(0deg) scale(${MENU_POSES[i + 1][3] * 0.92})`, el.style.transform), 735);
       a.onfinish = a.oncancel = () => (el.style.willChange = "");
       nudges.push(a);
     });
-    panel.querySelectorAll(".none").forEach((el) => el.animate(nudge("translateX(-32px) scale(0.92)", "none"), 735));
+    panel.querySelectorAll(".none").forEach((el) => el.animate(nudge(`${away} scale(0.92)`, "none"), 735));
     run(".head", [{ transform: "translateY(-5px)", opacity: 0 }, { transform: "none", opacity: 1 }], 240, 70, "ease-out");
   }
 
@@ -336,9 +379,19 @@
     seen = Math.max(seen ?? 0, captures[0]?.id ?? 0);
   }
 
-  async function opened(from: number) {
+  async function opened(how: number | Opened) {
     rest();
-    iconAt = from;
+    if (typeof how === "number") iconAt = how;
+    else {
+      side = how.side;
+      bigger = USUAL * how.scale;
+      iconAt = how.from / bigger;
+      listing = how.what === "sidebar" ? null : how.what;
+      settling = true;
+      clearTimeout(settled);
+      settled = setTimeout(() => (settling = false), 500);
+      if (listing) return void (ready = true);
+    }
     const settings = loadSettings();
     if (waiting) draw(waiting);
     look();
@@ -357,7 +410,7 @@
     loadSettings();
     loadCaptures(true).then(() => (seen ??= captures[0]?.id ?? 0));
     // Opened before the page was listening, right after launch.
-    getCurrentWindow().isVisible().then((on) => void (on && !ready && opened(W / 2)), () => {});
+    if (!tall) getCurrentWindow().isVisible().then((on) => void (on && !ready && opened(W / 2)), () => {});
     let timer: ReturnType<typeof setTimeout> | undefined;
     // Changes come in bursts: a new capture, its thumbnail, then its text.
     const soon = () => {
@@ -365,10 +418,16 @@
       timer = setTimeout(() => loadCaptures(), 250);
     };
     const off = [
-      onEvent<number>("menu:open", opened),
+      onEvent<number | Opened>("menu:open", opened),
+      onEvent<number>("side:scale", (s) => (bigger = USUAL * s)),
+      onEvent<SideTab>("side:changed", (s) => {
+        sideTab = s;
+        side = s.side;
+      }),
       onEvent("menu:closed", () => {
         rest();
         ready = false;
+        listing = null;
       }),
       onEvent("library:changed", soon),
       onEvent("capture:done", soon),
@@ -377,6 +436,7 @@
       off.forEach((f) => f());
       clearTimeout(timer);
       clearTimeout(sayTimer);
+      clearTimeout(settled);
       rest();
       Object.values(starts).forEach((u) => URL.revokeObjectURL(u));
     };
@@ -397,7 +457,10 @@
   /** Where the pointer is on the dial. */
   function spot(e: PointerEvent) {
     const b = shutter!.getBoundingClientRect();
-    return polar(e.clientX - b.left - b.width / 2, e.clientY - b.top - b.height / 2);
+    const p = polar((e.clientX - b.left - b.width / 2) / bigger, (e.clientY - b.top - b.height / 2) / bigger);
+    if (!tall) return p;
+    const a = turnedOver(p.a);
+    return { r: p.r, a: a > 180 ? a - 360 : a };
   }
   /** Passing over the dots does nothing; resting on them opens them. */
   function track(e: PointerEvent) {
@@ -498,10 +561,13 @@
     onblur: () => (over = null),
   });
 
+  /** The sidebar is pinned open. */
+  const stays = () => tall && !!sideTab?.keepOpen;
+
   /** Closes the panel, then does something that brings up a window of GrabThat's. */
   async function leave(command: string, args?: Record<string, unknown>) {
     try {
-      await invoke("panel_close", { back: false });
+      if (!stays()) await invoke("panel_close", { back: false });
       await invoke(command, args);
     } catch (e) {
       console.error(`${command} failed`, e);
@@ -541,6 +607,22 @@
     }
   }
 
+  /** The pin: the sidebar stays after a click elsewhere, and comes back after a capture. */
+  function keep() {
+    if (!sideTab) return;
+    sideTab.keepOpen = !sideTab.keepOpen;
+    invoke("side_set", { sideTab: $state.snapshot(sideTab) }).catch((e) => tell(`Couldn't save that: ${e}`, 4000));
+  }
+  const byLogo = drags((on) => (loose = on));
+  /** The arrow keys on the logo. */
+  function shift(e: KeyboardEvent) {
+    const by = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    e.stopPropagation();
+    invoke("side_step", { x: by[0], y: by[1] }).catch((e) => tell(`Couldn't move it: ${e}`, 4000));
+  }
+
   /** Drag the front capture into another app or a folder. */
   let pressed = { x: 0, y: 0 };
   function drag(e: PointerEvent, id: number) {
@@ -555,7 +637,7 @@
       failed: (p) => tell(`Couldn't drag it out: ${p}`, 4000),
       ended: (taken) => {
         dragging = false;
-        if (taken) invoke("panel_close", { back: true });
+        if (taken && !stays()) invoke("panel_close", { back: true });
       },
     });
   }
@@ -576,7 +658,7 @@
       leave("open_settings");
       return;
     }
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (listing || e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target as HTMLElement;
     // The arrow keys go through the pile, unless the pointer is over the dial or Tab has reached it.
     if (overPile || pileEl?.contains(t)) return void browse.key(e);
@@ -600,6 +682,13 @@
   <svg class="ic" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"><path {d} /></svg>
 {/snippet}
 
+{#snippet gear()}
+  <svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+    <circle cx="12" cy="12" r="6.6" /><circle cx="12" cy="12" r="2.4" />
+    <path stroke-width="3" d="M19 12h2.6M16.9 16.9l1.9 1.9M12 19v2.6M7.1 16.9l-1.9 1.9M5 12H2.4M7.1 7.1 5.2 5.2M12 5V2.4M16.9 7.1l1.9-1.9" />
+  </svg>
+{/snippet}
+
 {#snippet act(what: "copy" | "edit" | "pin", at: number, c: Capture)}
   <button
     class={["act", { ok: what === "copy" && copied === c.id }]}
@@ -616,8 +705,10 @@
 <svelte:window onkeydown={onKey} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: a click beside the panel, on its shadow, closes it; so does Esc -->
-<div class="room" onpointerdown={(e) => e.target === e.currentTarget && invoke("panel_close", { back: true })}>
-  <div class={["panel", { ready }]} role="dialog" aria-label="GrabThat" tabindex="-1" bind:this={panel}>
+<div class={["room", tall && !listing && ["tall", side], { beside: listing }]} style:--bigger={bigger} onpointerdown={(e) => e.target === e.currentTarget && invoke("panel_close", { back: true })}>
+  {#if listing === "capture"}<CaptureList {side} failed={(e) => console.error("capture failed", e)} />
+  {:else if listing}<ClockMenu {side} failed={(e) => console.error("the menu couldn't do that", e)} />{:else}
+  <div class={["panel", { ready, settling }]} role="dialog" aria-label="GrabThat" tabindex="-1" bind:this={panel}>
     <PopoverSkin d={outline} w={W} h={H} />
     <div class={["ripples", { faint: near || keyed }]} aria-hidden="true">
       <svg width={W} height={H}>
@@ -625,23 +716,36 @@
           <radialGradient id="room"><stop offset="0.72" /><stop offset="1" stop-opacity="0" /></radialGradient>
           <mask id="rooms" maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}>
             <rect width={W} height={H} fill="#fff" />
-            <ellipse cx="86" cy="23" rx="86" ry="24" fill="url(#room)" />
-            <ellipse cx="328" cy="23" rx="66" ry="24" fill="url(#room)" />
+            {#if tall}<ellipse cx={W / 2} cy="16" rx={W} ry="44" fill="url(#room)" />{:else}
+              <ellipse cx="86" cy="23" rx="86" ry="24" fill="url(#room)" />
+              <ellipse cx="328" cy="23" rx="66" ry="24" fill="url(#room)" />
+            {/if}
           </mask>
         </defs>
         <g mask="url(#rooms)">
-          {#each RIPPLES as r, i (r)}<circle class="ripple" cx="86" cy="116" {r} style:stroke-opacity={0.11 - i * 0.013} />{/each}
+          {#each RIPPLES as r, i (r)}<circle class="ripple" cx={MID[0]} cy={MID[1]} {r} style:transform-origin="{MID[0]}px {MID[1]}px" style:stroke-opacity={0.11 - i * 0.013} />{/each}
         </g>
       </svg>
     </div>
-    <div class={["head", { telling }]}>
+    <div class={["head", { telling: telling && !loose }]}>
+      {#if tall}
+        <button class="grip" aria-label="Move the sidebar. Drag it, or use the arrow keys" title="Drag to move" onkeydown={shift} {...byLogo}></button>
+      {/if}
       <div class="logo">
-        <span class="glyph"><Glyph size={21} /></span>
-        <Wordmark width={84} />
+        <span class="glyph"><Glyph size={tall ? 20 : 21} /></span>
+        <Wordmark width={tall ? 75 : 84} />
       </div>
       <b class={["what", { long: line.text.length > 24 }]} aria-live="polite" title={say.length > 24 ? say : null}>
-        {#if line.d && line.text.length <= 24}{@render icon(line.d, 16)}{/if}<span>{line.text}</span>
+        {#if line.d && !tall && line.text.length <= 24}{@render icon(line.d, 16)}{/if}<span>{line.text}</span>
       </b>
+      {#if tall}
+        <div class="tools">
+          <button aria-label="Library" onclick={() => leave("open_library")} {...names("library")}>{@render icon(ICONS.library, 15)}</button>
+          <button class={{ update }} aria-label={update ? `Update to v${update}` : "Settings"} onclick={() => leave(update ? "update_window" : "open_settings")} {...names("settings")}>{@render gear()}</button>
+          <button class={{ kept: sideTab?.keepOpen }} aria-label="Keep open" aria-pressed={!!sideTab?.keepOpen} onclick={keep} {...names("keep")}>{@render icon(ICONS.pin, 15)}</button>
+          <button aria-label="Tuck away" onclick={() => invoke("panel_close", { back: true })} {...names("tuck")}>{@render icon(ICONS[side], 15)}</button>
+        </div>
+      {:else}
       <div class="tools" style:--reach="{reach}px" style:--held="{held}px">
         <button class={["opens", { on: word === "library", aside: word === "settings" }]} aria-label="Library" {...wordy("library")} onclick={() => leave("open_library")}>
           {@render icon(ICONS.library, 15)}
@@ -655,14 +759,12 @@
           {...wordy("settings")}
           onclick={() => leave(update ? "update_window" : "open_settings")}
         >
-          <svg class="ic" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="6.6" /><circle cx="12" cy="12" r="2.4" />
-            <path stroke-width="3" d="M19 12h2.6M16.9 16.9l1.9 1.9M12 19v2.6M7.1 16.9l-1.9 1.9M5 12H2.4M7.1 7.1 5.2 5.2M12 5V2.4M16.9 7.1l1.9-1.9" />
-          </svg>
+          {@render gear()}
           <span class="words"><span bind:this={settingsWord}>{update ? `Update to v${update}` : "Settings"}</span></span>
         </button>
         <button class="quit" aria-label="Quit GrabThat" title="Quit GrabThat" onclick={() => leave("quit_app")}>{@render icon(ICONS.power, 16)}</button>
       </div>
+      {/if}
     </div>
 
     <!-- svelte-ignore a11y_no_static_element_interactions: the pointer only opens and closes the kinds here; they're buttons of their own -->
@@ -677,7 +779,7 @@
           }}
         >
           <!-- Open between the kinds, whose places run together. -->
-          <svg class="path" width="2" height="2" aria-hidden="true"><path d="M48.3 45A66 66 0 1 1 14.8 -64.3" /></svg>
+          <svg class="path" width="2" height="2" aria-hidden="true"><path d={tall ? "M45 48.3A66 66 0 1 0 -64.3 14.8" : "M48.3 45A66 66 0 1 1 14.8 -64.3"} /></svg>
           <div
             class="kinds"
             role="radiogroup"
@@ -688,8 +790,8 @@
             {#each KINDS as k, i (k.id)}
               <button
                 class={["petal", { sel: k.id === kind }]}
-                style:--rest="{RESTING[i]}deg"
-                style:--open="{OPENED[i]}deg"
+                style:--rest="{angle(RESTING[i])}deg"
+                style:--open="{angle(OPENED[i])}deg"
                 role="radio"
                 aria-checked={k.id === kind}
                 aria-label={k.label}
@@ -701,7 +803,7 @@
               </button>
             {/each}
           </div>
-          <button class="petal again" style:--rest="{RESTING[5]}deg" style:--open="{OPENED[5]}deg" aria-label="Repeat last region" onclick={repeat} {...names("repeat")}>{@render icon(ICONS.repeat, 20)}</button>
+          <button class="petal again" style:--rest="{angle(RESTING[5])}deg" style:--open="{angle(OPENED[5])}deg" aria-label="Repeat last region" onclick={repeat} {...names("repeat")}>{@render icon(ICONS.repeat, 20)}</button>
           <div class="grab">
             <MoonButton bind:el={shutter} d={chosen.d} delay={waits(kind) ? delay : 0} size={{ ring: 76, disc: 62, icon: 25 }} label="Grab: {chosen.label}" onclick={capture} />
           </div>
@@ -778,6 +880,7 @@
       </div>
     </div>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -819,7 +922,7 @@
     border-radius: 20px;
     opacity: 0;
     color: var(--text);
-    font: 13px/18px -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 13px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     display: flex;
     flex-direction: column;
     cursor: default;
@@ -853,6 +956,129 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
+  /* ---- The sidebar (side.rs has its sizes) ----
+     The same parts, turned: the pile on top, and the ring around the capture button below it. */
+  .room.tall {
+    padding: 24px 0 48px 48px;
+  }
+  .room.tall.left {
+    padding: 24px 48px 48px 0;
+  }
+  .room.beside {
+    padding: 24px 24px 48px;
+  }
+  .tall .panel {
+    zoom: var(--bigger);
+    height: 354px;
+    padding: 0;
+    font-family: system-ui, sans-serif;
+  }
+  .tall .settling .dial {
+    pointer-events: none;
+  }
+  .tall .ripples {
+    border-radius: 0;
+    clip-path: inset(0 round 20px 0 0 20px);
+  }
+  .tall.left .ripples {
+    clip-path: inset(0 round 0 20px 20px 0);
+  }
+  .tall .head {
+    position: absolute;
+    left: 13px;
+    right: 6px;
+    top: 11px;
+  }
+  .grip {
+    position: absolute;
+    left: -13px;
+    top: -11px;
+    width: 122px;
+    height: 44px;
+    border-radius: 20px 0 0;
+    pointer-events: auto;
+    cursor: grab;
+    touch-action: none;
+  }
+  .grip:active {
+    cursor: grabbing;
+  }
+  .grip:focus-visible {
+    outline-offset: -4px;
+  }
+  .tall .logo {
+    width: 112px;
+    justify-content: flex-start;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .tall .what {
+    min-width: 0;
+    max-width: 112px;
+    justify-content: flex-start;
+    text-align: left;
+    font-size: 11.5px;
+    pointer-events: none;
+  }
+  .tall .what.long {
+    max-width: none;
+    width: 108px;
+    font-size: 10px;
+    line-height: 11.5px;
+  }
+  .tall .tools {
+    right: 0;
+    top: 2px;
+    gap: 1.7px;
+  }
+  .tall .tools button {
+    width: 20px;
+    height: 20px;
+  }
+  .tall .tools button:hover {
+    background: var(--hover);
+  }
+  .tall .tools .kept,
+  .tall .tools .kept:hover {
+    background: var(--moon);
+  }
+  .tall .tools .update {
+    background: var(--tangerine-soft);
+  }
+  .tall .duo {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    height: auto;
+  }
+  .tall .dial {
+    top: 184px;
+    width: 100%;
+    height: 170px;
+  }
+  .tall .hub {
+    left: 50%;
+    top: 74px;
+  }
+  .tall .moon.top {
+    top: 8px;
+    left: 48px;
+  }
+  .tall .moon.low {
+    top: 8px;
+    left: 134px;
+  }
+  .tall .pile {
+    left: 20px;
+    top: 64px;
+  }
+  /* The ring opens downward here, clear of the pile. */
+  .tall .out .pile,
+  .tall .duo.out .pile {
+    transform: none;
+    opacity: 1;
+  }
+
   .pop {
     display: flex;
     animation: pop 0.3s cubic-bezier(0.3, 1.6, 0.5, 1) both;
@@ -1069,7 +1295,6 @@
   .ripple {
     fill: none;
     stroke: var(--muted);
-    transform-origin: 86px 116px;
   }
 
   .duo {

@@ -6,6 +6,7 @@ import type { Cut } from "./cutout";
 import { noAdjust, type Adjust } from "./adjust";
 import type { Shadow } from "./shadow";
 import { STAMP_COLOR } from "./stamps";
+import { os } from "../platform";
 
 export type Tool =
   | "select"
@@ -675,17 +676,20 @@ export function snapAngle(x1: number, y1: number, x2: number, y2: number, step =
   return { x: x1 + Math.cos(a) * len, y: y1 + Math.sin(a) * len };
 }
 
+/** What each system shows our fonts in, so that's what they're called there. */
+const named = (mac: string, windows: string, linux: string) => ({ mac, windows, linux })[os];
+
 export const FONTS: { id: FontId; label: string; css: string }[] = [
-  { id: "system", label: "SF Pro", css: "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif" },
-  { id: "rounded", label: "SF Rounded", css: "ui-rounded, 'SF Pro Rounded', -apple-system, sans-serif" },
-  { id: "avenir", label: "Avenir Next", css: "'Avenir Next', Avenir, sans-serif" },
-  { id: "serif", label: "New York", css: "ui-serif, 'New York', Georgia, serif" },
-  { id: "mono", label: "SF Mono", css: "ui-monospace, 'SF Mono', Menlo, monospace" },
-  { id: "marker", label: "Marker Felt", css: "'Marker Felt', 'Chalkboard SE', cursive" },
-  { id: "hand", label: "Bradley Hand", css: "'Bradley Hand', Noteworthy, cursive" },
+  { id: "system", label: named("SF Pro", "Segoe UI", "System"), css: "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', system-ui, sans-serif" },
+  { id: "rounded", label: named("SF Rounded", "Candara", "Rounded"), css: "ui-rounded, 'SF Pro Rounded', Candara, -apple-system, system-ui, sans-serif" },
+  { id: "avenir", label: named("Avenir Next", "Trebuchet MS", "Sans"), css: "'Avenir Next', Avenir, 'Trebuchet MS', sans-serif" },
+  { id: "serif", label: named("New York", "Georgia", "Serif"), css: "ui-serif, 'New York', Georgia, serif" },
+  { id: "mono", label: named("SF Mono", "Cascadia Mono", "Mono"), css: "ui-monospace, 'SF Mono', Menlo, 'Cascadia Mono', Consolas, monospace" },
+  { id: "marker", label: named("Marker Felt", "Segoe Print", "Marker"), css: "'Marker Felt', 'Chalkboard SE', 'Segoe Print', cursive" },
+  { id: "hand", label: named("Bradley Hand", "Ink Free", "Handwriting"), css: "'Bradley Hand', Noteworthy, 'Ink Free', cursive" },
   { id: "impact", label: "Impact", css: "Impact, 'Arial Black', sans-serif" },
 ];
-/** For CSS and canvases. A font this Mac doesn't have shows as SF Pro. */
+/** For CSS and canvases. A font this computer doesn't have shows as the first. */
 export const fontCss = (id: FontId) => FONTS.find((f) => f.id === id)?.css ?? `'${id.replace(/['"\\<>&,;]/g, "")}', ${FONTS[0].css}`;
 export const fontName = (id: FontId) => FONTS.find((f) => f.id === id)?.label ?? id;
 

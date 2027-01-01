@@ -4,6 +4,7 @@
   // works before that.
   import { invoke } from "@tauri-apps/api/core";
   import { rangeFill } from "$lib/range";
+  import { SIZE_STEP, type SideTab } from "./side";
   import { savedSide, setSide, type Side } from "./titleSide";
   import { savedAppearance, savedGlass, setAppearance, setGlass, type Appearance } from "$lib/appearance";
   import { CURSOR_STYLES, cursorPicture, savedCursors, setCursors, type CursorName } from "$lib/cursors";
@@ -13,6 +14,7 @@
   import DevFound from "$lib/DevFound.svelte";
   import { DEV_ICON } from "$lib/devIcon";
   import MenuSizeRow from "$lib/MenuSizeRow.svelte";
+  import SizeRow from "$lib/SizeRow.svelte";
   import MoveLibrary from "$lib/MoveLibrary.svelte";
   import { macStill, savedMotion, setMotion, still } from "$lib/motion";
   import { getVersion } from "@tauri-apps/api/app";
@@ -36,7 +38,7 @@
   type Format = "png" | "jpeg" | "webp" | "pdf";
   type Export = { format: Format; jpegQuality: number; folder: string | null; nameTemplate: string; oneX: boolean };
   type AfterCapture = "card" | "editor" | "copy";
-  type Pane = "general" | "appearance" | "shortcuts" | "export" | "library" | "dev";
+  type Pane = "general" | "appearance" | "side" | "shortcuts" | "export" | "library" | "dev";
 
   /** The capture screen's own keys, which can't be changed (Overlay.svelte). */
   const SCREEN_KEYS: [what: string, keys: string[]][] = [
@@ -55,6 +57,7 @@
   const PANES: { id: Pane; label: string }[] = [
     { id: "general", label: "General" },
     { id: "appearance", label: "Appearance" },
+    ...(can.sideTab ? [{ id: "side" as const, label: "Side tab" }] : []),
     { id: "shortcuts", label: "Shortcuts" },
     { id: "export", label: "Export" },
     { id: "library", label: "Library" },
@@ -339,6 +342,32 @@
     practice = pngUrl(png);
   }
 
+  // ---- Side tab ----
+
+  let sideTab = $state.raw<SideTab | null>(null);
+
+  async function setSideTab(change: Partial<SideTab>) {
+    const old = sideTab;
+    sideTab = { ...old!, ...change };
+    if (!(await attempt("side", () => invoke("side_set", { sideTab })))) sideTab = old;
+  }
+
+  /** The next one when the last is done, so a quick slide doesn't pile up. */
+  let sizing = false;
+  let wantedSize = 100;
+  async function sizeSidebar(size: number) {
+    wantedSize = size;
+    sideTab = { ...sideTab!, size };
+    if (sizing) return;
+    sizing = true;
+    let sent: number;
+    do {
+      sent = wantedSize;
+      if (!(await attempt("side", () => invoke("side_resize", { size: sent })))) break;
+    } while (wantedSize !== sent);
+    sizing = false;
+  }
+
   // ---- Shortcuts ----
 
   let recording = $state<string | null>(null);
@@ -457,6 +486,8 @@
       about = false;
       pane = page;
     });
+    // Dragged to the other side, or pinned, meanwhile.
+    const unSide = onEvent<SideTab>("side:changed", (s) => (sideTab = sizing ? { ...s, size: wantedSize } : s));
     const unTips = editorTips.watch((on) => (tips = on));
     const unCapture = onEvent("capture:done", captured);
     // Without the permission, or before the practice capture that follows it.
@@ -475,9 +506,10 @@
       (e) => (errors.login = String(e)),
     );
     attempt("export", async () => {
-      const s = await invoke<{ export: Export; afterCapture: AfterCapture; windowShadowOff: boolean }>("settings_get");
+      const s = await invoke<{ export: Export; afterCapture: AfterCapture; windowShadowOff: boolean; sideTab: SideTab }>("settings_get");
       exp = s.export;
       after = s.afterCapture;
+      sideTab = s.sideTab;
       shadow = !s.windowShadowOff;
       folderShown = (await invoke<string | null>("settings_folder")) ?? "";
       namePreview = await invoke<string>("settings_name_preview", { template: s.export.nameTemplate });
@@ -509,6 +541,7 @@
     return () => {
       unPage();
       unTips();
+      unSide();
       unCapture();
       // Never leave the global shortcuts switched off for recording.
       stopRecording();
@@ -528,6 +561,7 @@
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     {#if name === "general"}<path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.6" /><circle cx="8" cy="17" r="2.6" />
     {:else if name === "appearance"}<circle cx="12" cy="12" r="8.5" /><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" />
+    {:else if name === "side"}<rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="M21 9h-3a1.5 1.5 0 0 0-1.5 1.5v3A1.5 1.5 0 0 0 18 15h3" />
     {:else if name === "shortcuts"}<rect x="2.5" y="6" width="19" height="12.5" rx="2.5" /><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14.5h8" />
     {:else if name === "export"}<path d="M12 15V4M7.5 8L12 3.5 16.5 8" /><path d="M5 12.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5.5" />
     {:else if name === "dev"}{#each DEV_ICON as d (d)}<path {d} />{/each}
@@ -544,6 +578,17 @@
     {:else if name === "reset"}<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5M4 3.5v5h5" />
     {/if}
   </svg>
+{/snippet}
+
+{#snippet pick(key: "opens" | "side" | "everyDisplay" | "keepOpen", label: string, note: string, choices: [SideTab[typeof key], string][])}
+  <div class="row">
+    <div class="label"><span id="tab-{key}">{label}</span><p class="note">{note}</p></div>
+    <div class="seg" role="radiogroup" aria-labelledby="tab-{key}">
+      {#each choices as [value, name] (name)}
+        <label class={{ on: sideTab![key] === value }}><input type="radio" name="tab-{key}" checked={sideTab![key] === value} onchange={() => setSideTab({ [key]: value })} />{name}</label>
+      {/each}
+    </div>
+  </div>
 {/snippet}
 
 {#snippet problem(key: string)}
@@ -899,6 +944,28 @@
               </label>
             </div>
           </section>
+        {:else if pane === "side"}
+          <p class="lead">A small tab at the edge of the screen that opens GrabThat. Drag it up, down or across, and it snaps to the nearest side.</p>
+          {#if sideTab}
+            <section aria-label="Side tab">
+              <div class="group">
+                <label class="row">
+                  <div class="label"><span>Show the side tab</span><p class="note">Off, the icon by the clock still opens the sidebar.</p></div>
+                  <input class="switch" type="checkbox" role="switch" checked={sideTab.on} onchange={(e) => setSideTab({ on: e.currentTarget.checked })} />
+                </label>
+                {@render pick("opens", "Clicking the tab opens", "The sidebar menu has the capture ring and your newest captures. The capture menu is just the list.", [["sidebar", "Sidebar menu"], ["capture", "Capture menu"]])}
+                <SizeRow id="tab-size" label="Sidebar size" note="The sidebar comes out to show you as you slide." size={sideTab.size} usual={100} step={SIZE_STEP} put={sizeSidebar} />
+                {@render pick("side", "Side", "Which edge of the screen it's on.", [["left", "Left"], ["right", "Right"]])}
+                {@render pick("everyDisplay", "Display", "Which screens have the tab.", [[false, "Main"], [true, "Every"]])}
+                <label class="row">
+                  <div class="label"><span>Hide in full screen</span><p class="note">Out of the way during videos, games and presentations.</p></div>
+                  <input class="switch" type="checkbox" role="switch" checked={sideTab.hideInFullScreen} onchange={(e) => setSideTab({ hideInFullScreen: e.currentTarget.checked })} />
+                </label>
+                {@render pick("keepOpen", "Sidebar after a capture", "Keep open is the pin at the top of the sidebar. It also stays when you click somewhere else.", [[false, "Tuck away"], [true, "Keep open"]])}
+              </div>
+              {@render problem("side")}
+            </section>
+          {:else}{@render problem("side")}{/if}
         {:else if pane === "shortcuts"}
           <section aria-label="Shortcuts">
             <p class="lead">These work in every app. Click one to change it.</p>
@@ -1065,7 +1132,7 @@
     inset: 0;
     background: var(--bg);
     color: light-dark(#1d1d1f, #f2f2f7);
-    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
   }
@@ -1527,7 +1594,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font: 500 12px/1 -apple-system, sans-serif;
+    font: 500 12px/1 -apple-system, system-ui, sans-serif;
     border-radius: 6px;
     background: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
     box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.084), rgba(255, 255, 255, 0.12));

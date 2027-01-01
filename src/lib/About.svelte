@@ -68,7 +68,7 @@
     position: fixed;
     inset: 0;
     color: var(--text);
-    font: 12px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+    font: 12px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
     cursor: default;

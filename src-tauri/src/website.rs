@@ -108,6 +108,7 @@ pub fn is_private(title: &str, identifier: &str) -> bool {
 
 /// A window as Accessibility or the window list describes it, in global points.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct Win {
     pub title: String,
     pub frame: (f64, f64, f64, f64),
@@ -116,6 +117,7 @@ pub struct Win {
 /// Which of an app's windows is the captured one. There's no shared id, so it's matched by
 /// place, then by title between any that share it. Unsure means none: no website is better
 /// than another window's.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn matching(windows: &[Win], target: &Win) -> Option<usize> {
     let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
     let placed = |w: &Win| {

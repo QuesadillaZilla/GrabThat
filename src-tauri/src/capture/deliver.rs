@@ -487,7 +487,12 @@ mod tests {
                 .stdout(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
-            std::thread::sleep(Duration::from_millis(250 + round * 37));
+            // A busy computer can take a while to start it.
+            let started = std::time::Instant::now();
+            while !dir.join("0.safe").exists() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(50 + round * 37));
             child.kill().unwrap(); // SIGKILL: no chance to tidy up
             child.wait().unwrap();
             for n in names(&dir) {

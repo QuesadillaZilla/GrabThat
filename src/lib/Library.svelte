@@ -1301,7 +1301,7 @@
           {:else}
             <div class="spot"><Glyph size={64} /></div>
             <p class="title">No captures yet</p>
-            <p>Everything you grab lands here. Find it by any word in it.</p>
+            <p>Your captures are saved here. Search for any text in them to find one again.</p>
             <p class="sub">
               {#if shortcutText("region")}Press <kbd>{shortcutText("region")}</kbd> to grab something, or drop{:else}Drop{/if} or paste images here to import them.
             </p>
@@ -1488,7 +1488,7 @@
     display: flex;
     flex-direction: column;
     color: light-dark(#1d1d1f, #f2f2f7);
-    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
   }
@@ -1510,7 +1510,7 @@
     outline-offset: 1px;
   }
   kbd {
-    font: 500 11px/1 -apple-system, sans-serif;
+    font: 500 11px/1 -apple-system, system-ui, sans-serif;
     padding: 3px 5px;
     border-radius: 5px;
     background: light-dark(rgba(0, 0, 0, 0.056), rgba(255, 255, 255, 0.08));

@@ -1,6 +1,6 @@
 # Tests every change on Windows and Linux, so a version for each stays within reach.
 # What's shared is tested for real. What only the system can do, such as capturing, says "not yet"
-# there, and there's no app to download.
+# there. It also builds a Windows installer to try, from what's on main or when asked to.
 name: Windows and Linux
 
 on:
@@ -74,3 +74,64 @@ jobs:
       - name: Test the app
         working-directory: src-tauri
         run: cargo test --locked --lib
+      # It opens the browsers GitHub's Windows has, so nobody's own are opened by the tests above.
+      - name: Read a web address from real browsers
+        if: runner.os == 'Windows'
+        working-directory: src-tauri
+        timeout-minutes: 8
+        run: cargo test --locked --lib real_browsers -- --ignored --nocapture
+      - name: See that it opens
+        if: runner.os == 'Windows' && !cancelled()
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+          scripts/windows-look.ps1 src-tauri/target/debug/GrabThat.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && runner.os == 'Windows'
+        with:
+          name: windows-look
+          path: look
+          retention-days: 7
+
+  installer:
+    name: Windows installer
+    # A pull request only needs the tests. This one is for trying out: it isn't signed, so Windows
+    # warns about it.
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Build the installer
+        run: |
+          mkdir dist
+          node scripts/notices.mjs dist/THIRD-PARTY-LICENSES.txt x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit 1 }
+          npm run tauri build -- --bundles nsis --config src-tauri/windows-release.json -- --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GrabThat-windows-test
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
+      - name: Install it and see that it opens
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1
+          scripts/windows-look.ps1 "$env:LOCALAPPDATA\GrabThat\GrabThat.exe" -Setup $setup.FullName
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-first-look
+          path: look
+          retention-days: 14

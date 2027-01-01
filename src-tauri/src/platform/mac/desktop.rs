@@ -5,11 +5,33 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSEvent, NSWindow, NSWindowCollectionBehavior};
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, WebviewWindow};
 
 use super::super::{FrontApp, WindowInfo};
+use crate::capture::Display;
 
 // ---- GrabThat's own windows ------------------------------------------------------------------
+
+/// Puts a window somewhere, in global points, and makes it this size if one is given.
+pub fn place(window: &WebviewWindow, (x, y): (f64, f64), size: Option<(f64, f64)>) -> tauri::Result<()> {
+    // Size first, then place: macOS keeps a window's bottom edge where it is when it resizes, so
+    // placing first left the full-size capture screen mostly above the display on the first capture
+    // after launch.
+    if let Some((w, h)) = size {
+        window.set_size(LogicalSize::new(w, h))?;
+    }
+    window.set_position(LogicalPosition::new(x, y))
+}
+
+/// For a window that was made in its place: nothing to do, as Tauri's builder gets it right here.
+pub fn put_right(_window: &WebviewWindow, _at: (f64, f64), _size: (f64, f64)) -> tauri::Result<()> {
+    Ok(())
+}
+
+/// What Tauri gives as pixels on a display, in global points.
+pub fn from_pixels(d: &Display, (x, y): (f64, f64)) -> (f64, f64) {
+    (x / d.scale, y / d.scale)
+}
 
 /// Puts the capture screen's window over everything, on every Space.
 pub fn cover_screen(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
@@ -28,6 +50,33 @@ pub fn hold_still(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> 
 pub fn float(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     let ns = window.ns_window()? as usize;
     app.run_on_main_thread(move || make_floating_panel(ns as *mut _))
+}
+
+/// Shows or hides a floating window without it taking the keyboard. Main thread.
+pub fn show_quietly(window: &WebviewWindow, on: bool) {
+    if !on {
+        let _ = window.hide();
+    } else if let Some(window) = window.ns_window().ok().and_then(window_at) {
+        window.orderFrontRegardless();
+    }
+}
+
+/// Shows a window while the app in front stays there.
+pub fn show_behind(window: &WebviewWindow) -> tauri::Result<()> {
+    show_quietly(window, true);
+    Ok(())
+}
+
+/// Where the pointer is, in global points.
+pub fn cursor() -> Option<(f64, f64)> {
+    let event = objc2_core_graphics::CGEvent::new(None)?;
+    let at = objc2_core_graphics::CGEvent::location(Some(&event));
+    Some((at.x, at.y))
+}
+
+/// Whether an app fills a display. Only the side tab asks, which a Mac doesn't have.
+pub fn full_screen(_d: &Display) -> bool {
+    false
 }
 
 /// Lifts the capture overlay above the menu bar and Dock, and lets it appear on every
@@ -282,6 +331,9 @@ pub fn make_floating_panel(ns_window: *mut std::ffi::c_void) {
             | NSWindowCollectionBehavior::IgnoresCycle,
     );
 }
+
+/// Only the side tab uses this, which a Mac doesn't have.
+pub fn edge_line(_d: &Display, _at: Option<(f64, f64, f64, f64)>) {}
 
 /// Lets a floating panel draw itself above the capture overlay without being seen (fully
 /// transparent, WebKit might not draw it), or shows it, back at its own level. Main thread.

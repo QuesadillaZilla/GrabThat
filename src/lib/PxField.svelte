@@ -94,7 +94,7 @@
     outline: none;
     background: none;
     color: var(--text);
-    font: 13px -apple-system, sans-serif;
+    font: 13px -apple-system, system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
   }
 </style>

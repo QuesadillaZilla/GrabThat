@@ -1,18 +1,12 @@
 <script lang="ts">
   // Settings › Appearance › Side menus: how big the editor's side menus are, with a small picture
   // of them that grows and shrinks along. An open editor follows while you drag.
-  import { MENU_MAX, MENU_MIN, MENU_STEP, MENU_USUAL, savedMenuSize, setMenuSize } from "./menuSize";
-  import { rangeFill } from "./range";
+  import { MENU_STEP, MENU_USUAL, savedMenuSize, setMenuSize } from "./menuSize";
+  import SizeRow from "./SizeRow.svelte";
 
   let size = $state(savedMenuSize());
-  const stops = [-2, -1, 0, 1, 2].map((i) => MENU_USUAL + i * MENU_STEP);
-  const words = $derived.by(() => {
-    const by = Math.round((size / MENU_USUAL - 1) * 100);
-    return by ? `${Math.abs(by)}% ${by < 0 ? "smaller" : "bigger"}` : "Default";
-  });
 
   function put(v: number) {
-    if (v === size) return;
     size = v;
     setMenuSize(v);
   }
@@ -37,27 +31,7 @@
     </div>
   </div>
 </div>
-<div class="row">
-  <label for="menu-size">Menu size</label>
-  <span class="end" aria-hidden="true">Compact</span>
-  <div class="track">
-    <input
-      id="menu-size"
-      type="range"
-      min={MENU_MIN}
-      max={MENU_MAX}
-      step={MENU_STEP}
-      value={size}
-      aria-valuetext={words}
-      title="Double-click for the default size"
-      oninput={(e) => put(+e.currentTarget.value)}
-      ondblclick={() => put(MENU_USUAL)}
-      {@attach rangeFill(size)}
-    />
-    <div class="stops" aria-hidden="true">{#each stops as s (s)}<i class={{ on: s === size, usual: s === MENU_USUAL }}></i>{/each}</div>
-  </div>
-  <span class="end" aria-hidden="true">Large</span>
-</div>
+<SizeRow id="menu-size" label="Menu size" {size} usual={MENU_USUAL} step={MENU_STEP} {put} />
 
 <style>
   .scene {
@@ -177,56 +151,5 @@
     height: 11px;
     border-radius: 4px;
     background: linear-gradient(light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16)) 0 0) no-repeat 0 0 / var(--w) 100% light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.07));
-  }
-
-  .row {
-    padding: 12px 14px 13px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  label {
-    flex: 1;
-    white-space: nowrap;
-  }
-  .end {
-    font-size: 12px;
-    color: var(--text-5);
-  }
-  .track {
-    position: relative;
-    width: 190px;
-  }
-  input {
-    display: block;
-    width: 100%;
-    margin: 0;
-  }
-  /* A dot under each size it stops at, in line with the middle of the knob there. */
-  .stops {
-    position: absolute;
-    left: 7px;
-    right: 7px;
-    top: calc(100% + 1px);
-    display: flex;
-    justify-content: space-between;
-    pointer-events: none;
-  }
-  .stops i {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--text-5);
-    opacity: 0.55;
-  }
-  /* The default, in the middle. */
-  .stops .usual {
-    width: 5px;
-    height: 5px;
-    margin: -1px;
-  }
-  .stops .on {
-    background: var(--azure);
-    opacity: 1;
   }
 </style>

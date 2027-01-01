@@ -15,7 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut};
 
 use super::*;
-use crate::platform::card as drawn;
+use crate::platform::{card as drawn, desktop};
 use crate::util::fit;
 
 /// The card, and the room its window leaves around it: above for the pile that stands out of
@@ -252,10 +252,12 @@ pub(super) fn work_area(app: &AppHandle, display: &Display) -> (f64, f64, f64, f
     // From Tauri's monitor list, matched by origin.
     for m in app.available_monitors().into_iter().flatten() {
         let s = m.scale_factor();
-        let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
+        let on = Display { scale: s, ..*display };
+        let (mx, my) = desktop::from_pixels(&on, (m.position().x as f64, m.position().y as f64));
         if (mx - display.x).abs() < 2.0 && (my - display.y).abs() < 2.0 {
             let wa = m.work_area();
-            return (wa.position.x as f64 / s, wa.position.y as f64 / s, wa.size.width as f64 / s, wa.size.height as f64 / s);
+            let (x, y) = desktop::from_pixels(&on, (wa.position.x as f64, wa.position.y as f64));
+            return (x, y, wa.size.width as f64 / s, wa.size.height as f64 / s);
         }
     }
     (display.x, display.y, display.w, display.h)

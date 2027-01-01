@@ -3,7 +3,7 @@ import type { Choice } from "../panel/icons";
 import { PALETTES, type Palette } from "../stack";
 
 const svg = (b: string) => `<svg viewBox="0 0 48 34" width="48" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${b}</svg>`;
-const words = (x: number, y: number, t: string) => `<text x="${x}" y="${y}" text-anchor="middle" font-family="-apple-system,sans-serif" font-size="12" font-weight="700" fill="currentColor" stroke="none">${t}</text>`;
+const words = (x: number, y: number, t: string) => `<text x="${x}" y="${y}" text-anchor="middle" font-family="-apple-system,system-ui,sans-serif" font-size="12" font-weight="700" fill="currentColor" stroke="none">${t}</text>`;
 
 const ends = '<path d="M5 6v22M43 6v22" opacity=".45"/>';
 const says = (t: string) => svg(`${ends}<path d="M9 25h30M12.5 21.5L9 25l3.5 3.5M35.5 21.5L39 25l-3.5 3.5"/>${words(24, 16, t)}`);

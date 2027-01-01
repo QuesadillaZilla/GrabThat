@@ -1,4 +1,4 @@
-// The fonts on this Mac, and the ones used lately.
+// The fonts on this computer, and the ones used lately.
 import { invoke } from "@tauri-apps/api/core";
 import { FONTS } from "./doc";
 
@@ -35,7 +35,7 @@ class Fonts {
     );
   }
 
-  /** Whether text in it shows in SF Pro instead. Not until the fonts are known. */
+  /** Whether text in it shows in the system's font instead. Not until the fonts are known. */
   missing = (font: string) => !own(font) && !!this.all && !this.#names.has(font.toLowerCase());
 
   used(font: string) {

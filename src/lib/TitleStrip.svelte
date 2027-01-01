@@ -73,6 +73,11 @@
     color: var(--text-5);
     font-size: 13px;
   }
+  /* Its menu opens over the page. */
+  .strip:has(:global([aria-expanded="true"])) {
+    position: relative;
+    z-index: 40;
+  }
   .end {
     align-self: stretch;
     display: flex;

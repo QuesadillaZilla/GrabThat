@@ -5,10 +5,11 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::capture;
 use crate::platform::{desktop, panel as window};
+use crate::side;
 
 pub const LABEL: &str = "menu";
 /// The window is bigger than the panel drawn in it, which leaves room for the panel's shadow.
@@ -64,8 +65,7 @@ pub fn clicked(app: &AppHandle, icon: tauri::Rect) {
     if close(app, true) {
         return;
     }
-    // This same click may just have closed it, by landing outside it.
-    if app.state::<PanelState>().left.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(300)) {
+    if just_left(app) {
         return;
     }
     if let Err(e) = open(app, icon) {
@@ -73,11 +73,23 @@ pub fn clicked(app: &AppHandle, icon: tauri::Rect) {
     }
 }
 
+/// A click may just have closed it, by landing outside it: the same one mustn't open it again.
+pub fn just_left(app: &AppHandle) -> bool {
+    app.state::<PanelState>().left.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+}
+
 fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
-    let w = app.get_webview_window(LABEL).ok_or("its window is missing")?;
     let screen = capture::display_under_cursor()?.0;
-    let (at, size) = (icon.position.to_logical::<f64>(screen.scale), icon.size.to_logical::<f64>(screen.scale));
-    let (x, y) = place((at.x, at.y, size.width, size.height), (screen.x, screen.w));
+    let at = desktop::from_pixels(&screen, icon.position.to_physical::<f64>(screen.scale).into());
+    let size = icon.size.to_logical::<f64>(screen.scale);
+    let (x, y) = place((at.0, at.1, size.width, size.height), (screen.x, screen.w));
+    bring_up(app, (x, y), None, at.0 + size.width / 2.0 - x - SIDE, true) // the arrow points at the icon
+}
+
+/// Shows its window at a place, and tells the page `how` to draw itself. Without `keyboard`, the app
+/// in front stays there.
+pub fn bring_up(app: &AppHandle, at: (f64, f64), size: Option<(f64, f64)>, how: impl serde::Serialize + Clone, keyboard: bool) -> Result<(), String> {
+    let w = app.get_webview_window(LABEL).ok_or("its window is missing")?;
     {
         let front = desktop::frontmost_app().map(|a| a.pid).filter(|p| *p != std::process::id() as i32);
         let state = app.state::<PanelState>();
@@ -91,10 +103,14 @@ fn open(app: &AppHandle, icon: tauri::Rect) -> Result<(), String> {
         *state.open.lock().unwrap() = Some(Instant::now());
     }
     ghost(app, false);
-    w.set_position(LogicalPosition::new(x, y)).map_err(crate::util::err)?;
-    let _ = w.emit_to(LABEL, "menu:open", at.x + size.width / 2.0 - x - SIDE); // the arrow points at the icon
-    w.show().map_err(crate::util::err)?;
-    let _ = w.set_focus();
+    desktop::place(&w, at, size).map_err(crate::util::err)?;
+    let _ = w.emit_to(LABEL, "menu:open", how);
+    if keyboard {
+        w.show().map_err(crate::util::err)?;
+        let _ = w.set_focus();
+    } else {
+        desktop::show_behind(&w).map_err(crate::util::err)?;
+    }
     let handle = app.clone();
     window::watch_clicks_elsewhere(Some(Box::new(move || {
         // macOS now and then reports a press on the panel's own buttons here too (SH-11), so
@@ -147,6 +163,7 @@ fn end(app: &AppHandle) -> Option<Option<i32>> {
     let _ = w.emit_to(LABEL, "menu:closed", ());
     let _ = app.run_on_main_thread(|| window::watch_clicks_elsewhere(None));
     let before = state.before.lock().unwrap().take();
+    side::closed(app);
     Some(before)
 }
 
@@ -193,6 +210,9 @@ fn hide(app: &AppHandle, mine: u64) {
 
 /// The user clicked somewhere else, or another window took over.
 fn left(app: &AppHandle, why: &str) {
+    if side::stays(app) {
+        return;
+    }
     let Some(before) = end(app) else { return };
     log::info!("the menu bar panel closed: {why}");
     let state = app.state::<PanelState>();

@@ -412,7 +412,7 @@
     display: flex;
     flex-direction: column;
     color: light-dark(#1d1d1f, #f2f2f7);
-    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
     /* One background from the title strip down to the recent bar, so the panels float on it. */

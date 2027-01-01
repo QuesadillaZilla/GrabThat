@@ -25,6 +25,11 @@ pub async fn open_settings(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn open_about(app: AppHandle) -> Result<(), String> {
+    windows::show_about(&app)
+}
+
+#[tauri::command]
 pub fn settings_after_capture(state: State<'_, settings::SettingsState>, value: settings::AfterCapture) -> Result<(), String> {
     state.update(|d| d.after_capture = value)
 }

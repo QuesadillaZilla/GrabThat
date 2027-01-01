@@ -1,7 +1,7 @@
 //! The corner card: see `platform/mac/card/`. The page's (`Card.svelte`) is used here, so what's asked
 //! of a drawn one never comes.
 
-use tauri::{AppHandle, LogicalPosition, WebviewWindow};
+use tauri::{AppHandle, WebviewWindow};
 
 use crate::capture::CaptureDone;
 
@@ -39,7 +39,7 @@ pub fn glass(_app: &AppHandle, _window: &WebviewWindow, _part: (f64, f64, f64, f
 }
 
 pub fn page_in(_app: &AppHandle, card: &WebviewWindow, at: (f64, f64), _there: bool) {
-    let _ = card.set_position(LogicalPosition::new(at.0, at.1));
+    let _ = super::desktop::place(card, at, None);
     let _ = card.show();
 }
 

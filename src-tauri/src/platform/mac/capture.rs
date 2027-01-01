@@ -49,12 +49,17 @@ pub fn request_screen_capture_access() -> bool {
     unsafe { CGRequestScreenCaptureAccess() }
 }
 
-/// Mouse location in global "top-left origin" points (the same space CGDisplayBounds uses).
-/// `primary_height` is the height in points of the primary display, used to flip AppKit's
-/// bottom-left origin.
-pub fn cursor_location_top_left(primary_height: f64) -> Option<(f64, f64)> {
+/// A display as the system measures it, which on a Mac is in points already.
+pub fn measured(id: u32, (x, y, w, h): (f64, f64, f64, f64), scale: f64) -> Display {
+    Display { id, x, y, w, h, scale }
+}
+
+/// Which of these displays the mouse is on. The `primary` one's height flips AppKit's bottom-left
+/// origin.
+pub fn under_cursor(all: &[Display], primary: usize) -> Option<usize> {
     let p = NSEvent::mouseLocation();
-    Some((p.x, primary_height - p.y))
+    let (x, y) = (p.x, all.get(primary)?.h - p.y);
+    all.iter().position(|d| x >= d.x && x < d.x + d.w && y >= d.y && y < d.y + d.h)
 }
 
 /// The pointer showing right now, whichever app set it, drawn big enough to stay sharp when

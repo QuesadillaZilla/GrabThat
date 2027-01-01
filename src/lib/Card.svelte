@@ -446,7 +446,7 @@
       inset 0 0 0 1px light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.04)),
       0 6px 14px rgba(0, 0, 0, 0.18);
     color: light-dark(#1d1d1f, #f2f2f7);
-    font: 13px/18px -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 13px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     cursor: default;
     user-select: none;
     -webkit-user-select: none;
@@ -707,7 +707,7 @@
       0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.22)),
       0 2px 6px rgba(0, 0, 0, 0.22);
     color: light-dark(#1d1d1f, #f2f2f7);
-    font: 11px/14px -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 11px/14px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     overflow-wrap: anywhere;
     pointer-events: none;
   }

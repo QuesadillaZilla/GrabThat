@@ -13,10 +13,25 @@
 //! - `app`: GrabThat as one of its apps, with the Dock, title bars, quitting and the menu bar
 //! - `panel`, `card`: what the menu bar panel's window needs, and the corner card
 //! - `shortcuts`, `login`, `website`: the system's own shortcuts, opening at login, and a browser's page
+//! - `taskbar`: the taskbar button's menu and the taskbar's color, which only Windows has
 //! - `words`: what it calls things, and `CAN`: what GrabThat can do there
 //! - `system`, `files`, `memory`: its name, fonts and settings, files and disks, and the allocator
 //!
 //! Positions are global points from the top left of the main display, as in `capture::Display`.
+//! Windows counts in pixels: `points` is how its side gets from one to the other. `spans` makes lines
+//! of the words it reads, `dib` the pictures its clipboard takes,
+//! and `density` reads how large a picture was on screen.
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod density;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod dib;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod looks;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod points;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod spans;
 
 #[cfg(target_os = "macos")]
 mod mac;
@@ -29,7 +44,7 @@ mod windows;
 #[cfg(not(target_os = "macos"))]
 pub use windows::{CAN, app, capture, card, clipboard, desktop, files, login, memory, panel, print, share, shortcuts, system, text, website};
 #[cfg(target_os = "windows")]
-pub use windows::words;
+pub use windows::{taskbar, words};
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod linux;
@@ -53,6 +68,18 @@ pub struct Can {
     /// Seeing the screen needs the user's permission, and so does reading or scrolling other apps.
     pub asks_to_see: bool,
     pub asks_to_control: bool,
+    /// The side tab, in place of a menu bar.
+    pub side_tab: bool,
+}
+
+/// `CAN`, except that a debug build started with `GRABTHAT_SIDE_TAB` has the side tab on any system, to
+/// try it out there.
+pub fn can() -> Can {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("GRABTHAT_SIDE_TAB").is_some() {
+        return Can { side_tab: true, ..CAN };
+    }
+    CAN
 }
 
 impl Can {
@@ -164,9 +191,9 @@ mod tests {
         let page = include_str!("../../../src/lib/can.ts");
         let told = CAN.script();
         let names: Vec<_> = told.split('"').skip(1).step_by(2).collect();
-        assert_eq!(names.len(), 7, "{told}");
+        assert_eq!(names.len(), 8, "{told}");
         for name in names {
-            assert!(page.contains(&format!("  {name}: true,")), "can.ts doesn't have {name}");
+            assert!(page.contains(&format!("  {name}: ")), "can.ts doesn't have {name}");
         }
     }
 
