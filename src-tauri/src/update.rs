@@ -174,7 +174,14 @@ fn latest() -> Result<Release, String> {
     }
     // The system's curl rather than a networking library, for one small request a day.
     // `-q`: whatever is in the user's own .curlrc doesn't apply.
-    let out = Command::new(system::CURL)
+    let mut curl = Command::new(system::CURL);
+    #[cfg(windows)]
+    {
+        // Or a black window would flash by.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::os::windows::process::CommandExt::creation_flags(&mut curl, CREATE_NO_WINDOW);
+    }
+    let out = curl
         .args(["-q", "-fsS", "--proto", "=https", "--max-time", "15", "--max-filesize", "1000000"])
         .args(["-A", "GrabThat", "-H", "Accept: application/vnd.github+json", LATEST])
         .output()

@@ -189,6 +189,21 @@ mod unlisted {
     }
 }
 
+/// Whether the button people click with is down, wherever the pointer is. It's the right one for those
+/// who have swapped them.
+#[cfg(windows)]
+pub fn left_button_down() -> Option<bool> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    // SAFETY: plain calls.
+    unsafe {
+        let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        // The top bit is now; the lowest is since it was last asked.
+        Some(GetAsyncKeyState(button.0 as i32) < 0)
+    }
+}
+
+#[cfg(not(windows))]
 pub fn left_button_down() -> Option<bool> {
     None
 }

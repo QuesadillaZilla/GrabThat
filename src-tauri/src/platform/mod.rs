@@ -19,8 +19,13 @@
 //!
 //! Positions are global points from the top left of the main display, as in `capture::Display`.
 //! Windows counts in pixels: `points` is how its side gets from one to the other. `spans` makes lines
-//! of the words it reads.
+//! of the words it reads, `dib` the pictures its clipboard takes,
+//! and `density` reads how large a picture was on screen.
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod density;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod dib;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod looks;
 #[cfg_attr(not(windows), allow(dead_code))]
