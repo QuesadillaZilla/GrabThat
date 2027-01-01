@@ -344,7 +344,7 @@ export class CutTool {
   }
   #pill(at: number, text: string, color: string) {
     const { zoom, frame: f } = this.ed.st;
-    const t = new Konva.Text({ text, y: -6.5, fontSize: 13, fontStyle: "600", fontFamily: "-apple-system, sans-serif", fill: "#FFFFFF" });
+    const t = new Konva.Text({ text, y: -6.5, fontSize: 13, fontStyle: "600", fontFamily: "-apple-system, system-ui, sans-serif", fill: "#FFFFFF" });
     const w = Math.ceil(t.width() / 2) * 2; // even, so its edges are on whole pixels
     t.x(-w / 2);
     const g = new Konva.Group({ x: this.#sharp(this.#rows ? f.x + f.w / 2 : at, "x"), y: this.#sharp(this.#rows ? at : f.y + f.h / 2, "y"), scaleX: 1 / zoom, scaleY: 1 / zoom });

@@ -232,7 +232,7 @@
     background: light-dark(rgb(250, 250, 252), rgb(38, 38, 41));
     color: light-dark(#1d1d1f, #f2f2f7);
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4);
-    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     overflow: hidden;
     outline: none;
   }

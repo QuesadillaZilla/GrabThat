@@ -123,7 +123,7 @@
     border-radius: 14px;
     background: light-dark(#f6f6f8, #2f2f32);
     color: var(--text);
-    font: 13px -apple-system, sans-serif;
+    font: 13px -apple-system, system-ui, sans-serif;
     box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
   }
   dialog::backdrop {

@@ -732,6 +732,7 @@
     font:
       600 11px/16px -apple-system,
       BlinkMacSystemFont,
+      system-ui,
       sans-serif;
     font-variant-numeric: tabular-nums;
     color: #fff;
@@ -873,6 +874,7 @@
     font:
       500 12px/1.2 -apple-system,
       BlinkMacSystemFont,
+      system-ui,
       sans-serif;
     /* The app's glass, light or dark with the Appearance setting. */
     color: var(--text);
@@ -899,6 +901,7 @@
     font:
       600 12px/1.2 -apple-system,
       BlinkMacSystemFont,
+      system-ui,
       sans-serif;
     font-variant-numeric: tabular-nums;
     color: #fff;
@@ -930,6 +933,7 @@
     font:
       500 12px/1.2 -apple-system,
       BlinkMacSystemFont,
+      system-ui,
       sans-serif;
     color: #fff;
     background: rgba(20, 20, 22, 0.85);

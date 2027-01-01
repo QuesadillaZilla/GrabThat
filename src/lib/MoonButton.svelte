@@ -113,7 +113,7 @@
     justify-content: center;
     background: var(--tangerine);
     color: var(--ink);
-    font: 700 27px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 700 27px/1 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     transition:
       transform 0.28s cubic-bezier(0.3, 1.7, 0.5, 1),

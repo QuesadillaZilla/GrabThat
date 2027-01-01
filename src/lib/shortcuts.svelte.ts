@@ -1,5 +1,6 @@
 // The user's global shortcuts, kept current in every window that shows them.
 import { invoke } from "@tauri-apps/api/core";
+import { os } from "./platform";
 import { listen } from "@tauri-apps/api/event";
 
 export type Shortcut = {
@@ -24,8 +25,8 @@ export function watchShortcuts() {
   invoke<Shortcut[]>("shortcuts_get").then((r) => (shortcuts.rows = r ?? []));
 }
 
-/** The shortcut as text, "⌃⇧1", or "" if it has none. */
-export const shortcutText = (id: Shortcut["id"]) => shortcuts.rows.find((r) => r.id === id)?.keys.join("") ?? "";
+/** The shortcut as text, "⌃⇧1" or "Ctrl+Shift+1", or "" if it has none. */
+export const shortcutText = (id: Shortcut["id"]) => shortcuts.rows.find((r) => r.id === id)?.keys.join(os === "mac" ? "" : "+") ?? "";
 
 /** For tooltips: "Capture a region  ⌃⇧1". */
 export const withShortcut = (label: string, id: Shortcut["id"]) => {

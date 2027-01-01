@@ -91,6 +91,7 @@
     font:
       500 12px/1.25 -apple-system,
       BlinkMacSystemFont,
+      system-ui,
       sans-serif;
     user-select: none;
     -webkit-user-select: none;

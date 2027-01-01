@@ -92,7 +92,7 @@
     margin: 0;
     padding: 34px 14px 0;
     color: #aeaeb2;
-    font: 12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 12px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     text-align: center;
   }
 </style>

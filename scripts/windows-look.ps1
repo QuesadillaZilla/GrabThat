@@ -18,15 +18,25 @@ function Look($name) {
 function Point-At($x, $y) { [Win.Mouse]::SetCursorPos($x, $y) | Out-Null }
 function Click { [Win.Mouse]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
-function Ask($id) { Start-Process $Exe -ArgumentList "--do=$id" }
+function Ask($id) { Start-Process $Exe -ArgumentList "--do=$id" -NoNewWindow }
 $problems = @()
 function Check($ok, $what) { Write-Host "$(if ($ok) { 'ok  ' } else { 'NOT ' }) $what"; if (-not $ok) { $script:problems += $what } }
-function Running { @(Get-Process GrabThat -ErrorAction SilentlyContinue).Count }
+# How many are open. Anything but one is described.
+function Running {
+  $all = @(Get-CimInstance Win32_Process -Filter "Name = 'GrabThat.exe'")
+  if ($all.Count -ne 1) {
+    Write-Host "$($all.Count) open:"
+    $all | ForEach-Object { Write-Host "  $($_.ProcessId), opened by $($_.ParentProcessId) at $($_.CreationDate): $($_.CommandLine)" }
+    if ($first.HasExited) { Write-Host "  the first, $($first.Id), closed at $($first.ExitTime) with 0x$('{0:X8}' -f $first.ExitCode)" }
+  }
+  $all.Count
+}
 
 # In a debug build, its floating windows show in these pictures.
 $env:GRABTHAT_SEEN = '1'
 $env:RUST_BACKTRACE = '1'
-Start-Process $Exe -RedirectStandardError look\errors.txt
+$first = Start-Process $Exe -RedirectStandardError look\errors.txt -NoNewWindow -PassThru
+$null = $first.Handle # without it, how it ended is lost
 Start-Sleep 15
 Look '1-opened'
 Check ((Running) -eq 1) 'it opens and stays open'
@@ -53,6 +63,9 @@ if (Running) {
   Check ([bool]$taken) 'the whole screen is captured and saved'
   if ($taken) { Copy-Item $taken.FullName look\capture.png }
   Check ((Running) -eq 1) 'it is still open'
+  Start-Sleep 8
+  Look '7-later'
+  Check ((Running) -eq 1) 'and a little later'
 }
 
 Copy-Item "$env:LOCALAPPDATA\dev.grabthat.app\logs\*" look -ErrorAction SilentlyContinue

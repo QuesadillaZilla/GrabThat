@@ -76,7 +76,7 @@
     display: flex;
     flex-direction: column;
     color: var(--text);
-    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
     cursor: default;

@@ -676,8 +676,8 @@ export function snapAngle(x1: number, y1: number, x2: number, y2: number, step =
 }
 
 export const FONTS: { id: FontId; label: string; css: string }[] = [
-  { id: "system", label: "SF Pro", css: "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif" },
-  { id: "rounded", label: "SF Rounded", css: "ui-rounded, 'SF Pro Rounded', -apple-system, sans-serif" },
+  { id: "system", label: "SF Pro", css: "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', system-ui, sans-serif" },
+  { id: "rounded", label: "SF Rounded", css: "ui-rounded, 'SF Pro Rounded', -apple-system, system-ui, sans-serif" },
   { id: "avenir", label: "Avenir Next", css: "'Avenir Next', Avenir, sans-serif" },
   { id: "serif", label: "New York", css: "ui-serif, 'New York', Georgia, serif" },
   { id: "mono", label: "SF Mono", css: "ui-monospace, 'SF Mono', Menlo, monospace" },

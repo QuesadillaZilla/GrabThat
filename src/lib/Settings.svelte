@@ -1135,7 +1135,7 @@
     inset: 0;
     background: var(--bg);
     color: light-dark(#1d1d1f, #f2f2f7);
-    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
   }
@@ -1597,7 +1597,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font: 500 12px/1 -apple-system, sans-serif;
+    font: 500 12px/1 -apple-system, system-ui, sans-serif;
     border-radius: 6px;
     background: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
     box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.084), rgba(255, 255, 255, 0.12));

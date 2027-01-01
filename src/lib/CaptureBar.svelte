@@ -362,7 +362,7 @@
     /* Only the bar itself takes the mouse: a drag can start beside it, or on the line. */
     pointer-events: none;
     color: var(--text);
-    font: 12px/18px -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 12px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     cursor: default;
@@ -469,7 +469,7 @@
     padding: 0 5px;
     border-radius: 5px;
     text-align: center;
-    font: 600 11px/18px -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 600 11px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     color: var(--muted);
     background: var(--well);
   }

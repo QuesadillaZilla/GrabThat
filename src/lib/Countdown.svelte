@@ -61,7 +61,7 @@
     translate: -50%;
     padding: 0 11px;
     border-radius: 12px;
-    font: 12px/24px -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 12px/24px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     color: light-dark(#55555a, #c0c0c6);
     white-space: nowrap;
     box-shadow: 0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.2), rgba(255, 255, 255, 0.22)), 0 5px 14px rgba(0, 0, 0, 0.3);

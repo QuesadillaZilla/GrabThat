@@ -111,17 +111,20 @@ pub fn cursor() -> Option<(f64, f64)> {
     None
 }
 
-/// Whether the app in front fills a display, as a video, a game or a presentation does.
+/// Whether the app in front fills a display, as a video, a game or a presentation does. GrabThat
+/// doesn't, however big its window is.
 #[cfg(windows)]
 pub fn full_screen(d: &Display) -> bool {
     use windows_sys::Win32::Foundation::RECT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, WS_CAPTION, WS_MAXIMIZE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, WS_CAPTION, WS_MAXIMIZE};
     let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     let mut name = [0u16; 32];
     // SAFETY: `r` and `name` outlive the calls, which refuse a window that has gone.
     let (style, named) = unsafe {
         let front = GetForegroundWindow();
-        if front.is_null() || GetWindowRect(front, &mut r) == 0 {
+        let mut owner = 0;
+        GetWindowThreadProcessId(front, &mut owner);
+        if front.is_null() || owner == std::process::id() || GetWindowRect(front, &mut r) == 0 {
             return false;
         }
         (GetWindowLongW(front, GWL_STYLE) as u32, GetClassNameW(front, name.as_mut_ptr(), name.len() as i32))

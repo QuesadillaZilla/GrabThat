@@ -919,7 +919,7 @@
     border-radius: 20px;
     opacity: 0;
     color: var(--text);
-    font: 13px/18px -apple-system, BlinkMacSystemFont, sans-serif;
+    font: 13px/18px -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     display: flex;
     flex-direction: column;
     cursor: default;
