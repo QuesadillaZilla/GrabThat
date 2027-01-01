@@ -47,10 +47,17 @@ pub fn build(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     update::set_menu(app.handle(), &menu, newer.clone())?;
     #[cfg(windows)]
     let colored = vec![(tray.get(Action::Region).clone(), "region"), (tray.get(Action::Library).clone(), "library"), (settings.clone(), "settings"), (quit.clone(), "quit"), (newer, "update")];
-    // The menu bar, while a window is open.
-    let bar = menu::CaptureItems::new(app.handle(), false)?;
-    app.set_menu(menu::build(app.handle(), &bar)?)?;
-    shortcuts::set_menu_items(app.handle(), tray.actions.into_iter().chain(bar.actions).collect());
+    // The menu bar, while a window is open. Elsewhere it would go in every window, under GrabThat's own
+    // title bars and on the side tab too. The pages know the shortcuts themselves.
+    #[cfg(target_os = "macos")]
+    let bar = {
+        let bar = menu::CaptureItems::new(app.handle(), false)?;
+        app.set_menu(menu::build(app.handle(), &bar)?)?;
+        bar.actions
+    };
+    #[cfg(not(target_os = "macos"))]
+    let bar = Vec::new();
+    shortcuts::set_menu_items(app.handle(), tray.actions.into_iter().chain(bar).collect());
     TrayIconBuilder::with_id("main")
         // Black-and-white mark that macOS tints for light and dark menu bars.
         .icon_templated(mark()?)

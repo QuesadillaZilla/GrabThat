@@ -126,6 +126,7 @@ impl CaptureItems {
 }
 
 /// Builds the menu bar. `capture` holds its own capture items.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn build(app: &AppHandle, capture: &CaptureItems) -> tauri::Result<Menu<Wry>> {
     let mut gated = Vec::new();
     let page = |id: &str, title: &str, keys: Option<&str>| MenuItem::with_id(app, format!("{PAGE}{id}"), title, true, keys);

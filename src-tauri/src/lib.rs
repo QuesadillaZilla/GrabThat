@@ -47,6 +47,7 @@ pub use ocr::helper::{ARG as READ_TEXT, serve as read_text};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    log_crashes();
     let builder = tauri::Builder::default();
     // First of all: a second copy hands over what it was opened for and quits before doing anything.
     #[cfg(windows)]
@@ -362,6 +363,17 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+/// Puts what went wrong in the log before the app closes. It's the only trace there is: no one sees
+/// what an app with windows prints.
+fn log_crashes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        log::error!("crashed: {info}");
+        log::logger().flush();
+        usual(info);
+    }));
 }
 
 /// Whether the welcome is behind them. Anyone with captures already is past it.

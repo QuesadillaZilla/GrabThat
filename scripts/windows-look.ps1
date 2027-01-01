@@ -1,0 +1,64 @@
+# Opens GrabThat on a Windows nobody is using (GitHub's), tries a few things and takes pictures of
+# the screen: scripts/windows-look.ps1 <GrabThat.exe>. The pictures and the log go in "look".
+param([Parameter(Mandatory)][string]$Exe)
+
+New-Item -ItemType Directory -Force look | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace Win -Name Mouse -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
+'@
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+
+function Look($name) {
+  $p = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+  [System.Drawing.Graphics]::FromImage($p).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+  $p.Save("$PWD\look\$name.png")
+}
+function Point-At($x, $y) { [Win.Mouse]::SetCursorPos($x, $y) | Out-Null }
+function Click { [Win.Mouse]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
+function Ask($id) { Start-Process $Exe -ArgumentList "--do=$id" }
+$problems = @()
+function Check($ok, $what) { Write-Host "$(if ($ok) { 'ok  ' } else { 'NOT ' }) $what"; if (-not $ok) { $script:problems += $what } }
+function Running { @(Get-Process GrabThat -ErrorAction SilentlyContinue).Count }
+
+# In a debug build, its floating windows show in these pictures.
+$env:GRABTHAT_SEEN = '1'
+$env:RUST_BACKTRACE = '1'
+Start-Process $Exe -RedirectStandardError look\errors.txt
+Start-Sleep 15
+Look '1-opened'
+Check ((Running) -eq 1) 'it opens and stays open'
+
+if (Running) {
+  Ask 'library'; Start-Sleep 5
+  Look '2-library'
+  Check ((Running) -eq 1) 'a second copy hands over and quits'
+
+  $x = $screen.Width - 6; $y = [int](($screen.Height + 8 - 56) / 2)
+  Point-At $x $y; Start-Sleep 1
+  Look '3-side-tab'
+  Click; Start-Sleep 2
+  Look '4-sidebar'
+  Press '{ESC}'; Start-Sleep 1
+
+  Ask 'region'; Start-Sleep 4
+  Look '5-region'
+  Press '{ESC}'; Start-Sleep 1
+
+  Ask 'full'; Start-Sleep 4
+  Look '6-captured'
+  $taken = Get-ChildItem "$([Environment]::GetFolderPath('MyPictures'))\GrabThat" -Filter *.png -ErrorAction SilentlyContinue | Select-Object -First 1
+  Check ([bool]$taken) 'the whole screen is captured and saved'
+  if ($taken) { Copy-Item $taken.FullName look\capture.png }
+  Check ((Running) -eq 1) 'it is still open'
+}
+
+Copy-Item "$env:LOCALAPPDATA\dev.grabthat.app\logs\*" look -ErrorAction SilentlyContinue
+Write-Host '--- its log'; Get-Content look\*.log -ErrorAction SilentlyContinue
+Write-Host '--- its errors'; Get-Content look\errors.txt -ErrorAction SilentlyContinue
+Write-Host "--- what Windows says"
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error', 'Windows Error Reporting' } -MaxEvents 4 -ErrorAction SilentlyContinue | ForEach-Object Message
+Get-Process GrabThat -ErrorAction SilentlyContinue | Stop-Process -Force
+if ($problems) { throw "Not right: $($problems -join '; ')" }
