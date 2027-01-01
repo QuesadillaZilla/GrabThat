@@ -28,7 +28,11 @@ function Choose($name) {
     foreach ($w in $root.FindAll('Children', $ours)) {
       $it = $w.FindAll('Descendants', $buttons) | Where-Object { $_.Current.Name -like $name } | Select-Object -First 1
       if ($it) {
-        $it.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        # A button that opens a menu is expanded, not pressed.
+        $how = $null
+        if ($it.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$how)) { $how.Invoke() }
+        elseif ($it.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$how)) { $how.Expand() }
+        else { Write-Host "$name can't be pressed"; return $false }
         return $true
       }
     }
@@ -96,6 +100,7 @@ if (Running) {
   Look '7-later'
   Check ((Running) -eq 1) 'and a little later'
 
+  Write-Host "its printers: $((Get-Printer -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', ')"
   # Their windows are Windows' own, so there's only a picture to go by.
   $more = Choose 'Export and save'; Start-Sleep 1
   Look '8-menu'
