@@ -71,13 +71,6 @@ jobs:
       - name: Check the app
         working-directory: src-tauri
         run: cargo check --locked
-      # Windows won't start a test program that uses its dialogs without this manifest. The app
-      # itself gets one from Tauri, so it's only for the library's tests.
-      - name: Give the tests a manifest
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          "RUSTFLAGS=-Clink-arg=/MANIFEST:EMBED -Clink-arg=/MANIFESTINPUT:$env:GITHUB_WORKSPACE\src-tauri\windows-tests.manifest" >> $env:GITHUB_ENV
       - name: Test the app
         working-directory: src-tauri
         run: cargo test --locked --lib

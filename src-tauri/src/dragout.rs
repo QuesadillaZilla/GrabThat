@@ -214,6 +214,15 @@ pub fn begin(app: &AppHandle, window: WebviewWindow, files: Vec<String>) -> Resu
             return;
         }
         let from = window.clone();
+        // On Linux a drag starts from the system's own window.
+        #[cfg(target_os = "linux")]
+        let window = match window.gtk_window() {
+            Ok(own) => own,
+            Err(e) => {
+                let _ = tx.send(Err(err(e)));
+                return;
+            }
+        };
         let started = drag::start_drag(
             &window,
             drag::DragItem::Files(paths),
