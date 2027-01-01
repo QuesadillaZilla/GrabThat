@@ -1301,7 +1301,7 @@
           {:else}
             <div class="spot"><Glyph size={64} /></div>
             <p class="title">No captures yet</p>
-            <p>Everything you grab lands here. Find it by any word in it.</p>
+            <p>Your captures are saved here. Search for any text in them to find one again.</p>
             <p class="sub">
               {#if shortcutText("region")}Press <kbd>{shortcutText("region")}</kbd> to grab something, or drop{:else}Drop{/if} or paste images here to import them.
             </p>

@@ -21,9 +21,10 @@ function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
 function Ask($id) { Start-Process $Exe -ArgumentList "--do=$id" -NoNewWindow }
 $problems = @()
 function Check($ok, $what) { Write-Host "$(if ($ok) { 'ok  ' } else { 'NOT ' }) $what"; if (-not $ok) { $script:problems += $what } }
-# How many are open. Anything but one is described.
+# How many are open, leaving out the helper that reads text, which closes by itself. Anything but one
+# is described.
 function Running {
-  $all = @(Get-CimInstance Win32_Process -Filter "Name = 'GrabThat.exe'")
+  $all = @(Get-CimInstance Win32_Process -Filter "Name = 'GrabThat.exe'" | Where-Object CommandLine -NotMatch '--read-text')
   if ($all.Count -ne 1) {
     Write-Host "$($all.Count) open:"
     $all | ForEach-Object { Write-Host "  $($_.ProcessId), opened by $($_.ParentProcessId) at $($_.CreationDate): $($_.CommandLine)" }

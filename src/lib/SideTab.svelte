@@ -47,7 +47,6 @@
 <button
   class={["tab", side, { near: near || open || held, held }]}
   aria-label="Open GrabThat"
-  title="Click to open, drag to move"
   onclick={click}
   onpointerenter={() => (near = true)}
   onpointerleave={() => held || (near = false)}
