@@ -1,4 +1,4 @@
-// Writes the licenses of the libraries that ship inside the app: node scripts/notices.mjs <out>
+// Writes the licenses of the libraries that ship inside the app: node scripts/notices.mjs <out> [target]
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,7 +14,7 @@ const withVendored = (dir) => [dir, join(dir, "vendor")].flatMap((d) => (existsS
 const found = new Map();
 
 const args = ["metadata", "--locked", "--format-version", "1", "--manifest-path", "src-tauri/Cargo.toml"];
-args.push("--filter-platform", "aarch64-apple-darwin");
+args.push("--filter-platform", process.argv[3] ?? "aarch64-apple-darwin");
 const meta = JSON.parse(execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 1 << 28 }));
 const used = new Set(meta.resolve.nodes.map((n) => n.id));
 for (const p of meta.packages)

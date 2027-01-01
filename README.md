@@ -512,7 +512,7 @@ GrabThat needs a Mac with Apple silicon (M1 or later) and macOS 14.5 or later. O
 
 GrabThat needs Windows 11 on a PC with an Intel or AMD processor.
 
-1. Download the `.exe` file from the [latest release](../../releases/latest) and open it.
+1. Download the `.exe` file of the newest version from [Releases](../../releases) and open it.
 2. Windows may say it protected your PC. Click **More info**, then **Run anyway**.
 3. Look for a small gray tab at the right edge of your screen. That's GrabThat. Its icon by the clock may be behind the small arrow there.
 
