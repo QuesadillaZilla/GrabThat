@@ -142,6 +142,55 @@ pub fn full_screen(_d: &Display) -> bool {
     false
 }
 
+/// A blue line on a display (x, y, width and height in points), or none. It's a bare window of Windows' own,
+/// as a page would only be there once the drag it's for is over. Main thread.
+#[cfg(windows)]
+pub fn edge_line(d: &Display, at: Option<(f64, f64, f64, f64)>) {
+    use std::cell::Cell;
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, HWND_TOPMOST, LWA_ALPHA, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WNDCLASSW,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    };
+    use windows::core::w;
+
+    /// Blue, green, red: `--azure` in app.html.
+    const AZURE: COLORREF = COLORREF(0xff8c1e);
+    thread_local!(static LINE: Cell<Option<HWND>> = const { Cell::new(None) });
+    unsafe extern "system" fn plain(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+        // SAFETY: Windows' own answers to what it asks.
+        unsafe { DefWindowProcW(w, m, a, b) }
+    }
+    // SAFETY: the window belongs to this thread, and stays for as long as the app runs.
+    unsafe {
+        let Some((x, y, w, h)) = at else {
+            if let Some(line) = LINE.get() {
+                let _ = ShowWindow(line, SW_HIDE);
+            }
+            return;
+        };
+        if LINE.get().is_none() {
+            let class = WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: w!("GrabThatLine"), hbrBackground: CreateSolidBrush(AZURE), ..Default::default() };
+            RegisterClassW(&class);
+            // Clicks go through it, and it has no button in the taskbar.
+            let how = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+            match CreateWindowExW(how, class.lpszClassName, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None) {
+                Ok(line) => {
+                    let _ = SetLayeredWindowAttributes(line, COLORREF(0), 255, LWA_ALPHA);
+                    LINE.set(Some(line));
+                }
+                Err(e) => return log::warn!("the line couldn't be made: {e}"),
+            }
+        }
+        let (from, to) = (points::to_pixels(d, (x, y)), points::to_pixels(d, (x + w, y + h)));
+        let _ = SetWindowPos(LINE.get().unwrap_or_default(), Some(HWND_TOPMOST), from.0, from.1, to.0 - from.0, to.1 - from.1, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn edge_line(_d: &Display, _at: Option<(f64, f64, f64, f64)>) {}
+
 pub fn unseen(_window: &WebviewWindow, _on: bool) {}
 
 pub fn still_done(_app: &AppHandle) {}

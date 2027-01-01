@@ -1,6 +1,7 @@
 //! The side tab (PRD OS-11, SideTab.svelte): a small tab at the edge of the screen, for systems with
 //! no menu bar. A click on it opens the sidebar menu or the capture menu, which share the menu bar
-//! panel's window (panel.rs) and its page. Both can be dragged, and snap to the nearest side.
+//! panel's window (panel.rs) and its page. Both can be dragged, and snap to the nearest side. The menu
+//! of the icon by the clock is there too (ClockMenu.svelte).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -23,6 +24,11 @@ pub const TAB: (f64, f64) = (40.0, 72.0);
 /// The sidebar at its usual size, and the capture menu beside the tab.
 const SIDEBAR: (f64, f64) = (289.0, 478.0);
 const LIST: (f64, f64) = (232.0, 214.0);
+/// The menu of the icon by the clock with an update in it, which makes it its tallest, the list that
+/// opens beside it, and how far that lies over it.
+const CLOCK: (f64, f64) = (260.0, 422.0);
+const TIMED: (f64, f64) = (230.0, 191.0);
+const LAP: f64 = 4.0;
 /// Room for the shadow: on the side away from the screen's edge, above and below.
 const ROOM: f64 = 48.0;
 const ABOVE: f64 = 24.0;
@@ -49,6 +55,9 @@ pub enum Opens {
     #[default]
     Sidebar,
     Capture,
+    /// Not for the tab: a right click on the icon by the clock.
+    #[serde(skip_deserializing)]
+    Clock,
 }
 
 /// Settings › Side tab.
@@ -114,11 +123,6 @@ pub fn on() -> bool {
     platform::can().side_tab
 }
 
-/// Whether the user has the tab showing.
-pub fn shown(app: &AppHandle) -> bool {
-    saved(app).on
-}
-
 fn saved(app: &AppHandle) -> SideTab {
     app.state::<SettingsState>().get().side_tab
 }
@@ -152,6 +156,12 @@ fn shape(what: Opens, side: Edge, scale: f64) -> Shape {
             Shape { window: (drawn.0 + ROOM, drawn.1 + ABOVE + BELOW), inset: (if side == Edge::Right { ROOM } else { 0.0 }, ABOVE), drawn, gap: 0.0 }
         }
         Opens::Capture => Shape { window: (LIST.0 + 2.0 * ABOVE, LIST.1 + ABOVE + BELOW), inset: (ABOVE, ABOVE), drawn: LIST, gap: PAST_TAB },
+        // `side` is the one the list beside it opens on.
+        Opens::Clock => {
+            let beside = TIMED.0 - LAP;
+            let inset = (if side == Edge::Right { ABOVE } else { ABOVE + beside }, ABOVE);
+            Shape { window: (CLOCK.0 + beside + 2.0 * ABOVE, CLOCK.1 + ABOVE + BELOW), inset, drawn: CLOCK, gap: 0.0 }
+        }
     }
 }
 
@@ -170,6 +180,17 @@ fn spot(d: &Display, s: &Shape, side: Edge, at: f64) -> (f64, f64) {
     (x - s.inset.0, top(d, d.y + at * d.h, s.drawn.1) - s.inset.1)
 }
 
+/// The window's corner for the menu of the icon by the clock: over the icon, in the middle of it if
+/// there's room. And the side with room for the list beside it. `icon` is x, y and width.
+fn over_icon(d: &Display, icon: (f64, f64, f64)) -> ((f64, f64), Edge) {
+    let x = (icon.0 + (icon.2 - CLOCK.0) / 2.0).min(d.x + d.w - CLEAR.0 - CLOCK.0).max(d.x + CLEAR.0);
+    let side = if x + CLOCK.0 + TIMED.0 - LAP <= d.x + d.w - CLEAR.0 { Edge::Right } else { Edge::Left };
+    // The icon may be in the little window of hidden icons, over the taskbar.
+    let bottom = (icon.1 - CLEAR.0).min(d.y + d.h - CLEAR.1).max(d.y + CLEAR.0 + CLOCK.1);
+    let inset = shape(Opens::Clock, side, 1.0).inset;
+    ((x - inset.0, bottom - CLOCK.1 - inset.1), side)
+}
+
 /// Where a window that's being dragged goes: with the pointer, but not off its display.
 fn held(d: &Display, s: &Shape, (x, y): (f64, f64)) -> (f64, f64) {
     let x = (x + s.inset.0).min(d.x + d.w - s.drawn.0).max(d.x) - s.inset.0;
@@ -181,6 +202,15 @@ fn nearest(d: &Display, s: &Shape, (x, y): (f64, f64)) -> (Edge, f64) {
     let middle = (x + s.inset.0 + s.drawn.0 / 2.0, y + s.inset.1 + s.drawn.1 / 2.0);
     let side = if middle.0 < d.x + d.w / 2.0 { Edge::Left } else { Edge::Right };
     (side, ((middle.1 - d.y) / d.h).clamp(0.0, 1.0))
+}
+
+/// The line that shows where a window would snap to if it was let go here: on the edge of the screen, as
+/// tall as what's drawn.
+fn landing(d: &Display, s: &Shape, at: (f64, f64)) -> (f64, f64, f64, f64) {
+    const WIDE: f64 = 4.0;
+    let (side, down) = nearest(d, s, at);
+    let x = if side == Edge::Right { d.x + d.w - WIDE } else { d.x };
+    (x, top(d, d.y + down * d.h, s.drawn.1), WIDE, s.drawn.1)
 }
 
 /// The main display is the one everything else is measured from.
@@ -310,9 +340,13 @@ fn open(app: &AppHandle, what: Opens, d: Display, keyboard: bool) -> Result<(), 
     let scale = scale(&d, s.size);
     let shape = shape(what, s.side, scale);
     let at = spot(&d, &shape, s.side, s.at);
-    *app.state::<SideState>().open.lock().unwrap() = Some((what, d));
     let from = d.y + s.at * d.h - at.1 - shape.inset.1;
-    let opened = panel::bring_up(app, at, Some(shape.window), Opened { what, side: s.side, from, scale }, keyboard);
+    bring_up(app, d, at, shape.window, Opened { what, side: s.side, from, scale }, keyboard)
+}
+
+fn bring_up(app: &AppHandle, d: Display, at: (f64, f64), size: (f64, f64), how: Opened, keyboard: bool) -> Result<(), String> {
+    *app.state::<SideState>().open.lock().unwrap() = Some((how.what, d));
+    let opened = panel::bring_up(app, at, Some(size), how, keyboard);
     match opened {
         Ok(()) => _ = app.state::<SideState>().placed.lock().unwrap().insert(panel::LABEL.to_string(), Placed { at, on: d }),
         Err(_) => *app.state::<SideState>().open.lock().unwrap() = None,
@@ -338,6 +372,20 @@ pub fn icon_clicked(app: &AppHandle) {
     let opened = main_display(&capture::displays()).ok_or("no displays found".to_string()).and_then(|d| open(app, Opens::Sidebar, d, true));
     if let Err(e) = opened {
         log::error!("the sidebar did not open: {e}");
+    }
+}
+
+/// A right click on the icon by the clock: its menu.
+pub fn icon_menu(app: &AppHandle, icon: tauri::Rect) {
+    panel::close(app, false);
+    let opened = capture::display_under_cursor().and_then(|(d, _)| {
+        let at = desktop::from_pixels(&d, icon.position.to_physical::<f64>(d.scale).into());
+        let (at, side) = over_icon(&d, (at.0, at.1, icon.size.to_logical::<f64>(d.scale).width));
+        let how = Opened { what: Opens::Clock, side, from: 0.0, scale: 1.0 };
+        bring_up(app, d, at, shape(Opens::Clock, side, 1.0).window, how, true)
+    });
+    if let Err(e) = opened {
+        log::error!("the menu by the clock did not open: {e}");
     }
 }
 
@@ -408,7 +456,10 @@ pub fn drag(app: &AppHandle, label: &str) {
     let Some(drag) = state.drag.lock().unwrap().clone().filter(|d| d.label == label) else { return };
     let placed = state.placed.lock().unwrap().get(label).copied();
     if let (Some(p), Some(c)) = (placed, desktop::cursor()) {
-        put(app, label, held(&p.on, &shape_of(app, label), (c.0 - drag.grip.0, c.1 - drag.grip.1)), None, p.on);
+        let shape = shape_of(app, label);
+        let at = held(&p.on, &shape, (c.0 - drag.grip.0, c.1 - drag.grip.1));
+        put(app, label, at, None, p.on);
+        desktop::edge_line(&p.on, Some(landing(&p.on, &shape, at)));
     }
 }
 
@@ -420,6 +471,7 @@ pub fn drop_here(app: &AppHandle, label: &str, glide: bool) -> Result<(), String
     }
     let placed = state.placed.lock().unwrap().get(label).copied();
     let moved = placed.map(|p| {
+        desktop::edge_line(&p.on, None);
         let was = shape_of(app, label);
         let (side, at) = nearest(&p.on, &was, p.at);
         let saved = change(app, |s| (s.side, s.at) = (side, at));
@@ -602,6 +654,18 @@ mod tests {
     }
 
     #[test]
+    fn the_line_shows_where_a_drag_would_end() {
+        for s in [tab_shape(), shape(Opens::Sidebar, Edge::Right, 1.0)] {
+            for (x, edge) in [(200.0, 0.0), (1500.0, 1916.0)] {
+                let at = held(&MAIN, &s, (x, 300.0));
+                let (side, down) = nearest(&MAIN, &s, at);
+                let ends = spot(&MAIN, &s, side, down).1 + s.inset.1;
+                assert_eq!(landing(&MAIN, &s, at), (edge, ends, 4.0, s.drawn.1));
+            }
+        }
+    }
+
+    #[test]
     fn a_drag_stays_on_its_display() {
         for s in [tab_shape(), shape(Opens::Sidebar, Edge::Right, 1.0), shape(Opens::Sidebar, Edge::Left, 1.0)] {
             for far in [(-9000.0, -9000.0), (9000.0, 9000.0)] {
@@ -626,9 +690,32 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_by_the_clock_stays_on_its_display_over_the_taskbar() {
+        for d in [MAIN, LEFT] {
+            let right = d.x + d.w;
+            // Well away from the corner, near it, in it, and among the hidden icons.
+            for (x, y, side) in [(900.0, 40.0, Edge::Right), (220.0, 40.0, Edge::Left), (20.0, 40.0, Edge::Left), (220.0, 100.0, Edge::Left)] {
+                let (at, opens) = over_icon(&d, (right - x, d.y + d.h - y, 24.0));
+                let s = shape(Opens::Clock, opens, 1.0);
+                let (l, t, r, b) = drawn(&s, at);
+                assert!(opens == side && l >= d.x && r <= right - CLEAR.0 && t >= d.y && b <= d.y + d.h - CLEAR.1, "{x}, {y}");
+                assert!(b <= d.y + d.h - y, "it isn't over the icon");
+                // The list beside it has room in the window and on the display.
+                let beside = if side == Edge::Right { r - LAP + TIMED.0 } else { l + LAP - TIMED.0 };
+                assert!((d.x..=right).contains(&beside) && (at.0..=at.0 + s.window.0).contains(&beside));
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_tab_never_opens_the_menu_by_the_clock() {
+        assert!(serde_json::from_str::<Opens>(r#""clock""#).is_err());
+    }
+
+    #[test]
     fn the_page_has_the_same_sizes() {
         let page = include_str!("../../src/lib/side.ts");
-        for (name, (w, h)) in [("TAB", TAB), ("SIDEBAR", SIDEBAR), ("LIST", LIST)] {
+        for (name, (w, h)) in [("TAB", TAB), ("SIDEBAR", SIDEBAR), ("LIST", LIST), ("CLOCK", CLOCK), ("TIMED", TIMED)] {
             assert!(page.contains(&format!("export const {name} = [{w}, {h}]")), "side.ts has another {name}");
         }
         assert!(page.contains(&format!("export const SIZES = [{}, {}]", SIZES.0, SIZES.1)));

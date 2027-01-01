@@ -22,6 +22,7 @@
   import { stayUnder } from "./pillStay";
   import { cmd, keys } from "./platform";
   import CaptureList from "./CaptureList.svelte";
+  import ClockMenu from "./ClockMenu.svelte";
   import { can } from "./can";
   import { drags, loosePath, sidePath, SIDEBAR, type Edge, type Opened, type SideTab } from "./side";
   import PilePicture from "./PilePicture.svelte";
@@ -130,7 +131,7 @@
   /** The side tab's settings. Its pin is one of them. */
   let sideTab = $state<SideTab | null>(null);
   /** The capture menu is open in its place. */
-  let listing = $state(false);
+  let listing = $state<"capture" | "clock" | null>(null);
   /** Hidden between openings, so the last one never flashes before the next comes in. */
   let ready = $state(false);
   let petals = $state<HTMLElement>();
@@ -385,7 +386,7 @@
       side = how.side;
       bigger = USUAL * how.scale;
       iconAt = how.from / bigger;
-      listing = how.what === "capture";
+      listing = how.what === "sidebar" ? null : how.what;
       settling = true;
       clearTimeout(settled);
       settled = setTimeout(() => (settling = false), 500);
@@ -425,7 +426,8 @@
       }),
       onEvent("menu:closed", () => {
         rest();
-        ready = listing = false;
+        ready = false;
+        listing = null;
       }),
       onEvent("library:changed", soon),
       onEvent("capture:done", soon),
@@ -704,7 +706,8 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events: a click beside the panel, on its shadow, closes it; so does Esc -->
 <div class={["room", tall && !listing && ["tall", side], { beside: listing }]} style:--bigger={bigger} onpointerdown={(e) => e.target === e.currentTarget && invoke("panel_close", { back: true })}>
-  {#if listing}<CaptureList {side} failed={(e) => console.error("capture failed", e)} />{:else}
+  {#if listing === "capture"}<CaptureList {side} failed={(e) => console.error("capture failed", e)} />
+  {:else if listing}<ClockMenu {side} failed={(e) => console.error("the menu couldn't do that", e)} />{:else}
   <div class={["panel", { ready, settling }]} role="dialog" aria-label="GrabThat" tabindex="-1" bind:this={panel}>
     <PopoverSkin d={outline} w={W} h={H} />
     <div class={["ripples", { faint: near || keyed }]} aria-hidden="true">

@@ -24,6 +24,12 @@ export const PLAYS: Record<string, string> = {
 /** These work in text fields too: what the page leaves alone goes to the field. */
 export const EDITS: Record<string, string> = { undo: "z", redo: "⇧z", cut: "x", copy: "c", paste: "v", "select-all": "a", delete: "!Backspace" };
 
+/** What the Mac's menu bar hears before the page does. There's no menu bar elsewhere, so the page listens
+ *  for these there (Workspace.svelte). The rest it knows everywhere. */
+const BAR: Record<string, string> = { ",": "settings", "⇧i": "import", p: "print", f: "find", w: "close" };
+
+export const barItem = (key: string, shift: boolean): string | undefined => BAR[(shift ? "⇧" : "") + key.toLowerCase()];
+
 /** The keydown a shortcut is played as: ⌘ on a Mac and Ctrl elsewhere, unless it says "!". */
 export function keyInit(keys: string, mac: boolean): KeyboardEventInit {
   const main = !keys.startsWith("!");

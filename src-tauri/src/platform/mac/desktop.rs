@@ -332,6 +332,9 @@ pub fn make_floating_panel(ns_window: *mut std::ffi::c_void) {
     );
 }
 
+/// Only the side tab uses this, which a Mac doesn't have.
+pub fn edge_line(_d: &Display, _at: Option<(f64, f64, f64, f64)>) {}
+
 /// Lets a floating panel draw itself above the capture overlay without being seen (fully
 /// transparent, WebKit might not draw it), or shows it, back at its own level. Main thread.
 pub fn unseen(window: &tauri::WebviewWindow, on: bool) {

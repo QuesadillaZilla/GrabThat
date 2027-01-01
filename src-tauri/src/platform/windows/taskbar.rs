@@ -22,22 +22,14 @@ pub struct Entry {
     pub icon: PathBuf,
 }
 
-/// What's light: the taskbar with its own menus, and the menus of apps. Windows has a color for each.
-pub struct Light {
-    pub taskbar: bool,
-    pub menus: bool,
-}
-
 const COLORS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
 
-pub fn light() -> Light {
-    let read = |name: PCWSTR| {
-        let (mut value, mut size) = (1u32, 4u32);
-        // SAFETY: both outlive the call, and the size is the value's.
-        let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, COLORS, name, RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&mut size)) };
-        got == ERROR_SUCCESS && value != 0
-    };
-    Light { taskbar: read(w!("SystemUsesLightTheme")), menus: read(w!("AppsUseLightTheme")) }
+/// Whether the taskbar is light, with its own menus. Apps have a color of their own.
+pub fn light() -> bool {
+    let (mut value, mut size) = (1u32, 4u32);
+    // SAFETY: both outlive the call, and the size is the value's.
+    let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, COLORS, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, None, Some((&raw mut value).cast()), Some(&mut size)) };
+    got == ERROR_SUCCESS && value != 0
 }
 
 /// Comes back when the user has changed Windows' colors.

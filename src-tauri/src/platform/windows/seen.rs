@@ -91,7 +91,7 @@ fn owner(w: HWND, class: &str) -> u32 {
 }
 
 /// A window's title. Asking the usual way waits for the app, which may be waiting for this one.
-fn title(w: HWND) -> String {
+pub(super) fn title(w: HWND) -> String {
     let mut text = [0u16; 512];
     let n = unsafe { InternalGetWindowText(w, &mut text) };
     String::from_utf16_lossy(&text[..n.max(0) as usize])
@@ -208,7 +208,7 @@ pub fn activate_app(app: i32) {
 }
 
 /// Where a running app's file is.
-fn file_of(pid: u32) -> Option<String> {
+pub(super) fn file_of(pid: u32) -> Option<String> {
     let mut path = [0u16; 1024];
     let mut n = path.len() as u32;
     // SAFETY: the handle is closed here, and the length is the buffer's.

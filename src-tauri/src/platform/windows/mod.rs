@@ -30,7 +30,7 @@ pub const CAN: super::Can = super::Can {
     share: cfg!(windows),
     print: cfg!(windows),
     open_at_login: cfg!(windows),
-    read_websites: false,
+    read_websites: cfg!(windows),
     auto_scroll: cfg!(windows),
     asks_to_see: false,
     asks_to_control: false,

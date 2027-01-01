@@ -8,11 +8,14 @@ export type Opens = "sidebar" | "capture";
 /** Settings › Side tab, as the app saves it. */
 export type SideTab = { on: boolean; opens: Opens; side: Edge; at: number; everyDisplay: boolean; hideInFullScreen: boolean; keepOpen: boolean; /** The sidebar's, in percent. */ size: number };
 /** What the app says as it opens one of them. `from`: where the tab's middle is, from its top. */
-export type Opened = { what: Opens; side: Edge; from: number; /** How much bigger or smaller than usual the sidebar is drawn. */ scale: number };
+export type Opened = { /** `clock` is the menu of the icon by the clock, and `side` where it has room beside it. */ what: Opens | "clock"; side: Edge; from: number; /** How much bigger or smaller than usual the sidebar is drawn. */ scale: number };
 
 export const TAB = [40, 72];
 export const SIDEBAR = [289, 478];
 export const LIST = [232, 214];
+/** The menu of the icon by the clock with an update in it, and the list beside it. */
+export const CLOCK = [260, 422];
+export const TIMED = [230, 191];
 /** The smallest and the biggest the sidebar can be made, in percent. */
 export const SIZES = [75, 125];
 /** Room for the shadow: on the side away from the screen's edge, above and below. */

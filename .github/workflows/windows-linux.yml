@@ -74,6 +74,12 @@ jobs:
       - name: Test the app
         working-directory: src-tauri
         run: cargo test --locked --lib
+      # It opens the browsers GitHub's Windows has, so nobody's own are opened by the tests above.
+      - name: Read a web address from real browsers
+        if: runner.os == 'Windows'
+        working-directory: src-tauri
+        timeout-minutes: 8
+        run: cargo test --locked --lib real_browsers -- --ignored --nocapture
       - name: See that it opens
         if: runner.os == 'Windows'
         shell: pwsh

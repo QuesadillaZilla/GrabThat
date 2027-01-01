@@ -1,5 +1,5 @@
-//! GrabThat on the Windows taskbar: the icons by the clock and in its menu, in colors that show on a
-//! light and a dark taskbar, and the menu of the taskbar button, with the newest captures and every
+//! GrabThat on the Windows taskbar: the icon by the clock, in a color that shows on a light and a dark
+//! taskbar, and the menu of the taskbar button, with the newest captures and every
 //! kind of capture. Windows draws that menu, and each item in it opens GrabThat again with words that
 //! say which it was (`launch.rs`).
 
@@ -41,8 +41,7 @@ mod on_windows {
     use std::time::Duration;
 
     use tauri::image::Image;
-    use tauri::menu::IconMenuItem;
-    use tauri::{AppHandle, Listener, Manager, Wry};
+    use tauri::{AppHandle, Listener, Manager};
 
     use super::{ico, tinted};
     use crate::platform::taskbar::{self, Entry};
@@ -58,8 +57,8 @@ mod on_windows {
         image::RgbaImage::from_raw(i.width(), i.height(), i.rgba().to_vec())
     }
 
-    /// Colors the icon by the clock and the ones in its menu.
-    fn colors(app: &AppHandle, items: &[(IconMenuItem<Wry>, &'static str)]) {
+    /// Colors the icon by the clock.
+    fn color(app: &AppHandle) {
         let in_color = |i: Image, light| {
             let p = tinted(picture(&i)?, light);
             let (w, h) = p.dimensions();
@@ -67,19 +66,14 @@ mod on_windows {
         };
         let light = taskbar::light();
         if let Some(tray) = app.tray_by_id("main")
-            && let Err(e) = tray.set_icon(crate::tray::mark().ok().and_then(|i| in_color(i, light.taskbar)))
+            && let Err(e) = tray.set_icon(crate::tray::mark().ok().and_then(|i| in_color(i, light)))
         {
             log::warn!("the icon by the clock has no color: {e}");
-        }
-        for (item, name) in items {
-            if let Err(e) = item.set_icon(menu::icon(name).and_then(|i| in_color(i, light.menus))) {
-                log::warn!("a menu icon has no color: {e}");
-            }
         }
     }
 
     /// Keeps the colors and the button's menu right from now on.
-    pub fn watch(app: &AppHandle, items: Vec<(IconMenuItem<Wry>, &'static str)>) {
+    pub fn watch(app: &AppHandle) {
         let (tx, rx) = channel::<()>();
         for event in ["library:changed", "capture:done"] {
             let tx = tx.clone();
@@ -87,8 +81,8 @@ mod on_windows {
                 let _ = tx.send(());
             });
         }
-        colors(app, &items);
-        watch_colors(app.clone(), items, tx);
+        color(app);
+        watch_colors(app.clone(), tx);
         let app = app.clone();
         std::thread::spawn(move || {
             let mut shown = None;
@@ -106,16 +100,16 @@ mod on_windows {
         });
     }
 
-    fn watch_colors(app: AppHandle, items: Vec<(IconMenuItem<Wry>, &'static str)>, tx: Sender<()>) {
+    fn watch_colors(app: AppHandle, tx: Sender<()>) {
         std::thread::spawn(move || {
             loop {
                 if let Err(e) = taskbar::wait_for_colors() {
                     log::warn!("the taskbar's color is no longer watched: {e}");
                     return;
                 }
-                // Windows changes the two colors one after the other.
+                // Windows changes its colors one after the other.
                 std::thread::sleep(Duration::from_millis(600));
-                colors(&app, &items);
+                color(&app);
                 let _ = tx.send(());
             }
         });
@@ -125,7 +119,7 @@ mod on_windows {
     type Shown = (Vec<(i64, String, i64)>, bool);
 
     fn fill(app: &AppHandle, shown: &mut Option<Shown>) -> Result<(), String> {
-        let light = taskbar::light().taskbar;
+        let light = taskbar::light();
         let newest = recent::newest(app, NEWEST)?;
         let now: Shown = (newest.iter().map(|n| (n.id, n.title.clone(), n.rev)).collect(), light);
         if shown.as_ref() == Some(&now) {

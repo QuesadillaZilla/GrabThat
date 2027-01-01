@@ -18,6 +18,45 @@ function Look($name) {
 }
 function Point-At($x, $y) { [Win.Mouse]::SetCursorPos($x, $y) | Out-Null }
 function Click { [Win.Mouse]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); [Win.Mouse]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
+function Right-Click { [Win.Mouse]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Win.Mouse]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero) }
+function Hold($down) { [Win.Mouse]::mouse_event($(if ($down) { 2 } else { 4 }), 0, 0, 0, [IntPtr]::Zero) }
+# The pointer goes to GrabThat's button in the taskbar, which says how many windows it has.
+function Point-AtTaskbar {
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $class = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty), 'Shell_TrayWnd'
+  $buttons = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+  $bar = $root.FindFirst('Children', $class)
+  if (-not $bar) { return $false }
+  $it = $bar.FindAll('Descendants', $buttons) | Where-Object { $_.Current.Name -like 'GrabThat*' } | Select-Object -First 1
+  if (-not $it) { return $false }
+  $r = $it.Current.BoundingRectangle
+  Point-At ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2))
+  return $true
+}
+# The pointer goes to its icon by the clock, which Windows puts among the hidden ones at first.
+function Point-AtClock {
+  $root = [System.Windows.Automation.AutomationElement]::RootElement
+  $buttons = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ControlTypeProperty), ([System.Windows.Automation.ControlType]::Button)
+  foreach ($class in 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') {
+    $named = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ClassNameProperty), $class
+    $bar = $root.FindFirst('Children', $named)
+    if (-not $bar) { continue }
+    $all = @($bar.FindAll('Descendants', $buttons) | Where-Object { $_.Current.ClassName -like 'SystemTray.*' })
+    $it = $all | Where-Object { $_.Current.Name -like 'GrabThat*' } | Select-Object -First 1
+    if ($it) {
+      $r = $it.Current.BoundingRectangle
+      Point-At ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2))
+      return $true
+    }
+    $arrow = $all | Where-Object { $_.Current.Name -like '*hidden icons*' } | Select-Object -First 1
+    if ($arrow) {
+      $r = $arrow.Current.BoundingRectangle
+      Point-At ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2))
+      Click; Start-Sleep 2
+    }
+  }
+  return $false
+}
 function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys) }
 # Clicks a button by its name, or how that starts, in any window of the app, as a screen reader would.
 function Choose($name) {
@@ -86,6 +125,14 @@ if (Running) {
   Look '4-sidebar'
   Press '{ESC}'; Start-Sleep 1
 
+  # Held on its way to the left side, with the line that shows where it would go.
+  Point-At $x $y; Start-Sleep 1
+  Hold $true
+  foreach ($to in 0.8, 0.6, 0.4, 0.3, 0.25) { Point-At ([int]($screen.Width * $to)) ($y + 60); Start-Sleep -Milliseconds 250 }
+  Look '4b-dragging'
+  foreach ($to in 0.5, 0.8, 0.99) { Point-At ([int]($screen.Width * $to)) $y; Start-Sleep -Milliseconds 250 }
+  Hold $false; Start-Sleep 1
+
   Ask 'region'; Start-Sleep 4
   Look '5-region'
   Press '{ESC}'; Start-Sleep 1
@@ -99,6 +146,19 @@ if (Running) {
   Start-Sleep 8
   Look '7-later'
   Check ((Running) -eq 1) 'and a little later'
+
+  if (Point-AtTaskbar) {
+    Right-Click; Start-Sleep 3
+    Look '7b-taskbar-menu'
+    Press '{ESC}'; Start-Sleep 1
+  } else { Write-Host "its taskbar button wasn't found" }
+  if (Point-AtClock) {
+    Right-Click; Start-Sleep 2
+    Look '7c-clock-menu'
+    Press '{END}{UP}{UP}{UP}{RIGHT}'; Start-Sleep 1
+    Look '7d-timed-capture'
+    Press '{ESC}{ESC}'; Start-Sleep 1
+  } else { Write-Host "its icon by the clock wasn't found"; Look '7c-no-clock-icon'; Press '{ESC}' }
 
   Write-Host "its printers: $((Get-Printer -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', ')"
   # Their windows are Windows' own, so there's only a picture to go by.
