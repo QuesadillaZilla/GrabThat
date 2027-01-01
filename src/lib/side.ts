@@ -24,10 +24,11 @@ export const ROOM = { beside: 48, above: 24, below: 48 };
 /** Drags its window by an element, and has the app snap it to a side. `moved` says when it's being
  *  dragged; a press that isn't becomes a click as usual. */
 export function drags(moved: (on: boolean) => void) {
-  let from: { x: number; y: number } | null = null;
+  /** Where it was pressed, on the screen and in its window. */
+  let from: { x: number; y: number; grip: [number, number] } | null = null;
   let on = false;
   let asked = false;
-  const say = (what: "start" | "move" | "end") => invoke("side_drag", { what, glide: !still() }).catch((e) => console.error("not dragged", e));
+  const say = (what: "start" | "move" | "end") => invoke("side_drag", { what, grip: from?.grip ?? null, glide: !still() }).catch((e) => console.error("not dragged", e));
   const end = () => {
     from = null;
     if (!on) return;
@@ -39,7 +40,7 @@ export function drags(moved: (on: boolean) => void) {
     onpointerdown(e: PointerEvent) {
       if (e.button) return;
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      from = { x: e.screenX, y: e.screenY };
+      from = { x: e.screenX, y: e.screenY, grip: [e.clientX, e.clientY] };
     },
     onpointermove(e: PointerEvent) {
       if (!from || (!on && Math.hypot(e.screenX - from.x, e.screenY - from.y) < 5)) return;

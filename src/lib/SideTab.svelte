@@ -6,7 +6,7 @@
   import { onMount } from "svelte";
   import { onEvent } from "./events";
   import Glyph from "./Glyph.svelte";
-  import { drags, type Edge, type SideTab } from "./side";
+  import { drags, type Edge, type Opened, type SideTab } from "./side";
 
   let side = $state<Edge>("right");
   /** Pointed at. Kept here rather than as :hover, which stays on when the window goes from under
@@ -37,7 +37,7 @@
       onEvent<SideTab>("side:changed", (s) => (side = s.side)),
       // Only when it's tried out on a Mac (side.rs, watch_pointer).
       onEvent<string>("side:near", (label) => held || (near = label === getCurrentWindow().label)),
-      onEvent("menu:open", () => (open = true)),
+      onEvent<Opened>("menu:open", (how) => (open = how.what === "capture")),
       onEvent("menu:closed", () => ((open = false), (near = false))),
     ];
     return () => off.forEach((f) => f());

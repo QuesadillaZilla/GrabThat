@@ -440,12 +440,12 @@ fn shape_of(app: &AppHandle, label: &str) -> Shape {
     }
 }
 
-/// The pointer has hold of a tab, or of the sidebar by its logo.
-pub fn grab(app: &AppHandle, label: &str) {
+/// The pointer has hold of a tab, or of the sidebar by its logo. `grip` is where it was pressed: by now
+/// the pointer has gone on, far if it was quick.
+pub fn grab(app: &AppHandle, label: &str, grip: (f64, f64)) {
     let state = app.state::<SideState>();
-    let placed = state.placed.lock().unwrap().get(label).copied();
-    if let (Some(p), Some(c)) = (placed, desktop::cursor()) {
-        *state.drag.lock().unwrap() = Some(Drag { label: label.to_string(), grip: (c.0 - p.at.0, c.1 - p.at.1) });
+    if state.placed.lock().unwrap().contains_key(label) {
+        *state.drag.lock().unwrap() = Some(Drag { label: label.to_string(), grip });
     }
 }
 

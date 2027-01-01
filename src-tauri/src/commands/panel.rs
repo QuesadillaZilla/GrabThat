@@ -55,11 +55,12 @@ pub fn side_open(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     side::clicked(&app, window.label())
 }
 
-/// The side tab or the sidebar being dragged: "start", "move" or "end". `glide`: animations are on.
+/// The side tab or the sidebar being dragged: "start", "move" or "end". `grip` is where in its
+/// window it was pressed, and `glide` that animations are on.
 #[tauri::command]
-pub fn side_drag(window: WebviewWindow, app: AppHandle, what: &str, glide: bool) -> Result<(), String> {
+pub fn side_drag(window: WebviewWindow, app: AppHandle, what: &str, grip: Option<(f64, f64)>, glide: bool) -> Result<(), String> {
     match what {
-        "start" => side::grab(&app, window.label()),
+        "start" => side::grab(&app, window.label(), grip.ok_or("nowhere to hold it by")?),
         "move" => side::drag(&app, window.label()),
         _ => return side::drop_here(&app, window.label(), glide),
     }

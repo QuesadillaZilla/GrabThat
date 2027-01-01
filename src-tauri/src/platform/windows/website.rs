@@ -244,7 +244,11 @@ mod real {
                     let mut open = std::process::Command::new(&file);
                     match short.as_str() {
                         "firefox.exe" => {
-                            open.args(["-no-remote", "-profile"]).arg(&profile);
+                            // A new Firefox hides all of its window behind a welcome until that's agreed to.
+                            let past_welcome = "user_pref(\"browser.preonboarding.enabled\", false);\nuser_pref(\"termsofuse.bypassNotification\", true);\nuser_pref(\"datareporting.policy.dataSubmissionPolicyBypassNotification\", true);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\n";
+                            std::fs::write(profile.join("user.js"), past_welcome).unwrap();
+                            // Otherwise the one started here ends at once, and the browser can't be closed by it.
+                            open.args(["-wait-for-browser", "-no-remote", "-profile"]).arg(&profile);
                             open.args(if private { &["-private-window", PAGE][..] } else { &["-new-window", PAGE] });
                         }
                         _ => {
