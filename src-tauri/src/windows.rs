@@ -310,6 +310,10 @@ fn floating_panel<'a>(
         .title("GrabThat")
         .decorations(false)
         .transparent(true);
+    // So the card isn't in the next capture, nor the panel in the one it films. A Mac leaves them out
+    // as it captures instead.
+    #[cfg(windows)]
+    let builder = builder.content_protected(true);
     let window = extra(builder)
         .resizable(false)
         .shadow(false)

@@ -126,11 +126,18 @@ jobs:
           Start-Sleep 8
           Look 'library'
           $second = Running
+          # A real capture of the whole screen, saved where people will look for it.
+          Start-Process $exe -ArgumentList '--do=full'
+          Start-Sleep 6
+          Look 'captured'
+          $taken = Get-ChildItem "$([Environment]::GetFolderPath('MyPictures'))\GrabThat" -Filter *.png -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($taken) { Copy-Item $taken.FullName "look\capture.png" }
           Copy-Item "$env:LOCALAPPDATA\dev.grabthat.app\logs\*" look -ErrorAction SilentlyContinue
           Get-ChildItem "$env:LOCALAPPDATA\dev.grabthat.app" -Recurse -Depth 2 | Where-Object FullName -NotMatch 'EBWebView' | ForEach-Object FullName
           Get-Content look\*.log -ErrorAction SilentlyContinue
           Write-Host "Running after opening: $first. After opening it again: $second."
           if ($first -ne 1 -or $second -ne 1) { throw "There should be one GrabThat each time" }
+          if (-not $taken) { throw "The screen wasn't captured" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

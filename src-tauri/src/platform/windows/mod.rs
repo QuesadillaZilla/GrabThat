@@ -12,6 +12,8 @@ pub mod login;
 pub mod memory;
 pub mod panel;
 pub mod print;
+#[cfg(windows)]
+mod seen;
 pub mod share;
 pub mod shortcuts;
 pub mod system;
@@ -30,7 +32,7 @@ pub const CAN: super::Can = super::Can {
     print: false,
     open_at_login: false,
     read_websites: false,
-    auto_scroll: false,
+    auto_scroll: cfg!(windows),
     asks_to_see: false,
     asks_to_control: false,
     side_tab: cfg!(windows),

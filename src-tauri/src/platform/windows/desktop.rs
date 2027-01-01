@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, WebviewWindow};
 
+#[cfg(not(windows))]
 use super::super::{FrontApp, WindowInfo};
 #[cfg(windows)]
 use super::super::points;
@@ -148,31 +149,41 @@ pub fn flash(_app: &AppHandle, _area: (f64, f64, f64, f64), _on: (f64, f64, f64,
 
 pub fn end_flash(_app: &AppHandle) {}
 
-pub fn list_windows() -> Vec<WindowInfo> {
-    Vec::new()
-}
+#[cfg(windows)]
+pub use super::seen::{activate_app, app_icon, app_name, covering_windows, frontmost_app, list_windows, under_dock};
+#[cfg(not(windows))]
+pub use unlisted::*;
 
-pub fn covering_windows() -> Vec<WindowInfo> {
-    Vec::new()
-}
+#[cfg(not(windows))]
+mod unlisted {
+    use super::{FrontApp, WindowInfo};
 
-/// Whether the taskbar hides part of a window.
-pub fn under_dock(_area: (f64, f64, f64, f64)) -> bool {
-    false
-}
+    pub fn list_windows() -> Vec<WindowInfo> {
+        Vec::new()
+    }
 
-pub fn frontmost_app() -> Option<FrontApp> {
-    None
-}
+    pub fn covering_windows() -> Vec<WindowInfo> {
+        Vec::new()
+    }
 
-pub fn app_name(_pid: i32) -> Option<String> {
-    None
-}
+    /// Whether the taskbar hides part of a window.
+    pub fn under_dock(_area: (f64, f64, f64, f64)) -> bool {
+        false
+    }
 
-pub fn activate_app(_pid: i32) {}
+    pub fn frontmost_app() -> Option<FrontApp> {
+        None
+    }
 
-pub fn app_icon(_name: &str) -> Option<Vec<u8>> {
-    None
+    pub fn app_name(_pid: i32) -> Option<String> {
+        None
+    }
+
+    pub fn activate_app(_pid: i32) {}
+
+    pub fn app_icon(_name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 pub fn left_button_down() -> Option<bool> {

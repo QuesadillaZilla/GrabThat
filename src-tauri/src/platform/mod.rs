@@ -21,6 +21,8 @@
 //! Windows counts in pixels: `points` is how its side gets from one to the other.
 
 #[cfg_attr(not(windows), allow(dead_code))]
+mod looks;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod points;
 
 #[cfg(target_os = "macos")]
