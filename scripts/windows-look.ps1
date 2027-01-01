@@ -117,6 +117,13 @@ if (Running) {
   Look '10-share'
   Check $share 'Share can be chosen'
   Press '{ESC}'; Start-Sleep 1
+  # The same from Windows itself, to tell its troubles from ours.
+  if ($taken) {
+    (New-Object -ComObject Shell.Application).NameSpace($taken.DirectoryName).ParseName($taken.Name).InvokeVerb('Windows.ModernShare')
+    Start-Sleep 6
+    Look '11-windows-share'
+    Press '{ESC}'; Start-Sleep 1
+  }
   Check ((Running) -eq 1) 'it is open after both'
 }
 

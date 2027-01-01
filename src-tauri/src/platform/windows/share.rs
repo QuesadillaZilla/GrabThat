@@ -37,10 +37,14 @@ pub fn share(window: &WebviewWindow, files: &[PathBuf], _beside: [f64; 4]) -> Re
     // SAFETY: the window is there, and this is its thread.
     let manager: DataTransferManager = unsafe { interop.GetForWindow(on) }.map_err(err)?;
     let answer = TypedEventHandler::<DataTransferManager, DataRequestedEventArgs>::new(move |_, asked| {
-        let data = asked.ok()?.Request()?.Data()?;
-        // Windows shares nothing without a title.
-        data.Properties()?.SetTitle(&HSTRING::from(&title))?;
-        data.SetStorageItemsReadOnly(&list(&items)?)
+        let give = || {
+            let data = asked.ok()?.Request()?.Data()?;
+            // Windows shares nothing without a title.
+            data.Properties()?.SetTitle(&HSTRING::from(&title))?;
+            data.SetStorageItemsReadOnly(&list(&items)?)
+        };
+        // Its window only says to try again, so what went wrong is noted here.
+        give().inspect(|()| log::info!("gave Windows {} to share", items.len())).inspect_err(|e| log::error!("sharing failed: {e}"))
     });
     ASKED.with_borrow_mut(|last| {
         if let Some((m, token)) = last.take() {
