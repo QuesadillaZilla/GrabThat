@@ -38,7 +38,9 @@ const PAST_TAB: f64 = 42.0;
 /// Kept clear at the top and the bottom of the screen, where the taskbar usually is.
 const CLEAR: (f64, f64) = (8.0, 56.0);
 /// How big the sidebar can be made, in percent of its usual size.
-pub const SIZES: (f64, f64) = (75.0, 125.0);
+pub const SIZES: (f64, f64) = (80.0, 120.0);
+/// Between two sizes: there are five, as for the editor's side menus.
+const SIZE_STEP: f64 = 10.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -143,9 +145,18 @@ fn tab_shape() -> Shape {
     Shape { window: TAB, inset: (0.0, 0.0), drawn: TAB, gap: 0.0 }
 }
 
-/// How much bigger or smaller than usual the sidebar is drawn: never too tall for its display.
+/// The nearest of the sidebar's sizes.
+fn a_size(size: f64) -> f64 {
+    if size.is_finite() { ((size / SIZE_STEP).round() * SIZE_STEP).clamp(SIZES.0, SIZES.1) } else { 100.0 }
+}
+
+/// How much bigger or smaller than `SIDEBAR` it's drawn. Every display gives it the same share, so a
+/// size looks the same whatever the resolution: the default is `ON_FULL_HD` on a 1920 × 1080 one. A
+/// wide display goes by its height, and a tall one by its width.
 fn scale(d: &Display, size: f64) -> f64 {
-    (size / 100.0).min((d.h - CLEAR.0 - CLEAR.1) / SIDEBAR.1).max(0.5)
+    const ON_FULL_HD: f64 = 0.9;
+    let share = (d.w / 1920.0).min(d.h / 1080.0);
+    (size / 100.0 * ON_FULL_HD * share).min((d.h - CLEAR.0 - CLEAR.1) / SIDEBAR.1).max(0.3)
 }
 
 /// `scale` is the sidebar's. The room for its shadow stays the same.
@@ -536,7 +547,7 @@ pub fn change(app: &AppHandle, how: impl FnOnce(&mut SideTab)) -> Result<(), Str
     app.state::<SettingsState>().update(|d| {
         how(&mut d.side_tab);
         d.side_tab.at = if d.side_tab.at.is_finite() { d.side_tab.at.clamp(0.0, 1.0) } else { 0.5 };
-        d.side_tab.size = if d.side_tab.size.is_finite() { d.side_tab.size.clamp(SIZES.0, SIZES.1) } else { 100.0 };
+        d.side_tab.size = a_size(d.side_tab.size);
     })?;
     nudge(app);
     app.emit("side:changed", saved(app)).map_err(err)
@@ -677,15 +688,42 @@ mod tests {
 
     #[test]
     fn the_sidebar_is_as_big_as_asked_if_there_is_room() {
-        assert_eq!((scale(&MAIN, 75.0), scale(&MAIN, 125.0)), (0.75, 1.25));
         let laptop = Display { w: 1280.0, h: 620.0, ..MAIN };
-        for (d, size) in [(MAIN, 75.0), (MAIN, 125.0), (laptop, 125.0)] {
+        for (d, size) in [(MAIN, 80.0), (MAIN, 120.0), (laptop, 120.0)] {
             for side in [Edge::Right, Edge::Left] {
                 let s = shape(Opens::Sidebar, side, scale(&d, size));
                 let (l, t, r, b) = drawn(&s, spot(&d, &s, side, 0.5));
                 assert!(t >= d.y + CLEAR.0 && b <= d.y + d.h - CLEAR.1 + 0.001, "{size} on {}", d.h);
                 assert_eq!(if side == Edge::Right { r - d.w } else { l }, 0.0);
             }
+        }
+    }
+
+    #[test]
+    fn the_sidebar_takes_the_same_share_of_every_display() {
+        let on = |w: f64, h: f64, size: f64| {
+            let s = shape(Opens::Sidebar, Edge::Right, scale(&Display { w, h, ..MAIN }, size)).drawn;
+            (s.0 / w, s.1 / h)
+        };
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        for size in [80.0, 90.0, 100.0, 110.0, 120.0] {
+            let hd = on(1920.0, 1080.0, size);
+            // 4K and 2K, and a laptop at 150% and 125%.
+            for (w, h) in [(3840.0, 2160.0), (2560.0, 1440.0), (1280.0, 720.0), (1536.0, 864.0)] {
+                let here = on(w, h, size);
+                assert!(near(here.0, hd.0) && near(here.1, hd.1), "{size} on {w} × {h}");
+            }
+            // By the height of a very wide one, and the width of one on its side.
+            assert!(near(on(3440.0, 1440.0, size).1, hd.1));
+            assert!(near(on(1080.0, 1920.0, size).0, hd.0));
+        }
+        assert!(near(scale(&MAIN, 100.0), 0.9) && near(scale(&MAIN, 120.0) / scale(&MAIN, 80.0), 1.5));
+    }
+
+    #[test]
+    fn it_is_one_of_five_sizes() {
+        for (asked, got) in [(75.0, 80.0), (84.0, 80.0), (86.0, 90.0), (100.0, 100.0), (125.0, 120.0), (f64::NAN, 100.0)] {
+            assert_eq!(a_size(asked), got, "{asked}");
         }
     }
 
@@ -719,6 +757,7 @@ mod tests {
             assert!(page.contains(&format!("export const {name} = [{w}, {h}]")), "side.ts has another {name}");
         }
         assert!(page.contains(&format!("export const SIZES = [{}, {}]", SIZES.0, SIZES.1)));
+        assert!(page.contains(&format!("export const SIZE_STEP = {SIZE_STEP};")));
         assert!(page.contains(&format!("export const ROOM = {{ beside: {ROOM}, above: {ABOVE}, below: {BELOW} }}")));
     }
 

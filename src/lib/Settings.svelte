@@ -4,7 +4,7 @@
   // works before that.
   import { invoke } from "@tauri-apps/api/core";
   import { rangeFill } from "$lib/range";
-  import { SIZES, type SideTab } from "./side";
+  import { SIZE_STEP, type SideTab } from "./side";
   import { savedSide, setSide, type Side } from "./titleSide";
   import { savedAppearance, savedGlass, setAppearance, setGlass, type Appearance } from "$lib/appearance";
   import { CURSOR_STYLES, cursorPicture, savedCursors, setCursors, type CursorName } from "$lib/cursors";
@@ -14,6 +14,7 @@
   import DevFound from "$lib/DevFound.svelte";
   import { DEV_ICON } from "$lib/devIcon";
   import MenuSizeRow from "$lib/MenuSizeRow.svelte";
+  import SizeRow from "$lib/SizeRow.svelte";
   import MoveLibrary from "$lib/MoveLibrary.svelte";
   import { macStill, savedMotion, setMotion, still } from "$lib/motion";
   import { getVersion } from "@tauri-apps/api/app";
@@ -953,11 +954,7 @@
                   <input class="switch" type="checkbox" role="switch" checked={sideTab.on} onchange={(e) => setSideTab({ on: e.currentTarget.checked })} />
                 </label>
                 {@render pick("opens", "Clicking the tab opens", "The sidebar menu has the capture ring and your newest captures. The capture menu is just the list.", [["sidebar", "Sidebar menu"], ["capture", "Capture menu"]])}
-                <div class="row">
-                  <div class="label"><label for="tab-size">Sidebar size</label><p class="note">The sidebar comes out to show you as you slide.</p></div>
-                  <input id="tab-size" class="slider" type="range" min={SIZES[0]} max={SIZES[1]} step="5" value={sideTab.size} title="Double-click for the usual size" oninput={(e) => sizeSidebar(+e.currentTarget.value)} ondblclick={() => sizeSidebar(100)} {@attach rangeFill(sideTab.size)} />
-                  <span class="num">{sideTab.size}%</span>
-                </div>
+                <SizeRow id="tab-size" label="Sidebar size" note="The sidebar comes out to show you as you slide." size={sideTab.size} usual={100} step={SIZE_STEP} put={sizeSidebar} />
                 {@render pick("side", "Side", "Which edge of the screen it's on.", [["left", "Left"], ["right", "Right"]])}
                 {@render pick("everyDisplay", "Display", "Which screens have the tab.", [[false, "Main"], [true, "Every"]])}
                 <label class="row">
