@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::capture::Source;
+use crate::platform::files::when_made;
 use crate::util::err;
 
 /// Sharp on a Retina screen at the Library's largest cards.
@@ -1353,7 +1354,7 @@ pub fn sync_folder(app: &AppHandle) -> Result<(), String> {
                 continue;
             }
             let Ok((w, h)) = image::image_dimensions(&path) else { continue };
-            let made = std::fs::metadata(&path).and_then(|m| m.created()).map(chrono::DateTime::<chrono::Local>::from);
+            let made = std::fs::metadata(&path).and_then(|m| when_made(&m)).map(chrono::DateTime::<chrono::Local>::from);
             if let Some(id) = made.ok().and_then(|t| renamed_from(&lost, t.timestamp_millis(), w, h)) {
                 relink(&lib.conn.lock().unwrap(), id, &path)?;
                 lost.retain(|l| l.id != id);
@@ -1401,7 +1402,7 @@ pub fn needs_converting(p: &Path) -> bool {
 fn file_time(path: &Path) -> chrono::DateTime<chrono::Local> {
     taken_from_name(path).unwrap_or_else(|| {
         std::fs::metadata(path)
-            .and_then(|m| m.created().or_else(|_| m.modified()))
+            .and_then(|m| when_made(&m).or_else(|_| m.modified()))
             .map(chrono::DateTime::<chrono::Local>::from)
             .unwrap_or_else(|_| chrono::Local::now())
     })

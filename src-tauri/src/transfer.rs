@@ -29,7 +29,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::library::{self, Library};
 use crate::pasted;
-use crate::platform::files::{free, made as made_at};
+use crate::platform::files::{free, made as made_at, when_made};
 use crate::util::err;
 use crate::webp;
 
@@ -376,7 +376,7 @@ fn write(lib: &Library, at: &Places, setup: Setup, to: &Path, watch: &Watch) -> 
             file: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             picture: None,
             preview: None,
-            times: meta.as_ref().and_then(|m| Some((ms(m.created())?, ms(m.modified())?))),
+            times: meta.as_ref().and_then(|m| Some((ms(when_made(m))?, ms(m.modified())?))),
         });
         if meta.is_some() {
             files.push((path.clone(), For::Capture(i), pixels_of(&path)));
@@ -821,6 +821,8 @@ mod tests {
         fn add(&self, name: &str, img: &RgbaImage, taken: i64) -> i64 {
             let path = self.at.pictures.join(name);
             img.save(&path).unwrap();
+            let then = UNIX_EPOCH + Duration::from_millis(taken as u64);
+            File::options().write(true).open(&path).unwrap().set_times(made_at(std::fs::FileTimes::new().set_modified(then), then)).unwrap();
             let when = chrono::DateTime::from_timestamp_millis(taken).unwrap().into();
             self.lib.add(&path, &Source::new("Safari", "Q3 Budget"), when, img.width(), img.height(), 2.0).unwrap()
         }
@@ -892,8 +894,8 @@ mod tests {
             assert_eq!(image::open(old.at.kept(id)).unwrap(), image::open(new.at.kept(id)).unwrap(), "{id}");
         }
         assert_eq!(std::fs::read(old.at.pictures.join("photo.jpg")).unwrap(), std::fs::read(new.at.pictures.join("photo.jpg")).unwrap());
-        let made = |m: &Mac| ms(std::fs::metadata(m.at.pictures.join("GrabThat 1.png")).unwrap().created()).unwrap();
-        assert!((made(&old) - made(&new)).abs() < 5, "files keep when they were made");
+        let made = |m: &Mac| ms(when_made(&std::fs::metadata(m.at.pictures.join("GrabThat 1.png")).unwrap())).unwrap();
+        assert_eq!((made(&old), made(&new)), (1_000, 1_000), "files keep when they were made");
         assert!(!new.at.incoming().exists());
         // A new capture comes after them all.
         assert_eq!(new.add("next.png", &picture(1, 5, 5), 9_000), 7);

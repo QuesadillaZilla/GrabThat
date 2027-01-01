@@ -1,6 +1,6 @@
 //! Files and disks on a Mac.
 
-use std::fs::FileTimes;
+use std::fs::{FileTimes, Metadata};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -19,6 +19,11 @@ pub fn convert(src: &Path, dest: &Path) -> bool {
 pub fn made(times: FileTimes, at: SystemTime) -> FileTimes {
     use std::os::macos::fs::FileTimesExt;
     times.set_created(at)
+}
+
+/// When a file was made. Renaming it, or `made`, keeps this.
+pub fn when_made(file: &Metadata) -> std::io::Result<SystemTime> {
+    file.created()
 }
 
 /// Free room on the disk a folder is on.
