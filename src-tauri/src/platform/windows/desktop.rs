@@ -64,6 +64,80 @@ pub fn float(_app: &AppHandle, _window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Without the keyboard leaving what has it. Tauri's own takes it, and only knows what it did itself,
+/// so a window shown with this is hidden with this.
+#[cfg(windows)]
+pub fn show_quietly(window: &WebviewWindow, on: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNOACTIVATE, ShowWindow};
+    if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: the window is there for as long as `window` is, and this is its own thread.
+        unsafe { ShowWindow(hwnd.0, if on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+    }
+}
+
+#[cfg(not(windows))]
+pub fn show_quietly(window: &WebviewWindow, on: bool) {
+    let _ = if on { window.show() } else { window.hide() };
+}
+
+/// Tauri's own way, as it's hidden that way, and then the front goes back.
+pub fn show_behind(window: &WebviewWindow) -> tauri::Result<()> {
+    #[cfg(windows)]
+    let front = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    window.show()?;
+    #[cfg(windows)]
+    if !front.is_null() {
+        // SAFETY: a window that has gone since is refused.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(front) };
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn cursor() -> Option<(f64, f64)> {
+    let mut at = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    // SAFETY: `at` outlives the call.
+    if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut at) } == 0 {
+        return None;
+    }
+    let all = crate::capture::displays();
+    let at = (at.x as f64, at.y as f64);
+    Some(points::from_pixels(&all[points::holding_pixel(&all, at)?], at))
+}
+
+#[cfg(not(windows))]
+pub fn cursor() -> Option<(f64, f64)> {
+    None
+}
+
+/// Whether the app in front fills a display, as a video, a game or a presentation does.
+#[cfg(windows)]
+pub fn full_screen(d: &Display) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, WS_CAPTION, WS_MAXIMIZE};
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut name = [0u16; 32];
+    // SAFETY: `r` and `name` outlive the calls, which refuse a window that has gone.
+    let (style, named) = unsafe {
+        let front = GetForegroundWindow();
+        if front.is_null() || GetWindowRect(front, &mut r) == 0 {
+            return false;
+        }
+        (GetWindowLongW(front, GWL_STYLE) as u32, GetClassNameW(front, name.as_mut_ptr(), name.len() as i32))
+    };
+    // The desktop itself is a window as big as the screen.
+    let name = String::from_utf16_lossy(&name[..named.max(0) as usize]);
+    if ["Progman", "WorkerW"].contains(&name.as_str()) {
+        return false;
+    }
+    points::fills(d, (r.left, r.top, r.right, r.bottom), style & (WS_CAPTION | WS_MAXIMIZE) == WS_CAPTION | WS_MAXIMIZE)
+}
+
+#[cfg(not(windows))]
+pub fn full_screen(_d: &Display) -> bool {
+    false
+}
+
 pub fn unseen(_window: &WebviewWindow, _on: bool) {}
 
 pub fn still_done(_app: &AppHandle) {}

@@ -52,12 +52,33 @@ pub fn watch(app: &AppHandle, menu: Submenu<Wry>) {
     });
 }
 
-/// What an item is made from, to leave the menu alone when none of it changed.
+fn list(app: &AppHandle, limit: i64) -> Result<Vec<Item>, String> {
+    library::get(app)?.list(&Query { limit: Some(limit), kind: Some("image".into()), ..Default::default() })
+}
+
+/// A capture for the taskbar button's menu.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Newest {
+    pub id: i64,
+    pub title: String,
+    pub thumb: String,
+    /// Goes up when the picture changes.
+    pub rev: i64,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn newest(app: &AppHandle, limit: i64) -> Result<Vec<Newest>, String> {
+    let made = |i: Item| Newest { id: i.id, title: title(&i), rev: i.thumb_rev, thumb: i.thumb };
+    Ok(list(app, limit)?.into_iter().filter(|i| !i.missing).map(made).collect())
+}
+
+/// What an item is made from, to leave the menu alone when none of it changed. In a title, a single
+/// & would mark a shortcut letter, so there are two.
 type Shown = Vec<(i64, String, i64)>;
 
 fn fill(app: &AppHandle, menu: &Submenu<Wry>, shown: &mut Option<Shown>) -> Result<(), String> {
-    let items: Vec<Item> = library::get(app)?.list(&Query { limit: Some(SHOWN), kind: Some("image".into()), ..Default::default() })?;
-    let now: Shown = items.iter().filter(|i| !i.missing).map(|i| (i.id, title(i), i.thumb_rev)).collect();
+    let items = list(app, SHOWN)?;
+    let now: Shown = items.iter().filter(|i| !i.missing).map(|i| (i.id, title(i).replace('&', "&&"), i.thumb_rev)).collect();
     if shown.as_ref() == Some(&now) {
         return Ok(());
     }
@@ -85,25 +106,42 @@ fn title(item: &Item) -> String {
     if short.len() < name.len() {
         short = short.trim_end().to_string() + "…";
     }
-    // A single & would mark a shortcut letter.
-    format!("{short}, {when}").replace('&', "&&")
+    format!("{short}, {when}")
 }
 
 /// The thumbnail, cropped to fill the icon's shape so every item lines up.
 fn icon(thumb: &RgbaImage) -> Image<'static> {
+    Image::new_owned(filled(thumb, ICON).into_raw(), ICON.0, ICON.1)
+}
+
+/// The same for the taskbar button's menu, where icons are square.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn square(thumb: &RgbaImage) -> RgbaImage {
+    filled(thumb, (32, 32))
+}
+
+fn filled(thumb: &RgbaImage, (iw, ih): (u32, u32)) -> RgbaImage {
     let (w, h) = (thumb.width().max(1), thumb.height().max(1));
-    let (iw, ih) = ICON;
     let cw = w.min((h * iw).div_ceil(ih)).max(1);
     let ch = h.min((w * ih).div_ceil(iw)).max(1);
     // From the top: that's where a page says what it is.
     let part = imageops::crop_imm(thumb, (w - cw) / 2, 0, cw, ch).to_image();
-    let small = imageops::resize(&part, iw, ih, imageops::FilterType::Triangle);
-    Image::new_owned(small.into_raw(), iw, ih)
+    imageops::resize(&part, iw, ih, imageops::FilterType::Triangle)
+}
+
+/// A menu item's id for a capture, and back.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn words(id: i64) -> String {
+    format!("{ID}{id}")
+}
+
+pub fn id(words: &str) -> Option<i64> {
+    words.strip_prefix(ID)?.parse().ok()
 }
 
 /// Opens the capture a menu item stands for. Returns false for any other item.
 pub fn chose(app: &AppHandle, id: &str) -> bool {
-    let Some(id) = id.strip_prefix(ID).and_then(|n| n.parse::<i64>().ok()) else { return false };
+    let Some(id) = self::id(id) else { return false };
     let app = app.clone();
     std::thread::spawn(move || {
         if let Err(e) = editor::open_library(&app, id) {

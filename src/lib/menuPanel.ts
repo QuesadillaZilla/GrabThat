@@ -25,6 +25,10 @@ export const RIPPLES = [120, 174, 228, 282];
 export type Polar = { r: number; a: number };
 export const polar = (x: number, y: number): Polar => ({ r: Math.hypot(x, y), a: (Math.atan2(y, x) * 180) / Math.PI });
 
+/** The sidebar has the dial a quarter turned and mirrored, with the kinds below the capture button from
+ *  left to right: the same angle on it. */
+export const turnedOver = (a: number): number => 90 - a;
+
 /** The narrow band around the kinds: resting here opens them. */
 export const inBand = ({ r, a }: Polar): boolean => Math.abs(r - ORBIT) <= 10 && Math.abs(a) <= 78;
 /** The wider one that keeps them open. */

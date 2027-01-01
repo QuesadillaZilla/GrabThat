@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tauri::AppHandle;
 
 use crate::shortcuts::Action;
-use crate::{capture, editor, panel, scroll, windows};
+use crate::{capture, editor, panel, scroll, side, windows};
 
 /// Starts a timed capture on a background thread (the countdown sleeps between ticks).
 pub fn timed(app: &AppHandle, secs: u32, what: capture::Timed) {
@@ -16,6 +16,7 @@ pub fn timed(app: &AppHandle, secs: u32, what: capture::Timed) {
 /// Runs a capture action off the main thread and reports failures to the user.
 fn run_capture(app: &AppHandle, f: impl Fn(&AppHandle) -> Result<(), String> + Send + Sync + 'static) {
     let what = move |app: &AppHandle| {
+        let _starting = side::starting(app);
         panel::step_aside(app);
         f(app)
     };

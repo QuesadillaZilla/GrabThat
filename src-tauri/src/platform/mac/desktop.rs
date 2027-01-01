@@ -52,6 +52,33 @@ pub fn float(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     app.run_on_main_thread(move || make_floating_panel(ns as *mut _))
 }
 
+/// Shows or hides a floating window without it taking the keyboard. Main thread.
+pub fn show_quietly(window: &WebviewWindow, on: bool) {
+    if !on {
+        let _ = window.hide();
+    } else if let Some(window) = window.ns_window().ok().and_then(window_at) {
+        window.orderFrontRegardless();
+    }
+}
+
+/// Shows a window while the app in front stays there.
+pub fn show_behind(window: &WebviewWindow) -> tauri::Result<()> {
+    show_quietly(window, true);
+    Ok(())
+}
+
+/// Where the pointer is, in global points.
+pub fn cursor() -> Option<(f64, f64)> {
+    let event = objc2_core_graphics::CGEvent::new(None)?;
+    let at = objc2_core_graphics::CGEvent::location(Some(&event));
+    Some((at.x, at.y))
+}
+
+/// Whether an app fills a display. Only the side tab asks, which a Mac doesn't have.
+pub fn full_screen(_d: &Display) -> bool {
+    false
+}
+
 /// Lifts the capture overlay above the menu bar and Dock, and lets it appear on every
 /// Space, including over full-screen apps. Must run on the main thread.
 fn make_overlay_window(ns_window: *mut std::ffi::c_void) {

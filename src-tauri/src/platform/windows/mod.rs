@@ -15,6 +15,8 @@ pub mod print;
 pub mod share;
 pub mod shortcuts;
 pub mod system;
+#[cfg(windows)]
+pub mod taskbar;
 pub mod text;
 pub mod website;
 #[cfg(target_os = "windows")]
@@ -31,4 +33,5 @@ pub const CAN: super::Can = super::Can {
     auto_scroll: false,
     asks_to_see: false,
     asks_to_control: false,
+    side_tab: cfg!(windows),
 };

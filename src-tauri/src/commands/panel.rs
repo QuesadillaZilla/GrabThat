@@ -1,9 +1,10 @@
 //! Commands for the panel under the menu bar icon.
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::settings::SettingsState;
 use crate::shortcuts::Action;
+use crate::side::{self, SideTab};
 use crate::{actions, capture, editor, panel};
 
 /// Remembers what the capture button takes, and after how many seconds.
@@ -46,4 +47,39 @@ pub fn panel_close(app: AppHandle, back: bool) {
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     editor::quit(&app);
+}
+
+/// A click on the side tab.
+#[tauri::command]
+pub fn side_open(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    side::clicked(&app, window.label())
+}
+
+/// The side tab or the sidebar being dragged: "start", "move" or "end". `glide`: animations are on.
+#[tauri::command]
+pub fn side_drag(window: WebviewWindow, app: AppHandle, what: &str, glide: bool) -> Result<(), String> {
+    match what {
+        "start" => side::grab(&app, window.label()),
+        "move" => side::drag(&app, window.label()),
+        _ => return side::drop_here(&app, window.label(), glide),
+    }
+    Ok(())
+}
+
+/// An arrow key on the sidebar's logo.
+#[tauri::command]
+pub fn side_step(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
+    side::step(&app, x, y)
+}
+
+/// Settings › Side tab, and the sidebar's pin.
+#[tauri::command]
+pub fn side_set(app: AppHandle, side_tab: SideTab) -> Result<(), String> {
+    side::change(&app, |s| *s = side_tab)
+}
+
+/// The sidebar's size, in percent, as its slider moves.
+#[tauri::command]
+pub fn side_resize(app: AppHandle, size: f64) -> Result<(), String> {
+    side::resize(&app, size)
 }

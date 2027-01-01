@@ -5,14 +5,18 @@ mod capture;
 mod commands;
 mod dragout;
 mod editor;
+mod launch;
 mod library;
 mod login;
 mod redact;
 mod rename;
 mod settings;
 mod shortcuts;
+mod side;
 mod stamps;
 mod stitch;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod taskbar;
 mod panel;
 mod recent;
 mod tray;
@@ -43,10 +47,14 @@ pub use ocr::helper::{ARG as READ_TEXT, serve as read_text};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First of all: a second copy hands over what it was opened for and quits before doing anything.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, words, _| launch::again(app, &words)));
+    builder
         .plugin(tauri_plugin_log::Builder::new().level(log::LevelFilter::Info).build())
         // Tells every page what this system can do, before anything on it runs.
-        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("can").js_init_script(platform::CAN.script()).build())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("can").js_init_script(platform::can().script()).build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -83,6 +91,7 @@ pub fn run() {
         .manage(shortcuts::ShortcutState::default())
         .manage(update::UpdateState::default())
         .manage(panel::PanelState::default())
+        .manage(side::SideState::default())
         .invoke_handler(tauri::generate_handler![
             commands::capture::get_frozen,
             commands::capture::overlay_ready,
@@ -103,6 +112,11 @@ pub fn run() {
             commands::panel::panel_capture,
             commands::panel::panel_close,
             commands::panel::quit_app,
+            commands::panel::side_open,
+            commands::panel::side_drag,
+            commands::panel::side_step,
+            commands::panel::side_set,
+            commands::panel::side_resize,
             commands::library::open_library,
             commands::library::library_list,
             commands::library::app_icon,
@@ -238,6 +252,9 @@ pub fn run() {
             // Menu bar app: no Dock icon.
             platform::app::start_quietly(app);
 
+            #[cfg(windows)]
+            platform::taskbar::name_app(&app.config().identifier);
+
             // The capture windows (overlay, card, menu panel), made hidden now.
             windows::create_hidden(app)?;
 
@@ -274,6 +291,7 @@ pub fn run() {
             platform::app::ask_before_quitting(app.handle());
 
             tray::build(app)?;
+            side::watch(app.handle());
             update::watch(app.handle());
             #[cfg(debug_assertions)]
             capture::fake_captures(app.handle());
@@ -285,8 +303,16 @@ pub fn run() {
             // work yet or none has been taken.
             // Opened at login: stay in the menu bar.
             if !std::env::args().any(|a| a == login::QUIET) {
+                let words: Vec<String> = std::env::args().collect();
                 let opened = if commands::settings::permission_status() && welcomed(app.handle()) {
-                    windows::show_library(app.handle())
+                    match launch::asked(&words).filter(|_| cfg!(windows)) {
+                        // The taskbar button's menu works before the app is open too.
+                        Some(id) => {
+                            tray::chosen(app.handle(), &id);
+                            Ok(())
+                        }
+                        None => windows::show_library(app.handle()),
+                    }
                 } else {
                     windows::show_settings(app.handle())
                 };

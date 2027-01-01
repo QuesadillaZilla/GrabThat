@@ -30,6 +30,13 @@ pub fn holding_pixel(all: &[Display], at: (f64, f64)) -> Option<usize> {
     nearest(all.iter().map(|d| (d.x, d.y, d.w * d.scale, d.h * d.scale)), at)
 }
 
+/// Whether a window, by its edges in pixels, fills a display. One that's only maximized reaches past
+/// the edges too when the taskbar hides itself, but still has a title bar.
+pub fn fills(d: &Display, (left, top, right, bottom): (i32, i32, i32, i32), maximized: bool) -> bool {
+    let (w, h) = (d.w * d.scale, d.h * d.scale);
+    !maximized && left as f64 <= d.x && top as f64 <= d.y && right as f64 >= (d.x + w).round() && bottom as f64 >= (d.y + h).round()
+}
+
 /// Which display has a place given in points.
 pub fn holding_point(all: &[Display], at: (f64, f64)) -> Option<usize> {
     nearest(all.iter().map(|d| (d.x, d.y, d.w, d.h)), at)
@@ -57,6 +64,15 @@ mod tests {
             display(2, (3840.0, 200.0, 1920.0, 1080.0), 1.0),
             display(3, (-2560.0, -300.0, 2560.0, 1440.0), 1.25),
         ]
+    }
+
+    #[test]
+    fn a_full_screen_window_covers_all_of_its_display() {
+        let [a, b, _] = desk();
+        assert!(fills(&a, (0, 0, 3840, 2160), false));
+        assert!(!fills(&b, (0, 0, 3840, 2160), false), "on another one");
+        assert!(!fills(&a, (0, 0, 3840, 2088), false), "the taskbar is there");
+        assert!(!fills(&a, (-8, -8, 3848, 2168), true), "maximized, with the taskbar hidden");
     }
 
     #[test]

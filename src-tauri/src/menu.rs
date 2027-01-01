@@ -74,7 +74,7 @@ pub fn with_icon(app: &AppHandle, id: &str, title: &str, name: Option<&str>) -> 
     Ok(item)
 }
 
-fn action_icon(a: Action) -> &'static str {
+pub fn action_icon(a: Action) -> &'static str {
     match a {
         Action::Region | Action::Timed => "region",
         Action::Window => "window",

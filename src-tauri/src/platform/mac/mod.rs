@@ -26,4 +26,5 @@ pub const CAN: super::Can = super::Can {
     auto_scroll: true,
     asks_to_see: true,
     asks_to_control: true,
+    side_tab: false,
 };
