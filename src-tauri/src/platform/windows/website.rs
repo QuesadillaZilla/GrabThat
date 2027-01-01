@@ -192,6 +192,36 @@ mod real {
     mod tests {
         use super::*;
 
+        /// What a window says it's made of, for a browser whose address wasn't found.
+        fn describe(window: u32) {
+            use windows::Win32::UI::Accessibility::{IUIAutomationLegacyIAccessiblePattern, UIA_LegacyIAccessiblePatternId};
+            // SAFETY: everything asked for is let go of before the thread ends.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).unwrap();
+                let any = uia.ControlViewCondition().unwrap();
+                let mut left = vec![(0, uia.ElementFromHandle(seen::handle(window)).unwrap())];
+                for _ in 0..300 {
+                    let Some((deep, el)) = left.pop() else { break };
+                    let value = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId).and_then(|p| p.CurrentValue());
+                    let old = el.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId).and_then(|p| p.CurrentValue());
+                    println!(
+                        "{}{} {:?} id {:?} focus {} value {:?} old {:?}",
+                        "  ".repeat(deep),
+                        el.CurrentControlType().unwrap_or_default().0,
+                        el.CurrentName().unwrap_or_default().to_string(),
+                        el.CurrentAutomationId().unwrap_or_default().to_string(),
+                        el.CurrentHasKeyboardFocus().is_ok_and(|f| f.as_bool()),
+                        value.map(|v| v.to_string()).map_err(|e| e.code()),
+                        old.map(|v| v.to_string()).map_err(|e| e.code()),
+                    );
+                    if let Ok(list) = el.FindAll(TreeScope_Children, &any) {
+                        left.extend((0..list.Length().unwrap_or(0)).rev().filter_map(|i| Some((deep + 1, list.GetElement(i).ok()?))));
+                    }
+                }
+            }
+        }
+
         /// Opens every browser on this PC, in an ordinary and a private window, and reads the address. For
         /// GitHub's Windows: `cargo test --lib real_browsers -- --ignored --nocapture`
         #[test]
@@ -227,20 +257,25 @@ mod real {
                     }
                     let mut app = open.spawn().unwrap();
                     let started = Instant::now();
-                    let mut last = Err("no window");
+                    let (mut last, mut window) = (Err("no window"), None);
                     while started.elapsed() < Duration::from_secs(40) {
                         std::thread::sleep(Duration::from_secs(1));
                         let windows = seen::list_windows();
                         let Some(w) = windows.iter().find(|w| seen::file_of(w.pid as u32).is_some_and(|f| f.eq_ignore_ascii_case(&file))) else { continue };
                         let asked = Instant::now();
-                        last = read(w.id);
+                        (last, window) = (read(w.id), Some(w.id));
                         println!("{short}, private {private}: {last:?} in {} ms, {:?}", asked.elapsed().as_millis(), w.title);
                         if last.is_ok() || last == Err("a private window") {
                             break;
                         }
                     }
                     let right = if private { last == Err("a private window") } else { last.as_ref().is_ok_and(|(p, _)| p.site == "example.com" && p.url == PAGE) };
-                    if right { worked += 1 } else { wrong.push(format!("{short}, private {private}: {last:?}")) }
+                    if right {
+                        worked += 1
+                    } else {
+                        wrong.push(format!("{short}, private {private}: {last:?}"));
+                        let _ = std::thread::spawn(move || window.map(describe)).join();
+                    }
                     let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &app.id().to_string()]).output();
                     let _ = app.wait();
                     std::thread::sleep(Duration::from_secs(1));

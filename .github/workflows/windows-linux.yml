@@ -81,7 +81,7 @@ jobs:
         timeout-minutes: 8
         run: cargo test --locked --lib real_browsers -- --ignored --nocapture
       - name: See that it opens
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled()
         shell: pwsh
         timeout-minutes: 15
         run: |
